@@ -145,9 +145,9 @@ func TestParseThreadBadJSON(t *testing.T) {
 
 func TestJsonURLFor(t *testing.T) {
 	cases := map[string]string{
-		"https://www.reddit.com/r/golang/comments/abc/go_124/":      "https://www.reddit.com/r/golang/comments/abc/go_124.json",
-		"https://www.reddit.com/r/golang/comments/abc/go_124":       "https://www.reddit.com/r/golang/comments/abc/go_124.json",
-		"https://old.reddit.com/r/x/comments/yy/title/?ref=foo":     "https://old.reddit.com/r/x/comments/yy/title.json?ref=foo",
+		"https://www.reddit.com/r/golang/comments/abc/go_124/":  "https://www.reddit.com/r/golang/comments/abc/go_124.json",
+		"https://www.reddit.com/r/golang/comments/abc/go_124":   "https://www.reddit.com/r/golang/comments/abc/go_124.json",
+		"https://old.reddit.com/r/x/comments/yy/title/?ref=foo": "https://old.reddit.com/r/x/comments/yy/title.json?ref=foo",
 	}
 	for in, want := range cases {
 		if got := jsonURLFor(in); got != want {

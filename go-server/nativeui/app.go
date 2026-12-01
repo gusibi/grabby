@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"go-server/internal/config"
+
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
@@ -135,6 +137,23 @@ type App struct {
 	errText      string
 
 	layout int // 0 grid, 1 list
+
+	// First-run guide and the AI data-processing consent it records.
+	onboardingOpen bool
+	onboardingStep int
+	onboardingDone bool
+	aiConsent      bool
+	// consentAsk is shown when the user enables AI without having agreed to
+	// send content to their model provider yet.
+	consentAsk bool
+
+	// focusSearch asks the next search field built to take the focus, set
+	// by Cmd+F and cleared by the field that takes it.
+	focusSearch bool
+
+	// dataBusy guards the data export and wipe actions, which can run for a
+	// while and must not be started twice.
+	dataBusy bool
 
 	reader     Reader
 	readerWV   *mygo.WebView
@@ -270,6 +289,10 @@ func (a *App) SetIconPNG(data []byte) {
 // It runs on the UI thread, after NewWindow returned.
 func (a *App) Start(win *mygo.Window) {
 	a.win = win
+	cfg := config.LoadDesktopSettings()
+	a.onboardingDone = cfg.OnboardingDone
+	a.aiConsent = cfg.AIConsent
+	a.onboardingOpen = !cfg.OnboardingDone
 	wv, err := win.NewWebView(mygo.WebViewOptions{
 		BackgroundColor:   "light-dark(#ffffff, #1c1c1e)",
 		ScrollToContainer: false,
@@ -299,6 +322,7 @@ func (a *App) View(c *ui.Context) {
 	a.applyTheme(c)
 	a.drainToasts(c)
 	a.ensureData()
+	a.bindShortcuts(c)
 
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
 		a.sidebar(c)
@@ -1146,6 +1170,8 @@ func (a *App) dialogs(c *ui.Context) {
 	a.sourceDialog(c)
 	a.sourceLogsDialog(c)
 	a.readerChatDialog(c)
+	a.consentDialog(c)
+	a.onboardingDialog(c)
 }
 
 func (a *App) ask(title, message, action string, run func() error) {
@@ -1236,6 +1262,10 @@ func (a *App) searchBar(c *ui.Context, view string) {
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 		sf := ui.SearchField(c, &a.searchDraft).Grow(1).Height(36).Placeholder("搜索标题、摘要与正文…").Label("搜索")
+		if a.focusSearch {
+			sf = sf.AutoFocus()
+			a.focusSearch = false
+		}
 		if sf.Changed() {
 			a.searchAt = time.Now()
 			c.After(350 * time.Millisecond)

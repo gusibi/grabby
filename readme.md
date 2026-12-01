@@ -55,6 +55,7 @@ Chrome 扩展负责在带登录态的浏览器中抓取内容，Go 服务负责�
   正文硬上限 20 条，超出时自动裁掉评分最低的条目；支持按日期与类型回看、补生成近 7 天、RSS 订阅。
   内置日报提示词升级时会自动更新，但不会覆盖你自己改过的提示词。
 - **可观测**：近 7 天调用次数、Token 用量、平均延迟；支持全量评测与单条重分析。
+- **数据自主**：首次启动上手引导说明扩展安装、连接检测与 AI 隐私选项；「设置 → 关于」支持导出全部数据（zip，自动清空 API Key）、一键删除内容、导出脱敏诊断包，以及反馈入口。
 
 ### 桌面体验
 
@@ -774,6 +775,13 @@ SQLite（scraped_items）
 └───────────────┴──────────────────┘
 ```
 
+## 帮助与支持
+
+- 第一次启动会有上手引导，介绍扩展安装、连接检测与 AI 隐私选项；之后可以在「设置 → 关于 → 帮助与反馈」重新查看。
+- 常见问题与排查步骤见 [docs/troubleshooting.md](docs/troubleshooting.md)。
+- 隐私与数据流向见 [docs/privacy.md](docs/privacy.md)，第三方组件许可见 [docs/third-party-notices.md](docs/third-party-notices.md)。
+- 反馈问题时请使用 [反馈模板](.github/ISSUE_TEMPLATE/feedback.yml)，并附上「设置 → 关于 → 导出诊断包」生成的诊断包；它只包含版本、平台、脱敏配置与日志末尾，不含正文或 API Key。
+
 ## 贡献指南
 
 我们欢迎各种形式的贡献，包括但不限于：
@@ -805,4 +813,4 @@ SQLite（scraped_items）
 - **禁止商用**：未经原作者书面授权，严禁用于任何商业目的（包括出售、付费服务、商业运营等）。
 - **禁止未经授权的二次发表**：严禁擅自复制代码、改名或打包并重新公开发表到其他平台。
 
-详细条款请参阅 [LICENSE](file:///Users/gusi/Github/grabby/LICENSE)。商业合作或授权请联系：czongxiao@gmail.com。
+详细条款请参阅 [LICENSE](LICENSE)。商业合作或授权请联系：czongxiao@gmail.com。

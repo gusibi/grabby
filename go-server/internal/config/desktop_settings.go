@@ -14,6 +14,13 @@ type DesktopSettings struct {
 	Version         int    `json:"version"`
 	ExternalEnabled bool   `json:"external_enabled"`
 	APIToken        string `json:"api_token"`
+	// OnboardingDone records that the first-run guide was finished or
+	// skipped, so it does not greet every launch.
+	OnboardingDone bool `json:"onboarding_done"`
+	// AIConsent records that the user agreed to send captured content to
+	// the third-party model providers they configure. It gates saving an
+	// enabled AI configuration from the desktop UI.
+	AIConsent bool `json:"ai_consent"`
 }
 
 const desktopSettingsFile = "desktop-settings.json"

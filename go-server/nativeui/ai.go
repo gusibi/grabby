@@ -694,6 +694,16 @@ func (a *App) removeProfile() {
 
 func (a *App) saveAIDraft() {
 	d := a.ensureAIDraft()
+	// Enabling AI means content will leave the machine, so the first save
+	// asks for the same consent the onboarding guide does.
+	if d.Enabled && !a.aiConsent {
+		a.consentAsk = true
+		return
+	}
+	a.persistAIDraft(d)
+}
+
+func (a *App) persistAIDraft(d *AISettings) {
 	for i := range d.Profiles {
 		normalizeProfileModels(&d.Profiles[i])
 	}

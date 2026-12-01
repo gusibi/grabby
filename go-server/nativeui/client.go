@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -135,6 +136,46 @@ func (c *Client) rawGet(path string) ([]byte, http.Header, error) {
 		return nil, nil, fmt.Errorf("%s", strings.TrimSpace(string(raw)))
 	}
 	return raw, resp.Header, nil
+}
+
+// exportAllTo streams the full data export to path. It writes through a
+// temporary file first so a failed download never leaves a half-written
+// backup where the user put it.
+func (c *Client) exportAllTo(path string) error {
+	resp, err := c.hcLong.Get(c.base + "/api/data/export")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		return fmt.Errorf("%s", strings.TrimSpace(string(raw)))
+	}
+	tmp := path + ".part"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, resp.Body); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// wipeData deletes collected content and fetch history, keeping the AI
+// configuration and the source definitions.
+func (c *Client) wipeData() error {
+	return c.post("/api/data/wipe", map[string]any{}, nil)
 }
 
 // rawPost sends an already encoded document, as the config importer takes.

@@ -38,18 +38,7 @@ func (a *App) library(c *ui.Context) ui.Element {
 					emptyState(c, "没有符合条件的内容", "换个订阅源或类型，或点「清除筛选」。")
 					return
 				}
-				if a.layout == 1 {
-					flatPanel(c, func() {
-						for i, it := range items {
-							if i > 0 {
-								ui.Divider(c)
-							}
-							a.itemRow(c, it)
-						}
-					})
-				} else {
-					a.feedGrid(c, items, a.cardColumns(c))
-				}
+				a.feedPanel(c, items)
 				a.loadMoreRow(c, "library")
 			})
 		})
@@ -178,6 +167,34 @@ func (a *App) feedGrid(c *ui.Context, items []Item, cols int) {
 	})
 }
 
+// feedPanel draws the feed in the chosen layout. The layout that leaves
+// drifts down as it fades while the one that arrives rises into place, so
+// the card/list switch reads as one surface changing rather than a jump
+// cut. The Transition keeps the fade but drops the drift when the desktop
+// asks for less motion.
+func (a *App) feedPanel(c *ui.Context, items []Item) {
+	ui.Column(c).Key(a.layout).Transition(ui.ElementTransition{
+		Duration:     200 * time.Millisecond,
+		Ease:         ui.EaseOut,
+		ExitDuration: 90 * time.Millisecond,
+		Enter:        &ui.Motion{Y: 8},
+		Exit:         &ui.Motion{},
+	}).Children(func() {
+		if a.layout == 1 {
+			flatPanel(c, func() {
+				for i, it := range items {
+					if i > 0 {
+						ui.Divider(c)
+					}
+					a.itemRow(c, it)
+				}
+			})
+			return
+		}
+		a.feedGrid(c, items, a.cardColumns(c))
+	})
+}
+
 func (a *App) itemCard(c *ui.Context, it Item) {
 	t := c.Theme()
 	bg := t.Surface
@@ -188,7 +205,7 @@ func (a *App) itemCard(c *ui.Context, it Item) {
 	if it.ReadStatus == 1 {
 		titleColor = t.TextMuted
 	}
-	card := ui.ButtonBase(c).Padding(0).Background(bg).Border(1, t.Border).Radius(16).
+	card := ui.ButtonBase(c).Padding(0).Background(bg).Border(1, t.Border).Radius(16).Clip().
 		Cursor(ui.CursorPointer).Transition(ui.ElementTransition{Duration: 150 * time.Millisecond})
 	if !t.Dark {
 		card = card.Shadow(0, 6, 18, -8, ui.Hex("#000000").Alpha(0.09))
@@ -197,8 +214,10 @@ func (a *App) itemCard(c *ui.Context, it Item) {
 		card.BorderColor(t.Text.Alpha(0.16))
 	}
 	card.Children(func() {
-		// Grow keeps the text flush left: a button centers its children.
-		ui.Column(c).Grow(1).Padding(16, 17).Gap(9).Children(func() {
+		// Grow keeps the text flush left; MinWidth(0) lets the column shrink to
+		// the card, so a long unbroken run such as a URL wraps instead of
+		// widening the card past its grid cell.
+		ui.Column(c).Grow(1).MinWidth(0).Padding(16, 17).Gap(9).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				dot := t.Accent.Alpha(0)
 				if it.ReadStatus == 0 {
@@ -207,7 +226,7 @@ func (a *App) itemCard(c *ui.Context, it Item) {
 				// The dot keeps its room when read, so sources line up
 				// across the cards of a row.
 				ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
-				ui.Text(c, shortSourceLabel(it)).FontSize(10.5).FontWeight(600).TextColor(t.Accent).LetterSpacing(0.2).Grow(1).MaxLines(1)
+				ui.Text(c, shortSourceLabel(it)).FontSize(10.5).FontWeight(600).TextColor(t.Accent).LetterSpacing(0.2).Grow(1).MinWidth(0).MaxLines(1)
 				ui.Text(c, timeAgo(itemTime(it))).FontSize(10.5).TextColor(textFaint(c))
 				star := ui.ButtonBase(c).Children(func() {
 					ui.Icon(c, starIcon(c, it.Starred == 1)).Size(13, 13)

@@ -49,16 +49,16 @@ func (TweetRecord) TableName() string { return "tweets" }
 // RedditPost is one archived Reddit submission, keyed by post id. subreddit
 // listing fetches upsert into this single table, deduping across fetches.
 type RedditPost struct {
-	ID          string  `gorm:"primaryKey;column:id" json:"id"`
-	Title       string  `gorm:"column:title" json:"title"`
-	Author      string  `gorm:"column:author" json:"author"`
-	Subreddit   string  `gorm:"column:subreddit" json:"subreddit"`
-	URL         string  `gorm:"column:url" json:"url"`         // permalink on reddit
-	ContentURL  string  `gorm:"column:content_url" json:"content_url"`
-	Body        string  `gorm:"column:body" json:"body"`
-	Score       int     `gorm:"column:score" json:"score"`
-	NumComments int     `gorm:"column:num_comments" json:"num_comments"`
-	CreatedUTC  float64 `gorm:"column:created_utc" json:"created_utc"`
+	ID          string    `gorm:"primaryKey;column:id" json:"id"`
+	Title       string    `gorm:"column:title" json:"title"`
+	Author      string    `gorm:"column:author" json:"author"`
+	Subreddit   string    `gorm:"column:subreddit" json:"subreddit"`
+	URL         string    `gorm:"column:url" json:"url"` // permalink on reddit
+	ContentURL  string    `gorm:"column:content_url" json:"content_url"`
+	Body        string    `gorm:"column:body" json:"body"`
+	Score       int       `gorm:"column:score" json:"score"`
+	NumComments int       `gorm:"column:num_comments" json:"num_comments"`
+	CreatedUTC  float64   `gorm:"column:created_utc" json:"created_utc"`
 	FetchedAt   time.Time `gorm:"column:fetched_at" json:"fetched_at"`
 }
 
@@ -69,18 +69,18 @@ func (RedditPost) TableName() string { return "reddit_posts" }
 // notes / note detail fetches upsert into this single table, deduping across
 // fetches.
 type XhsNote struct {
-	ID             string  `gorm:"primaryKey;column:id" json:"id"`
-	Title          string  `gorm:"column:title" json:"title"`
-	Desc           string  `gorm:"column:desc" json:"desc"`
-	Type           string  `gorm:"column:type" json:"type"`
-	Author         string  `gorm:"column:author" json:"author"`
-	AuthorID       string  `gorm:"column:author_id" json:"author_id"`
-	LikedCount     string  `gorm:"column:liked_count" json:"liked_count"`
-	CollectedCount string  `gorm:"column:collected_count" json:"collected_count"`
-	CommentCount   string  `gorm:"column:comment_count" json:"comment_count"`
-	ShareCount     string  `gorm:"column:share_count" json:"share_count"`
-	URL            string  `gorm:"column:url" json:"url"`
-	Images         []string `gorm:"column:images;serializer:json" json:"images"`
+	ID             string    `gorm:"primaryKey;column:id" json:"id"`
+	Title          string    `gorm:"column:title" json:"title"`
+	Desc           string    `gorm:"column:desc" json:"desc"`
+	Type           string    `gorm:"column:type" json:"type"`
+	Author         string    `gorm:"column:author" json:"author"`
+	AuthorID       string    `gorm:"column:author_id" json:"author_id"`
+	LikedCount     string    `gorm:"column:liked_count" json:"liked_count"`
+	CollectedCount string    `gorm:"column:collected_count" json:"collected_count"`
+	CommentCount   string    `gorm:"column:comment_count" json:"comment_count"`
+	ShareCount     string    `gorm:"column:share_count" json:"share_count"`
+	URL            string    `gorm:"column:url" json:"url"`
+	Images         []string  `gorm:"column:images;serializer:json" json:"images"`
 	FetchedAt      time.Time `gorm:"column:fetched_at" json:"fetched_at"`
 }
 

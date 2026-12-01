@@ -28,9 +28,9 @@ type Post struct {
 	Title       string  `json:"title"`
 	Author      string  `json:"author"`
 	Subreddit   string  `json:"subreddit"`
-	URL         string  `json:"url"`          // permalink on reddit
-	ContentURL  string  `json:"content_url"`  // the link the post points to (image/article)
-	Body        string  `json:"body"`         // selftext (text posts)
+	URL         string  `json:"url"`         // permalink on reddit
+	ContentURL  string  `json:"content_url"` // the link the post points to (image/article)
+	Body        string  `json:"body"`        // selftext (text posts)
 	Score       int     `json:"score"`
 	NumComments int     `json:"num_comments"`
 	CreatedUTC  float64 `json:"created_utc"`
@@ -38,12 +38,12 @@ type Post struct {
 
 // Comment is one node in a thread's comment tree.
 type Comment struct {
-	ID       string    `json:"id"`
-	Author   string    `json:"author"`
-	Body     string    `json:"body"`
-	Score    int       `json:"score"`
-	Created  float64   `json:"created_utc"`
-	Replies  []Comment `json:"replies,omitempty"`
+	ID      string    `json:"id"`
+	Author  string    `json:"author"`
+	Body    string    `json:"body"`
+	Score   int       `json:"score"`
+	Created float64   `json:"created_utc"`
+	Replies []Comment `json:"replies,omitempty"`
 }
 
 // Thread is the parsed result of a post comments page .json.

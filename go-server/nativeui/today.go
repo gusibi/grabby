@@ -38,18 +38,7 @@ func (a *App) today(c *ui.Context) ui.Element {
 				emptyState(c, "今天还没有符合条件的内容", "换个类型或来源，或清除筛选；今天的全部内容都在内容库。")
 				return
 			}
-			if a.layout == 1 {
-				flatPanel(c, func() {
-					for i, it := range items {
-						if i > 0 {
-							ui.Divider(c)
-						}
-						a.itemRow(c, it)
-					}
-				})
-			} else {
-				a.feedGrid(c, items, a.cardColumns(c))
-			}
+			a.feedPanel(c, items)
 			a.loadMoreRow(c, "today")
 		})
 	})

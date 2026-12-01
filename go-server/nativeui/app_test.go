@@ -15,6 +15,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
+
+	"go-server/internal/config"
 )
 
 // fixtureApp returns an App populated with representative state, so every view
@@ -211,6 +213,33 @@ func TestReaderClosedRender(t *testing.T) {
 	}
 }
 
+// TestCardTitleWrapsInsideCard guards the card's text against a long
+// unbroken run, such as a URL path in a tweet, widening the card's inner
+// column past its grid cell.
+func TestCardTitleWrapsInsideCard(t *testing.T) {
+	a := fixtureApp()
+	a.view, a.reader.Open = "library", false
+	const title = "Viking (@vikingmute): 好文章推荐推荐 https://newsletter.maartengrootendorst.com/p/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	a.items[0].Title = title
+	a.viewItems["library"] = a.items
+	tester := ui.NewTester(a.View, 1280, 900)
+	tester.Frame()
+	long, ok := tester.Find(title)
+	if !ok {
+		t.Fatal("card title is not rendered")
+	}
+	// The card beside it in the same row holds a short title, so its text
+	// box is the width a card gives its column. The long title may wrap
+	// onto two lines but must not get a wider box than that.
+	short, ok := tester.Find("第二条内容")
+	if !ok {
+		t.Fatal("neighbouring card title is not rendered")
+	}
+	if long.W > short.W+0.5 {
+		t.Fatalf("card title width = %.1f, want <= %.1f (the card's inner width)", long.W, short.W)
+	}
+}
+
 func TestConfirmDialogRender(t *testing.T) {
 	a := fixtureApp()
 	a.view = "sources"
@@ -225,7 +254,74 @@ func TestConfirmDialogRender(t *testing.T) {
 	}
 }
 
+func TestOnboardingDialogFinishesAndPersists(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", dir)
+	a := fixtureApp()
+	a.onboardingOpen = true
+	tester := ui.NewTester(a.View, 1280, 860)
+	tester.Frame()
+	if !tester.HasText("欢迎使用 Grabby") {
+		t.Fatal("onboarding dialog is not rendered")
+	}
+	if err := tester.Click("跳过引导"); err != nil {
+		t.Fatalf("click 跳过引导: %v", err)
+	}
+	tester.Frame()
+	if a.onboardingOpen {
+		t.Fatal("onboarding dialog is still open after skipping")
+	}
+	cfg := config.LoadDesktopSettings()
+	if !cfg.OnboardingDone {
+		t.Fatal("skipping the guide did not persist onboarding_done")
+	}
+}
+
+func TestAboutPrivacySectionRenders(t *testing.T) {
+	a := fixtureApp()
+	a.view, a.settingsTab, a.reader.Open = "settings", "about", false
+	tester := ui.NewTester(a.View, 1280, 900)
+	tester.Frame()
+	for _, text := range []string{"隐私与数据", "导出全部数据", "删除全部内容", "导出诊断包", "反馈问题", "重新查看上手引导"} {
+		if !tester.HasText(text) {
+			t.Fatalf("about tab is missing %q", text)
+		}
+	}
+}
+
+func TestEnablingAIAsksForConsent(t *testing.T) {
+	a := fixtureApp()
+	a.aiConsent = false
+	a.saveAIDraft()
+	if !a.consentAsk {
+		t.Fatal("saving an enabled AI config without consent did not ask")
+	}
+	if a.aiBusy {
+		t.Fatal("the draft was persisted before consent")
+	}
+}
+
+func TestConsentDialogRenders(t *testing.T) {
+	a := fixtureApp()
+	a.consentAsk = true
+	tester := ui.NewTester(a.View, 1180, 800)
+	tester.Frame()
+	if !tester.HasText("启用 AI 功能") || !tester.HasText("同意并启用") {
+		t.Fatal("consent dialog is not rendered")
+	}
+}
+
+func TestShortcutNavigation(t *testing.T) {
+	a := fixtureApp()
+	a.view = "today"
+	a.shortcutGo("library")
+	if a.view != "library" {
+		t.Fatalf("view = %q after Cmd+2, want library", a.view)
+	}
+}
+
 func TestSidebarNavigate(t *testing.T) {
+
 	a := fixtureApp()
 	a.reader.Open = false
 	tester := ui.NewTester(a.View, 1280, 840)

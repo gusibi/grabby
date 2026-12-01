@@ -1,0 +1,78 @@
+name: 问题反馈 / Feedback
+description: 报告 Bug、安装或使用问题，也可以提功能建议
+title: "[Feedback] "
+labels: ["feedback"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！为了让问题能更快定位，请尽量填写版本、平台和复现步骤。
+        如果是崩溃、连接失败或界面异常，请附上诊断包：
+        **设置 → 关于 → 导出诊断包**。诊断包只包含版本、平台、脱敏后的配置与日志，
+        不包含内容正文和 API Key。
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: 问题类型
+      options:
+        - 安装 / 启动
+        - Chrome 扩展连接
+        - 抓取内容
+        - AI 分析 / 日报 / 翻译
+        - 更新
+        - 界面显示
+        - 功能建议
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Grabby 版本
+      description: 设置 → 关于 → 关于与更新 里可以看到，例如 0.10.0
+      placeholder: "0.10.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 系统
+      options:
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Windows
+        - Linux
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从打开 App 开始，按顺序写下点了什么、看到了什么。
+      placeholder: |
+        1. 打开 Grabby
+        2. 在「内容库」点击刷新
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果与实际结果
+      description: 如果不确定原因，写出「我以为会……，但实际……」就足够了。
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 诊断包与其他信息
+      description: 把导出的 zip 直接拖进这里。注意不要粘贴 API Key、Cookie 或私人内容。
+      placeholder: 拖入 grabby-diagnostics-*.zip，或补充截图 / 报错文本
+    validations:
+      required: false
