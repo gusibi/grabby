@@ -137,9 +137,12 @@ func (c *Client) downloadFile(ctx context.Context, url, dest string, progress Pr
 	stalled := &atomic.Bool{}
 	progressCh := make(chan struct{}, 1)
 	watchDone := make(chan struct{})
+	// Read the timeout before starting the watcher: the goroutine can outlive
+	// downloadFile, and tests change the package variable between tests.
+	timeout := stallTimeout
 	defer close(watchDone)
 	go func() {
-		timer := time.NewTimer(stallTimeout)
+		timer := time.NewTimer(timeout)
 		defer timer.Stop()
 		for {
 			select {
@@ -152,7 +155,7 @@ func (c *Client) downloadFile(ctx context.Context, url, dest string, progress Pr
 					default:
 					}
 				}
-				timer.Reset(stallTimeout)
+				timer.Reset(timeout)
 			case <-timer.C:
 				stalled.Store(true)
 				cancel()
