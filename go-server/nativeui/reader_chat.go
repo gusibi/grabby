@@ -50,7 +50,7 @@ func (a *App) openReaderChat(reset bool) {
 		s = &ChatSession{}
 		a.chats[it.ID] = s
 		a.chat.Draft = ""
-		a.sendReaderChat(it.ID, s, "请解读这篇文章", true)
+		a.sendReaderChat(it.ID, s, tr("Explain this article."), true)
 	}
 }
 
@@ -94,7 +94,7 @@ func (a *App) retryReaderChat() {
 	}
 	s.Err = ""
 	if len(s.Messages) == 0 {
-		a.sendReaderChat(it.ID, s, "请解读这篇文章", true)
+		a.sendReaderChat(it.ID, s, tr("Explain this article."), true)
 		return
 	}
 	if last := len(s.Messages) - 1; s.Messages[last].Role == "assistant" {
@@ -160,7 +160,7 @@ func (a *App) startReaderChatStream(itemID int64, s *ChatSession) {
 					}
 					if streamErr == nil {
 						if n := len(s.Messages); n > 0 && s.Messages[n-1].Role == "assistant" && strings.TrimSpace(s.Messages[n-1].Content) == "" {
-							streamErr = fmt.Errorf("模型没有返回内容")
+							streamErr = fmt.Errorf("%s", tr("The model returned nothing."))
 						}
 					}
 					if streamErr != nil {
@@ -235,16 +235,16 @@ func (a *App) readerChatHeader(c *ui.Context, it Item, s *ChatSession) {
 			ui.Icon(c, iconSparkle).Size(14, 14).TextColor(t.Accent)
 		})
 		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, "AI 解读").FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
-			ui.Text(c, truncate(orDefault(it.Title, "未命名内容"), 52)).FontSize(11.5).TextColor(textSoft(c)).MaxLines(1)
+			ui.Text(c, tr("AI explain")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
+			ui.Text(c, truncate(orDefault(it.Title, tr("Untitled")), 52)).FontSize(11.5).TextColor(textSoft(c)).MaxLines(1)
 		})
 		if s.ModelUsed != "" {
 			softChip(c, truncate(displayModel(s.ModelUsed), 26))
 		}
-		if iconButton(c, iconRefresh, "重新解读").Clicked() {
+		if iconButton(c, iconRefresh, tr("Re-explain")).Clicked() {
 			a.openReaderChat(true)
 		}
-		if iconButton(c, iconClose, "关闭").Clicked() {
+		if iconButton(c, iconClose, tr("Close")).Clicked() {
 			a.chat.Open = false
 		}
 	})
@@ -263,12 +263,12 @@ func (a *App) readerChatTranscript(c *ui.Context, s *ChatSession) {
 				readerChatMessage(c, m, s.Streaming && last)
 			}
 			if visible == 0 && !s.Streaming {
-				hint(c, "点「重新解读」让 AI 从这篇文章开始分析。")
+				hint(c, tr("Tap “Re-explain” to have the AI start from this article."))
 			}
 			if s.Err != "" {
 				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, s.Err).FontSize(12).TextColor(c.Theme().Danger).Grow(1).MaxLines(3)
-					if quietButton(c, "重试").FontSize(11.5).Clicked() {
+					if quietButton(c, tr("Retry")).FontSize(11.5).Clicked() {
 						a.retryReaderChat()
 					}
 				})
@@ -300,7 +300,7 @@ func readerChatMessage(c *ui.Context, m ChatMessage, streaming bool) {
 		if strings.TrimSpace(m.Content) == "" && streaming {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
-				ui.Text(c, "正在阅读这篇文章…").FontSize(12).TextColor(textSoft(c))
+				ui.Text(c, tr("Reading this article…")).FontSize(12).TextColor(textSoft(c))
 			})
 			return
 		}
@@ -310,7 +310,7 @@ func readerChatMessage(c *ui.Context, m ChatMessage, streaming bool) {
 		if streaming {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				ui.Spinner(c)
-				ui.Text(c, "正在生成…").FontSize(11).TextColor(textFaint(c))
+				ui.Text(c, tr("Generating…")).FontSize(11).TextColor(textFaint(c))
 			})
 		}
 	})
@@ -324,7 +324,7 @@ func (a *App) readerChatComposer(c *ui.Context, s *ChatSession) {
 	ui.Column(c).Padding(14, 18, 16, 18).Gap(7).Shrink(0).Children(func() {
 		send := false
 		ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {
-			ta := ui.TextArea(c, &a.chat.Draft).Height(62).Grow(1).Placeholder("继续追问这篇文章，例如：这个结论有哪些证据？")
+			ta := ui.TextArea(c, &a.chat.Draft).Height(62).Grow(1).Placeholder(tr("Ask a follow-up about this article, e.g. what evidence supports this?"))
 			ta.OnTextKey(func(k ui.TextKey) bool {
 				if k.Key != ui.KeyEnter || k.Mods != 0 {
 					return false
@@ -339,11 +339,11 @@ func (a *App) readerChatComposer(c *ui.Context, s *ChatSession) {
 				return true
 			})
 			disabled := s.Streaming || strings.TrimSpace(a.chat.Draft) == ""
-			if primaryButton(c, "发送", disabled).Clicked() && !disabled {
+			if primaryButton(c, tr("Send"), disabled).Clicked() && !disabled {
 				send = true
 			}
 		})
-		hint(c, "Enter 发送 · Shift+Enter 换行 · AI 只基于当前文章回答")
+		hint(c, tr("Enter to send · Shift+Enter for a new line · The AI answers only from this article"))
 		if send {
 			a.submitReaderChat()
 		}

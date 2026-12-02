@@ -143,6 +143,9 @@ type App struct {
 	onboardingStep int
 	onboardingDone bool
 	aiConsent      bool
+	// langPref is the interface language preference; "auto" follows the
+	// system. uiLanguage in i18n.go resolves it for the frame.
+	langPref Language
 	// consentAsk is shown when the user enables AI without having agreed to
 	// send content to their model provider yet.
 	consentAsk bool
@@ -292,13 +295,21 @@ func (a *App) Start(win *mygo.Window) {
 	cfg := config.LoadDesktopSettings()
 	a.onboardingDone = cfg.OnboardingDone
 	a.aiConsent = cfg.AIConsent
+	a.langPref = normalizeLanguage(cfg.Language)
+	a.applyLanguage()
+	// Keep MyGO's own menus and controls on the same language the interface
+	// files choose, even when the choice came from desktop-settings.json rather
+	// than this launch's settings page.
+	if a.langPref != LanguageAuto {
+		mygo.App.SetLocale(string(a.langPref))
+	}
 	a.onboardingOpen = !cfg.OnboardingDone
 	wv, err := win.NewWebView(mygo.WebViewOptions{
 		BackgroundColor:   "light-dark(#ffffff, #1c1c1e)",
 		ScrollToContainer: false,
 	})
 	if err != nil {
-		a.notifyErr("无法创建阅读视图: " + err.Error())
+		a.notifyErr(tr("Could not create the reading view: %s", err.Error()))
 		return
 	}
 	a.readerWV = wv
@@ -319,6 +330,7 @@ func (a *App) Start(win *mygo.Window) {
 
 // View is the window's content function.
 func (a *App) View(c *ui.Context) {
+	a.applyLanguage()
 	a.applyTheme(c)
 	a.drainToasts(c)
 	a.ensureData()
@@ -462,22 +474,22 @@ func (a *App) sidebar(c *ui.Context) {
 
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(0, 12, 12, 12).Gap(3).Children(func() {
-				a.navSection(c, "内容", func() {
-					a.navItem(c, "today", iconToday, "今天", "")
-					a.navItem(c, "library", iconLibrary, "内容库", countLabel(a.stats.UnreadCount))
-					a.navItem(c, "sources", iconRSS, "RSS 源", "")
-					a.navItem(c, "news", iconNews, "新闻源", "")
+				a.navSection(c, tr("Content"), func() {
+					a.navItem(c, "today", iconToday, tr("Today"), "")
+					a.navItem(c, "library", iconLibrary, tr("Library"), countLabel(a.stats.UnreadCount))
+					a.navItem(c, "sources", iconRSS, tr("RSS Feeds"), "")
+					a.navItem(c, "news", iconNews, tr("News"), "")
 				})
-				a.navSection(c, "智能", func() {
-					a.navItem(c, "ai", iconAI, "AI 分析", "")
-					a.navItem(c, "daily", iconDaily, "AI 日报", "")
+				a.navSection(c, tr("AI"), func() {
+					a.navItem(c, "ai", iconAI, tr("AI Analysis"), "")
+					a.navItem(c, "daily", iconDaily, tr("AI Digest"), "")
 				})
-				a.navSection(c, "服务", func() {
-					a.navItem(c, "devices", iconDevices, "浏览器设备", countLabel(len(a.browsers)))
-					a.navItem(c, "apihub", iconAPI, "API 接入", "")
+				a.navSection(c, tr("Service"), func() {
+					a.navItem(c, "devices", iconDevices, tr("Browsers"), countLabel(len(a.browsers)))
+					a.navItem(c, "apihub", iconAPI, tr("API Access"), "")
 				})
-				a.navSection(c, "偏好", func() {
-					a.navItem(c, "settings", iconSettings, "设置", "")
+				a.navSection(c, tr("Preferences"), func() {
+					a.navItem(c, "settings", iconSettings, tr("Settings"), "")
 				})
 			})
 		})
@@ -489,9 +501,13 @@ func (a *App) sidebar(c *ui.Context) {
 				dot = t.Success
 			}
 			ui.Box(c).Size(7, 7).Radius(4).Background(dot)
-			label := "扩展未连接"
+			label := tr("No extension connected")
 			if a.health.BrowserConnected {
-				label = fmt.Sprintf("%d 个浏览器在线", len(a.browsers))
+				if n := len(a.browsers); n > 0 {
+					label = fmt.Sprintf(trn(n, "%d browser online", "%d browsers online"), n)
+				} else {
+					label = tr("Extension connected")
+				}
 			}
 			ui.Text(c, label).FontSize(11).TextColor(textSoft(c)).Grow(1)
 			ui.Text(c, ":"+fmt.Sprint(a.port())).FontSize(10.5).TextColor(textFaint(c)).Font("monospace")
@@ -575,9 +591,9 @@ func (a *App) navigate(view string) {
 func (a *App) header(c *ui.Context) {
 	t := c.Theme()
 	titles := map[string]string{
-		"today": "今天", "library": "内容库", "sources": "RSS 源", "news": "新闻源",
-		"ai": "AI 分析", "daily": "AI 日报", "devices": "浏览器设备",
-		"apihub": "API 接入", "settings": "设置",
+		"today": tr("Today"), "library": tr("Library"), "sources": tr("RSS Feeds"), "news": tr("News"),
+		"ai": tr("AI Analysis"), "daily": tr("AI Digest"), "devices": tr("Browsers"),
+		"apihub": tr("API Access"), "settings": tr("Settings"),
 	}
 	ui.Row(c).Height(60).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Stretch).Children(func() {
 		ui.Row(c).Grow(1).MinWidth(0).Justify(ui.Center).Children(func() {
@@ -597,34 +613,34 @@ func (a *App) header(c *ui.Context) {
 
 func (a *App) headerSubtitle() string {
 	if f := a.filters[a.view]; f != nil && f.SourceID != "" {
-		sub := "只看 · " + a.sourceDisplayName(f.SourceID)
+		sub := tr("Source: %s", a.sourceDisplayName(f.SourceID))
 		if total, unread := a.sourceContentCount(f.SourceID); total > 0 {
-			sub += fmt.Sprintf(" · %d 条内容", total)
+			sub += fmt.Sprintf(trn(total, " · %d item", " · %d items"), total)
 			if unread > 0 {
-				sub += fmt.Sprintf("，%d 未读", unread)
+				sub += fmt.Sprintf(tr(", %d unread"), unread)
 			}
 		}
 		return sub
 	}
 	switch a.view {
 	case "today":
-		return time.Now().Format("2006 年 1 月 2 日") + " · 本地优先的阅读台"
+		return dateLong(time.Now()) + " · " + tr("A local-first reading desk")
 	case "library":
-		return "筛选、搜索并回看全部已归档内容"
+		return tr("Filter, search and revisit everything you've archived")
 	case "sources":
-		return fmt.Sprintf("%d 个订阅源", len(a.sources))
+		return fmt.Sprintf(trn(len(a.sources), "%d feed", "%d feeds"), len(a.sources))
 	case "news":
-		return "按话题分组查看来源，并通过浏览器扩展实时采集平台内容"
+		return tr("Browse sources by topic and capture platform content through the browser extension")
 	case "ai":
-		return "自动评分、分类、摘要，并筛选高质量内容"
+		return tr("Scores, categories and summaries, with the best content surfaced automatically")
 	case "daily":
-		return "按日期与类型回看 AI 早报 / 晚报"
+		return tr("Revisit AI morning and evening digests by date and type")
 	case "devices":
-		return "一个服务可同时连接多台 Chrome，按名称路由抓取任务"
+		return tr("One server can serve several Chrome browsers and route captures by name")
 	case "apihub":
-		return "同一进程提供 HTTP / WebSocket / MCP，可作为浏览器自动化 API 中转站"
+		return tr("HTTP, WebSocket and MCP from one process — a relay for browser automation")
 	case "settings":
-		return "服务、模型、提示词、安全与数据"
+		return tr("Service, models, prompts, security and data")
 	}
 	return ""
 }
@@ -634,35 +650,35 @@ func (a *App) headerActions(c *ui.Context) {
 		switch a.view {
 		case "today", "library":
 			seg := a.layout
-			if ui.Segmented(c, &seg, "卡片", "列表").Changed() {
+			if ui.Segmented(c, &seg, tr("Grid"), tr("List")).Changed() {
 				a.layout = seg
 			}
-			iconButton(c, iconRefresh, "刷新").OnClick(func() { a.reloadItems(a.view) })
+			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadItems(a.view) })
 		case "sources":
-			if iconTextButton(c, iconPlus, "添加数据源").Clicked() {
+			if iconTextButton(c, iconPlus, tr("Add source")).Clicked() {
 				a.openSourceDialog(nil)
 			}
-			iconButton(c, iconRefresh, "刷新").OnClick(func() { a.reloadView("sources") })
+			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadView("sources") })
 		case "ai":
-			if iconTextButton(c, iconSettings, "模型设置").Clicked() {
+			if iconTextButton(c, iconSettings, tr("Model settings")).Clicked() {
 				a.settingsTab = "models"
 				a.navigate("settings")
 			}
-			if iconTextButton(c, iconBolt, "立即评测").Clicked() {
-				a.runAsync("已开始全量评测", a.client.startEvaluation)
+			if iconTextButton(c, iconBolt, tr("Run evaluation")).Clicked() {
+				a.runAsync(tr("Evaluation started"), a.client.startEvaluation)
 			}
-			iconButton(c, iconRefresh, "刷新").OnClick(func() { a.reloadView("ai") })
+			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadView("ai") })
 		case "devices":
-			iconButton(c, iconRefresh, "刷新").OnClick(func() { a.reloadView("devices") })
+			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadView("devices") })
 		case "settings":
-			if iconTextButton(c, iconCheck, "刷新").Clicked() {
+			if iconTextButton(c, iconCheck, tr("Refresh")).Clicked() {
 				a.reloadView("settings")
 			}
 			// The page is longer than a window, so the commit action sits in
 			// the header where it stays in reach from any section. Saving
 			// before the settings load would push defaults over the server's.
 			ready := a.aiDraft != nil || a.aiSettings != nil
-			if primaryButton(c, "保存设置", a.aiBusy || !ready).Clicked() && ready && !a.aiBusy {
+			if primaryButton(c, tr("Save settings"), a.aiBusy || !ready).Clicked() && ready && !a.aiBusy {
 				a.saveAIDraft()
 			}
 		}
@@ -1130,7 +1146,7 @@ func (a *App) markRead(it Item, read bool) {
 }
 
 func (a *App) reanalyze(it Item) {
-	a.runAsync("已重新提交分析", func() error { return a.client.reanalyze(it.ID) })
+	a.runAsync(tr("Analysis queued again"), func() error { return a.client.reanalyze(it.ID) })
 }
 
 func (a *App) runAsync(success string, fn func() error) {
@@ -1156,9 +1172,9 @@ func (a *App) dialogs(c *ui.Context) {
 		msg := a.confirm.Message
 		action := a.confirm.ActionLabel
 		if action == "" {
-			action = "确定"
+			action = tr("OK")
 		}
-		switch ui.AlertDialog(c, &a.confirm.Open, title, msg, "取消", action) {
+		switch ui.AlertDialog(c, &a.confirm.Open, title, msg, tr("Cancel"), action) {
 		case 1:
 			a.confirm.Open = false
 			run := a.confirm.Run
@@ -1190,7 +1206,7 @@ func (a *App) filter(c *ui.Context, view string) {
 		return
 	}
 	modes := []struct{ id, label string }{
-		{"all", "全部"}, {"unread", "未读"}, {"starred", "收藏"}, {"quality", "AI 优质"},
+		{"all", tr("All")}, {"unread", tr("Unread")}, {"starred", tr("Starred")}, {"quality", tr("AI picks")},
 	}
 	ui.Row(c).Gap(10).Wrap().AlignItems(ui.Center).Children(func() {
 		// The modes are one segmented control: a row of separately filled
@@ -1216,7 +1232,7 @@ func (a *App) filter(c *ui.Context, view string) {
 					continue
 				}
 				cat := cat
-				b := pill(c, cat.Name, f.AICategory == cat.Name)
+				b := pill(c, categoryDisplay(cat.Name), f.AICategory == cat.Name)
 				b.OnClick(func() {
 					if f.AICategory == cat.Name {
 						f.AICategory = ""
@@ -1227,26 +1243,26 @@ func (a *App) filter(c *ui.Context, view string) {
 				})
 			}
 		} else if f.SourceCategory != "" {
-			pill(c, f.SourceCategory, true).OnClick(func() {
+			pill(c, categoryDisplay(f.SourceCategory), true).OnClick(func() {
 				f.SourceCategory = ""
 				a.reloadItems(view)
 			})
 		}
 		if f.SourceID != "" {
-			pill(c, "订阅源: "+truncate(a.sourceDisplayName(f.SourceID), 18), true).OnClick(func() {
+			pill(c, tr("Source · %s", truncate(a.sourceDisplayName(f.SourceID), 18)), true).OnClick(func() {
 				f.SourceID = ""
 				a.reloadItems(view)
 			})
 		}
 		if f.Query != "" {
-			pill(c, "搜索: "+truncate(f.Query, 18), true).OnClick(func() {
+			pill(c, tr("Search: %s", truncate(f.Query, 18)), true).OnClick(func() {
 				f.Query = ""
 				a.searchDraft = ""
 				a.reloadItems(view)
 			})
 		}
 		if f.Mode != "all" || f.Query != "" || f.AICategory != "" || f.SourceCategory != "" || f.SourceID != "" {
-			quietButton(c, "清除筛选").FontSize(11.5).OnClick(func() {
+			quietButton(c, tr("Clear filters")).FontSize(11.5).OnClick(func() {
 				*f = *newFilter()
 				a.searchDraft = ""
 				a.reloadItems(view)
@@ -1261,7 +1277,7 @@ func (a *App) searchBar(c *ui.Context, view string) {
 		return
 	}
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		sf := ui.SearchField(c, &a.searchDraft).Grow(1).Height(36).Placeholder("搜索标题、摘要与正文…").Label("搜索")
+		sf := ui.SearchField(c, &a.searchDraft).Grow(1).Height(36).Placeholder(tr("Search titles, summaries and content…")).Label(tr("Search"))
 		if a.focusSearch {
 			sf = sf.AutoFocus()
 			a.focusSearch = false
@@ -1287,7 +1303,7 @@ func (a *App) errorBanner(c *ui.Context) {
 	t := c.Theme()
 	ui.Row(c).Padding(10, 14).Background(t.Danger.Alpha(0.08)).Radius(10).Gap(10).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, a.errText).FontSize(12).TextColor(t.Danger).Grow(1)
-		quietButton(c, "重试").FontSize(12).OnClick(func() {
+		quietButton(c, tr("Retry")).FontSize(12).OnClick(func() {
 			a.errText = ""
 			a.reloadView(a.view)
 		})

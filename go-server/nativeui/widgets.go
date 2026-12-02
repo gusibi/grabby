@@ -230,13 +230,19 @@ func usageChart(c *ui.Context, days []UsageByDay) ui.Element {
 				})
 				ui.Text(c, count).FontSize(10.5).TextColor(textSoft(c)).Width(40).TextAlign(ui.End).Shrink(0)
 			})
-			row.Tooltip(fmt.Sprintf("%s · %d 请求 · %s tokens", d.Day, d.Requests, humanTokens(d.Tokens)))
+			row.Tooltip(fmt.Sprintf(tr("%s · %d requests · %s tokens"), d.Day, d.Requests, humanTokens(d.Tokens)))
 		}
 	})
 }
 
 func shortDay(day string) string {
 	if len(day) >= 10 {
+		if t, err := time.Parse("2006-01-02", day); err == nil {
+			if uiLanguage() == LanguageZH {
+				return t.Format("01-02")
+			}
+			return t.Format("Jan 2")
+		}
 		return day[5:10]
 	}
 	return day
@@ -312,7 +318,10 @@ func formatDate(t time.Time) string {
 	if t.IsZero() {
 		return "—"
 	}
-	return t.Local().Format("01-02")
+	if uiLanguage() == LanguageZH {
+		return t.Local().Format("01-02")
+	}
+	return t.Local().Format("Jan 2")
 }
 
 func timeAgo(t time.Time) string {
@@ -322,13 +331,13 @@ func timeAgo(t time.Time) string {
 	d := time.Since(t)
 	switch {
 	case d < time.Minute:
-		return "刚刚"
+		return tr("just now")
 	case d < time.Hour:
-		return fmt.Sprintf("%d 分钟前", int(d.Minutes()))
+		return fmt.Sprintf(tr("%dm ago"), int(d.Minutes()))
 	case d < 24*time.Hour:
-		return fmt.Sprintf("%d 小时前", int(d.Hours()))
+		return fmt.Sprintf(tr("%dh ago"), int(d.Hours()))
 	case d < 7*24*time.Hour:
-		return fmt.Sprintf("%d 天前", int(d.Hours()/24))
+		return fmt.Sprintf(tr("%dd ago"), int(d.Hours()/24))
 	default:
 		return t.Local().Format("2006-01-02")
 	}

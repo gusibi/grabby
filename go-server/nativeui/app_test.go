@@ -63,6 +63,13 @@ const dailyFixtureJSON = `{
 
 func fixtureApp() *App {
 	a := New(NewClient("http://127.0.0.1:1"))
+	// Existing assertions read Chinese labels; the language preference pins the
+	// frame language regardless of the machine running the tests. GRABBY_UI_LANG=en
+	// flips the fixtures for screenshotting the English interface.
+	a.langPref = LanguageZH
+	if os.Getenv("GRABBY_UI_LANG") == "en" {
+		a.langPref = LanguageEN
+	}
 	now := time.Now()
 	a.health = Health{Status: "ok", BrowserConnected: true, BrowserCount: 1}
 	a.stats = Stats{
@@ -199,6 +206,49 @@ func TestViewsRender(t *testing.T) {
 				t.Fatalf("view %q does not show %q", tc.view, tc.text)
 			}
 		})
+	}
+}
+
+// TestViewsRenderEnglish pins the English interface text, so a view never
+// falls back to the Chinese catalog through a missed translation.
+func TestViewsRenderEnglish(t *testing.T) {
+	cases := []struct {
+		view string
+		text string
+	}{
+		{"today", "Today"},
+		{"library", "Library"},
+		{"sources", "RSS Feeds"},
+		{"news", "News"},
+		{"ai", "AI Analysis"},
+		{"daily", "AI Digest"},
+		{"devices", "Browsers"},
+		{"apihub", "API Access"},
+		{"settings", "Settings"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.view, func(t *testing.T) {
+			a := fixtureApp()
+			a.langPref = LanguageEN
+			a.view = tc.view
+			tester := ui.NewTester(a.View, 1280, 840)
+			tester.Frame()
+			if !tester.HasText(tc.text) {
+				t.Fatalf("view %q does not show %q", tc.view, tc.text)
+			}
+		})
+	}
+
+	// The About tab is below the fold, so it gets its own frame.
+	a := fixtureApp()
+	a.langPref = LanguageEN
+	a.view, a.settingsTab = "settings", "about"
+	tester := ui.NewTester(a.View, 1280, 1600)
+	tester.Frame()
+	for _, text := range []string{"Privacy & data", "Export all data", "Help & feedback", "About & updates"} {
+		if !tester.HasText(text) {
+			t.Fatalf("English About tab does not show %q", text)
+		}
 	}
 }
 

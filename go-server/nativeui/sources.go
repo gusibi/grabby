@@ -27,21 +27,21 @@ func (a *App) sourcesView(c *ui.Context) ui.Element {
 				}
 			}
 			statsBar(c,
-				statItem{Value: fmt.Sprint(len(a.sources)), Label: "全部订阅源"},
-				statItem{Value: fmt.Sprint(enabled), Label: "已启用"},
-				statItem{Value: fmt.Sprint(disabled), Label: "已停用"},
-				statItem{Value: fmt.Sprint(len(groups)), Label: "分组"},
+				statItem{Value: fmt.Sprint(len(a.sources)), Label: tr("All sources")},
+				statItem{Value: fmt.Sprint(enabled), Label: tr("Enabled")},
+				statItem{Value: fmt.Sprint(disabled), Label: tr("Paused")},
+				statItem{Value: fmt.Sprint(len(groups)), Label: tr("Groups")},
 			)
 
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "订阅源").FontSize(17).FontWeight(650).LetterSpacing(-0.3).Grow(1)
-				if quietButton(c, "全部抓取").Clicked() {
+				ui.Text(c, tr("Sources")).FontSize(17).FontWeight(650).LetterSpacing(-0.3).Grow(1)
+				if quietButton(c, tr("Run all")).Clicked() {
 					a.runAllSources()
 				}
 			})
 
 			if len(a.sources) == 0 {
-				emptyState(c, "还没有订阅源", "点击「添加数据源」新建一个 RSS / API / 网页抓取源。")
+				emptyState(c, tr("No sources yet"), tr("Click “Add source” to create an RSS, API or web-scrape source."))
 				return
 			}
 
@@ -59,12 +59,12 @@ func (a *App) sourcesView(c *ui.Context) ui.Element {
 
 func (a *App) sourceRow(c *ui.Context, s Source) {
 	t := c.Theme()
-	meta := joinNonEmpty("定时 "+orDefault(s.Schedule, "—"), "默认类型 "+orDefault(s.DefaultCategory, "自动"))
+	meta := joinNonEmpty(tr("Schedule %s", orDefault(s.Schedule, "—")), tr("Default type %s", orDefault(s.DefaultCategory, "auto")))
 	if total, unread := a.sourceContentCount(s.ID); total > 0 {
 		if unread > 0 {
-			meta = joinNonEmpty(meta, fmt.Sprintf("%d 条内容 · %d 未读", total, unread))
+			meta = joinNonEmpty(meta, tr("%d items · %d unread", total, unread))
 		} else {
-			meta = joinNonEmpty(meta, fmt.Sprintf("%d 条内容", total))
+			meta = joinNonEmpty(meta, tr("%d items", total))
 		}
 	}
 	if s.LastFetchAt != nil {
@@ -72,7 +72,7 @@ func (a *App) sourceRow(c *ui.Context, s Source) {
 		if s.LastFetchStatus != nil {
 			status = logStatusLabel(*s.LastFetchStatus)
 		}
-		meta = joinNonEmpty(meta, "上次抓取 "+timeAgo(*s.LastFetchAt), status)
+		meta = joinNonEmpty(meta, tr("Last fetch %s", timeAgo(*s.LastFetchAt)), status)
 	}
 	row := ui.Column(c).Padding(12, 16).Gap(4)
 	hovered := row.Hovered()
@@ -95,19 +95,19 @@ func (a *App) sourceRow(c *ui.Context, s Source) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, s.Name).FontSize(13.5).FontWeight(600).Grow(1).MaxLines(1)
 			if s.Category != "" {
-				softChip(c, s.Category)
+				softChip(c, categoryDisplay(s.Category))
 			}
 			softChip(c, sourceTypeLabel(s.Type))
 			on := a.sourceEnabled(s)
 			_, saving := a.sourceToggles[s.ID]
-			if ui.Switch(c, &on).Label("启用订阅源 "+s.Name).Disabled(saving).DimDisabled(false).Changed() && !saving {
+			if ui.Switch(c, &on).Label(tr("Enable source %s", s.Name)).Disabled(saving).DimDisabled(false).Changed() && !saving {
 				a.toggleSource(s.ID, on)
 			}
 		})
 		ui.Text(c, s.URL).FontSize(10.5).TextColor(textFaint(c)).MaxLines(1).Font("monospace")
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Padding(0, 0, 2, 0).Children(func() {
 			ui.Text(c, meta).FontSize(10.5).TextColor(textFaint(c)).Grow(1).MaxLines(1)
-			action("查看内容", false, func() {
+			action(tr("View items"), false, func() {
 				f := newFilter()
 				f.SourceID = s.ID
 				a.filters["library"] = f
@@ -115,13 +115,13 @@ func (a *App) sourceRow(c *ui.Context, s Source) {
 				a.navigate("library")
 				a.reloadView("library")
 			})
-			action("立即抓取", false, func() {
-				a.runAsync("已开始抓取: "+s.Name, func() error { return a.client.runSource(s.ID) })
+			action(tr("Fetch now"), false, func() {
+				a.runAsync(tr("Fetching %s", s.Name), func() error { return a.client.runSource(s.ID) })
 			})
-			action("日志", false, func() { a.openSourceLogs(s) })
-			action("编辑", false, func() { a.openSourceDialog(&s) })
-			action("删除", true, func() {
-				a.ask("删除订阅源", "「"+s.Name+"」将被删除，已抓取的内容会保留。", "删除", func() error {
+			action(tr("Logs"), false, func() { a.openSourceLogs(s) })
+			action(tr("Edit"), false, func() { a.openSourceDialog(&s) })
+			action(tr("Delete"), true, func() {
+				a.ask(tr("Delete source"), tr("“%s” will be deleted. Items already captured are kept.", s.Name), tr("Delete"), func() error {
 					if err := a.client.deleteSource(s.ID); err != nil {
 						return err
 					}
@@ -176,13 +176,13 @@ func (a *App) toggleSource(id string, enabled bool) {
 func sourceTypeLabel(t string) string {
 	switch t {
 	case "podcast":
-		return "播客"
+		return tr("Podcast")
 	case "youtube":
-		return "视频"
+		return tr("Video")
 	case "twitter":
-		return "推特 / X"
+		return tr("Twitter / X")
 	case "web_scrape":
-		return "网页"
+		return tr("Web page")
 	case "api":
 		return "API"
 	}
@@ -197,7 +197,7 @@ func (a *App) runAllSources() {
 		}
 	}
 	if len(enabled) == 0 {
-		a.notifyErr("没有已启用的订阅源")
+		a.notifyErr(tr("No enabled sources"))
 		return
 	}
 	go func() {
@@ -212,7 +212,7 @@ func (a *App) runAllSources() {
 				a.toasts = append(a.toasts, toastMsg{Text: firstErr.Error(), Error: true})
 				return
 			}
-			a.toasts = append(a.toasts, toastMsg{Text: fmt.Sprintf("已启动 %d 个订阅源的抓取", len(enabled))})
+			a.toasts = append(a.toasts, toastMsg{Text: fmt.Sprintf(trn(len(enabled), "Started fetching %d source", "Started fetching %d sources"), len(enabled))})
 		})
 	}()
 }
@@ -347,12 +347,12 @@ func (a *App) sourceDialog(c *ui.Context) {
 	wasOpen := a.sourceDialogOpen
 	ui.Modal(c, &a.sourceDialogOpen, func() {
 		ui.Column(c).MinWidth(560).MaxWidth(640).Padding(6).Gap(16).Children(func() {
-			ui.Text(c, map[bool]string{true: "编辑订阅源", false: "添加数据源"}[editing]).FontSize(20).FontWeight(700).LetterSpacing(-0.3)
-			hint(c, "填好名称和 URL 即可保存；抓取结果会进入内容库并触发 AI 分析。")
+			ui.Text(c, map[bool]string{true: tr("Edit source"), false: tr("Add source")}[editing]).FontSize(20).FontWeight(700).LetterSpacing(-0.3)
+			hint(c, tr("A name and URL are all you need to save. Captured items land in the library and trigger AI analysis."))
 
 			ui.Form(c, func() {
-				ui.Field(c, "名称", func() {
-					ui.TextInput(c, &f.Name).AutoFocus().Placeholder("例如：少数派").MaxWidth(420)
+				ui.Field(c, tr("Name"), func() {
+					ui.TextInput(c, &f.Name).AutoFocus().Placeholder(tr("e.g. The Verge")).MaxWidth(420)
 				})
 				typeIdx := 0
 				typeValues := []string{"rss", "twitter", "podcast", "youtube", "api", "web_scrape"}
@@ -362,9 +362,9 @@ func (a *App) sourceDialog(c *ui.Context) {
 						break
 					}
 				}
-				typeLabels := []string{"RSS", "推特 / X", "播客", "视频", "API", "网页 / 文章"}
+				typeLabels := []string{"RSS", tr("Twitter / X"), tr("Podcast"), tr("Video"), "API", tr("Web page / article")}
 				typeLabel := typeLabels[typeIdx]
-				ui.Field(c, "类型", func() {
+				ui.Field(c, tr("Type"), func() {
 					if ui.Select(c, &typeLabel, typeLabels).MaxWidth(200).Changed() {
 						f.Type = typeValues[typeIdxFor(typeLabel, typeLabels)]
 						if f.Type == "twitter" && strings.TrimSpace(f.URL) == "" {
@@ -376,21 +376,22 @@ func (a *App) sourceDialog(c *ui.Context) {
 					placeholder := "https://example.com/feed.xml"
 					switch f.Type {
 					case "twitter":
-						placeholder = "https://x.com/home（支持首页时间线、搜索页或点赞页）"
+						placeholder = tr("https://x.com/home (home timeline, search or likes page)")
 					case "youtube":
-						placeholder = "https://www.youtube.com/@handle/videos 或频道 ID"
+						placeholder = tr("https://www.youtube.com/@handle/videos or a channel ID")
 					case "podcast":
 						placeholder = "https://podcasts.example.com/feed.rss"
 					case "web_scrape":
-						placeholder = "https://example.com/news 或单篇文章 URL"
+						placeholder = tr("https://example.com/news or a single article URL")
 					}
 					ui.TextInput(c, &f.URL).Placeholder(placeholder).MaxWidth(420)
 				})
 				if f.Type == "twitter" {
-					ui.Field(c, "抓取频率", func() {
+					ui.Field(c, tr("Fetch frequency"), func() {
 						presetValues := []string{"0 * * * *", "0 */2 * * *", "0 */4 * * *", "0 */6 * * *", "0 9 * * *"}
-						presetLabels := []string{"每小时", "每 2 小时", "每 4 小时", "每 6 小时", "每天 09:00"}
-						curLabel := "自定义（高级选项）"
+						presetLabels := []string{tr("Every hour"), tr("Every 2 hours"), tr("Every 4 hours"), tr("Every 6 hours"), tr("Daily at 09:00")}
+						customLabel := tr("Custom (advanced)")
+						curLabel := customLabel
 						for i, v := range presetValues {
 							if strings.TrimSpace(f.Schedule) == v {
 								curLabel = presetLabels[i]
@@ -398,7 +399,7 @@ func (a *App) sourceDialog(c *ui.Context) {
 							}
 						}
 						options := append([]string(nil), presetLabels...)
-						if curLabel == "自定义（高级选项）" {
+						if curLabel == customLabel {
 							options = append(options, curLabel)
 						}
 						ui.Column(c).Gap(4).Children(func() {
@@ -410,72 +411,72 @@ func (a *App) sourceDialog(c *ui.Context) {
 									}
 								}
 							}
-							hint(c, "定时调用已连接的浏览器扩展抓取 X 时间线，入库后自动触发 AI 评分筛选。")
+							hint(c, tr("Fetches the X timeline through the connected browser extension on schedule, then triggers AI scoring."))
 						})
 					})
-					ui.Field(c, "筛选条件", func() {
+					ui.Field(c, tr("Filters"), func() {
 						ui.Column(c).Gap(6).Children(func() {
 							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, "点赞 ≥").FontSize(12).TextColor(textSoft(c))
-								ui.TextInput(c, &a.sourceMinLikes).Placeholder("如 20").MaxWidth(96)
-								ui.Text(c, "阅读 ≥").FontSize(12).TextColor(textSoft(c))
-								ui.TextInput(c, &a.sourceMinViews).Placeholder("如 100").MaxWidth(110)
+								ui.Text(c, tr("Likes ≥")).FontSize(12).TextColor(textSoft(c))
+								ui.TextInput(c, &a.sourceMinLikes).Placeholder(tr("e.g. 20")).MaxWidth(96)
+								ui.Text(c, tr("Views ≥")).FontSize(12).TextColor(textSoft(c))
+								ui.TextInput(c, &a.sourceMinViews).Placeholder(tr("e.g. 100")).MaxWidth(110)
 							})
-							hint(c, "留空表示不限制；同时填写时需同时满足，不达标的推文会直接跳过不入库。")
+							hint(c, tr("Leave blank for no limit. When both are set a post must meet both, or it is skipped."))
 						})
 					})
 				}
-				ui.Field(c, "主题分组", func() {
-					ui.TextInput(c, &f.Category).Placeholder("AI / 科技新闻 / 设计").MaxWidth(420)
+				ui.Field(c, tr("Topic group"), func() {
+					ui.TextInput(c, &f.Category).Placeholder(tr("AI / Tech news / Design")).MaxWidth(420)
 				})
 				if f.Type == "rss" {
-					ui.Field(c, "抓取全文", func() {
+					ui.Field(c, tr("Fetch full text"), func() {
 						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 							ui.Switch(c, &a.sourceFullContent)
-							hint(c, "RSS 只有简介时打开原文并保存正文；已有正文不会重复抓取。")
+							hint(c, tr("When the feed only carries a summary, open the original and save its body. Existing text is not fetched twice."))
 						})
 					})
 				}
 				if f.Type == "web_scrape" {
-					ui.Field(c, "抓取页面中的链接", func() {
+					ui.Field(c, tr("Follow links on the page"), func() {
 						ui.Column(c).Gap(4).Children(func() {
 							ui.Switch(c, &a.sourceCrawlLinks)
-							hint(c, "打开后会把本页正文里的链接分别保存成文章；导航、分类和图片链接会自动跳过。")
+							hint(c, tr("Saves each link in the page body as its own article. Navigation, category and image links are skipped."))
 						})
 					})
 				}
-				ui.Collapsible(c, "高级选项（一般不需要）", &a.sourceAdvancedOpen, func() {
-					ui.Field(c, "定时", func() {
+				ui.Collapsible(c, tr("Advanced (rarely needed)"), &a.sourceAdvancedOpen, func() {
+					ui.Field(c, tr("Schedule"), func() {
 						ui.TextInput(c, &f.Schedule).Placeholder("0 * * * *").Font("monospace").MaxWidth(200)
 					})
-					ui.Field(c, "内容类型", func() {
+					ui.Field(c, tr("Content type"), func() {
 						ui.TextInput(c, &f.DefaultCategory).Placeholder("auto / article / blog / podcast / youtube").MaxWidth(420)
 					})
 					if f.Type == "rss" {
-						ui.Field(c, "补抓上限", func() {
-							ui.TextInput(c, &a.sourceMaxBackfill).Placeholder("默认 15").MaxWidth(120)
+						ui.Field(c, tr("Backfill limit"), func() {
+							ui.TextInput(c, &a.sourceMaxBackfill).Placeholder(tr("Default 15")).MaxWidth(120)
 						})
 					}
 					if f.Type == "web_scrape" {
-						ui.Field(c, "列表区域", func() {
-							ui.TextInput(c, &a.sourceListSelector).Placeholder("可选 CSS 选择器，例如 main 或 .post-list").MaxWidth(420)
+						ui.Field(c, tr("List container"), func() {
+							ui.TextInput(c, &a.sourceListSelector).Placeholder(tr("Optional CSS selector, e.g. main or .post-list")).MaxWidth(420)
 						})
-						ui.Field(c, "文章链接", func() {
-							ui.TextInput(c, &a.sourceArticleSelector).Placeholder("可选 CSS 选择器，例如 a.post-link").MaxWidth(420)
+						ui.Field(c, tr("Article links"), func() {
+							ui.TextInput(c, &a.sourceArticleSelector).Placeholder(tr("Optional CSS selector, e.g. a.post-link")).MaxWidth(420)
 						})
-						ui.Field(c, "链接规则", func() {
-							ui.TextInput(c, &a.sourceArticlePattern).Placeholder(`可选正则，例如 /news/[^/]+$`).MaxWidth(420)
+						ui.Field(c, tr("Link pattern"), func() {
+							ui.TextInput(c, &a.sourceArticlePattern).Placeholder(tr("Optional regex, e.g. /news/[^/]+$")).MaxWidth(420)
 						})
-						ui.Field(c, "每轮上限", func() {
-							ui.TextInput(c, &a.sourceMaxItems).Placeholder("默认 20").MaxWidth(120)
+						ui.Field(c, tr("Items per run"), func() {
+							ui.TextInput(c, &a.sourceMaxItems).Placeholder(tr("Default 20")).MaxWidth(120)
 						})
 					}
 					if f.Type == "youtube" || f.Type == "podcast" || f.Type == "twitter" {
-						maxPlaceholder := "默认 10"
+						maxPlaceholder := tr("Default 10")
 						if f.Type == "twitter" {
-							maxPlaceholder = "默认 40"
+							maxPlaceholder = tr("Default 40")
 						}
-						ui.Field(c, "每轮上限", func() {
+						ui.Field(c, tr("Items per run"), func() {
 							ui.TextInput(c, &a.sourceMaxItems).Placeholder(maxPlaceholder).MaxWidth(120)
 						})
 					}
@@ -483,7 +484,7 @@ func (a *App) sourceDialog(c *ui.Context) {
 						if editing {
 							ui.TextInput(c, &f.ID).ReadOnly(true).MaxWidth(420)
 						} else {
-							ui.TextInput(c, &f.ID).Placeholder("留空则按名称生成").MaxWidth(420)
+							ui.TextInput(c, &f.ID).Placeholder(tr("Leave blank to derive it from the name")).MaxWidth(420)
 						}
 					})
 				})
@@ -493,12 +494,12 @@ func (a *App) sourceDialog(c *ui.Context) {
 			}
 
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if quietButton(c, "取消").Clicked() {
+				if quietButton(c, tr("Cancel")).Clicked() {
 					a.sourceDialogOpen = false
 				}
-				if primaryButton(c, "保存", false).Clicked() {
+				if primaryButton(c, tr("Save"), false).Clicked() {
 					if strings.TrimSpace(f.Name) == "" || strings.TrimSpace(f.URL) == "" {
-						a.notifyErr("名称和 URL 不能为空")
+						a.notifyErr(tr("A name and URL are required"))
 						return
 					}
 					if f.Schedule == "" {
@@ -512,7 +513,7 @@ func (a *App) sourceDialog(c *ui.Context) {
 					wasEditing := editing
 					a.sourceDialogOpen = false
 					a.sourceEditing = nil
-					a.runAsync("订阅源已保存", func() error {
+					a.runAsync(tr("Source saved"), func() error {
 						if err := a.client.saveSource(form, wasEditing); err != nil {
 							return err
 						}
@@ -602,35 +603,33 @@ func (a *App) openLogDetail(id int64) {
 func logStatusLabel(status string) string {
 	switch status {
 	case "success":
-		return "成功"
+		return tr("Success")
 	case "partial":
-		return "部分成功"
-	case "error":
-		return "失败"
+		return tr("Partial")
+	case "error", "failed":
+		return tr("Failed")
 	case "running":
-		return "处理中"
-	case "not_modified":
-		return "Feed 未变更"
-	case "no_new_items":
-		return "无新条目"
-	case "skipped":
-		return "已跳过"
-	case "stored":
-		return "已入库"
-	case "updated":
-		return "已补全"
-	case "kept_existing":
-		return "保留已有"
+		return tr("Running")
 	case "pending":
-		return "处理中"
+		return tr("Processing")
+	case "not_modified":
+		return tr("Feed unchanged")
+	case "no_new_items":
+		return tr("No new items")
+	case "skipped":
+		return tr("Skipped")
+	case "stored":
+		return tr("Saved")
+	case "updated":
+		return tr("Updated")
+	case "kept_existing":
+		return tr("Kept existing")
 	case "no_public_text":
-		return "无公开文本"
+		return tr("No public text")
 	case "not_attempted":
-		return "未尝试"
+		return tr("Not attempted")
 	case "unverified":
-		return "未确认"
-	case "failed":
-		return "失败"
+		return tr("Unverified")
 	}
 	return status
 }
@@ -651,11 +650,11 @@ func logStatusColor(status string, t *ui.Theme) ui.Color {
 func triggerLabel(trigger string) string {
 	switch trigger {
 	case "scheduled":
-		return "定时"
+		return tr("Scheduled")
 	case "manual":
-		return "手动"
+		return tr("Manual")
 	}
-	return orDefault(trigger, "手动")
+	return orDefault(trigger, tr("Manual"))
 }
 
 func (a *App) sourceLogsDialog(c *ui.Context) {
@@ -669,10 +668,10 @@ func (a *App) sourceLogsDialog(c *ui.Context) {
 			return
 		}
 		ui.Column(c).Width(720).MaxHeight(560).Gap(10).Children(func() {
-			ui.Text(c, "抓取日志 · "+a.sourceLogTitle).FontSize(18).FontWeight(700).LetterSpacing(-0.2)
-			hint(c, "每一轮手动或定时抓取都会记录结果；点「明细」查看逐条文本来源、跳过与失败原因。")
+			ui.Text(c, tr("Fetch log · %s", a.sourceLogTitle)).FontSize(18).FontWeight(700).LetterSpacing(-0.2)
+			hint(c, tr("Every manual or scheduled run records its result. Open “Details” to see where each item's text came from, and why items were skipped or failed."))
 			if len(a.sourceLogs) == 0 {
-				hint(c, "暂无日志")
+				hint(c, tr("No logs yet"))
 			} else {
 				ui.Scroll(c).Height(400).Children(func() {
 					ui.Column(c).Gap(1).Children(func() {
@@ -686,8 +685,8 @@ func (a *App) sourceLogsDialog(c *ui.Context) {
 								ui.Text(c, truncate(firstNonEmptyStr(l.Summary, l.ErrorMessage), 70)).FontSize(11).
 									TextColor(textSoft(c)).Grow(1).MaxLines(1)
 								if a.sourceLogLoading == l.ID {
-									ui.Text(c, "载入…").FontSize(11).TextColor(textFaint(c))
-								} else if quietButton(c, "明细").FontSize(11).Clicked() {
+									ui.Text(c, tr("Loading…")).FontSize(11).TextColor(textFaint(c))
+								} else if quietButton(c, tr("Details")).FontSize(11).Clicked() {
 									a.openLogDetail(l.ID)
 								}
 							})
@@ -697,7 +696,7 @@ func (a *App) sourceLogsDialog(c *ui.Context) {
 				})
 			}
 			ui.Row(c).Justify(ui.End).Children(func() {
-				if quietButton(c, "关闭").Clicked() {
+				if quietButton(c, tr("Close")).Clicked() {
 					a.sourceLogOpen = false
 				}
 			})
@@ -710,21 +709,21 @@ func (a *App) sourceLogDetailView(c *ui.Context, t *ui.Theme) {
 	l := d.Log
 	ui.Column(c).Width(760).MaxHeight(600).Gap(10).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if quietButton(c, "← 返回").Clicked() {
+			if quietButton(c, tr("← Back")).Clicked() {
 				a.sourceLogDetail = nil
 				return
 			}
-			ui.Text(c, fmt.Sprintf("抓取明细 #%d", l.ID)).FontSize(18).FontWeight(700).LetterSpacing(-0.2)
+			ui.Text(c, tr("Fetch details #%d", l.ID)).FontSize(18).FontWeight(700).LetterSpacing(-0.2)
 			ui.Text(c, logStatusLabel(l.Status)).FontSize(12).FontWeight(650).TextColor(logStatusColor(l.Status, t))
 		})
 		meta := joinNonEmpty(
-			triggerLabel(l.Trigger)+"触发",
-			"开始 "+l.StartedAt.Local().Format("01-02 15:04:05"),
+			tr("%s trigger", triggerLabel(l.Trigger)),
+			tr("Started %s", l.StartedAt.Local().Format("01-02 15:04:05")),
 		)
 		if l.FinishedAt != nil {
-			meta = joinNonEmpty(meta, "结束 "+l.FinishedAt.Local().Format("15:04:05"))
+			meta = joinNonEmpty(meta, tr("Finished %s", l.FinishedAt.Local().Format("15:04:05")))
 		}
-		meta = joinNonEmpty(meta, fmt.Sprintf("新增 %d · 补全 %d · 跳过 %d · 失败 %d",
+		meta = joinNonEmpty(meta, tr("Added %d · Completed %d · Skipped %d · Failed %d",
 			l.ItemsAdded, l.ItemsUpdated, l.ItemsSkipped, l.ItemsFailed))
 		ui.Text(c, meta).FontSize(11).TextColor(textFaint(c))
 		if l.Summary != "" {
@@ -734,7 +733,7 @@ func (a *App) sourceLogDetailView(c *ui.Context, t *ui.Theme) {
 			ui.Text(c, l.ErrorMessage).FontSize(11).TextColor(t.Danger).MaxLines(3)
 		}
 		if len(d.Items) == 0 {
-			hint(c, "本轮没有逐条明细（历史日志或未发现条目）。")
+			hint(c, tr("This run has no per-item details (an older log, or no items were found)."))
 		} else {
 			ui.Scroll(c).Height(430).Children(func() {
 				ui.Column(c).Gap(8).Children(func() {
@@ -745,7 +744,7 @@ func (a *App) sourceLogDetailView(c *ui.Context, t *ui.Theme) {
 			})
 		}
 		ui.Row(c).Justify(ui.End).Children(func() {
-			if quietButton(c, "关闭").Clicked() {
+			if quietButton(c, tr("Close")).Clicked() {
 				a.sourceLogOpen = false
 				a.sourceLogDetail = nil
 			}
@@ -760,7 +759,7 @@ func (a *App) sourceLogItemRow(c *ui.Context, t *ui.Theme, it FetchLogItem) {
 				TextColor(logStatusColor(it.Status, t)).Width(70)
 			ui.Text(c, firstNonEmptyStr(it.Title, it.URL)).FontSize(12.5).FontWeight(600).Grow(1).MaxLines(2)
 			if it.ItemID > 0 {
-				softChip(c, fmt.Sprintf("内容 #%d", it.ItemID))
+				softChip(c, tr("Item #%d", it.ItemID))
 			}
 			if it.Category != "" {
 				softChip(c, it.Category)
@@ -782,14 +781,14 @@ func (a *App) sourceLogItemRow(c *ui.Context, t *ui.Theme, it FetchLogItem) {
 				parts = append(parts, txt.Source)
 			}
 			if txt.Chars > 0 {
-				parts = append(parts, fmt.Sprintf("%d 字", txt.Chars))
+				parts = append(parts, tr("%d characters", txt.Chars))
 			}
 			if txt.Language != "" {
 				parts = append(parts, txt.Language)
 			}
 			line := strings.Join(parts, " · ")
 			if txt.Stage != "" {
-				line += " · 阶段 " + txt.Stage
+				line += " · " + tr("stage %s", txt.Stage)
 			}
 			if txt.Reason != "" {
 				line += " · " + truncate(txt.Reason, 140)

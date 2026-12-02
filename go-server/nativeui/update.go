@@ -24,13 +24,13 @@ type updateState struct {
 	releaseURL string
 }
 
-// updateSection is the “关于与更新” card. Checking, downloading, verifying and
-// installing all happen without further prompts: that is the point of the
+// updateSection is the “About & updates” card. Checking, downloading, verifying
+// and installing all happen without further prompts: that is the point of the
 // feature, because the alternative is another unsigned DMG the user has to
 // authorise in System Settings.
 func (a *App) updateSection(c *ui.Context) {
-	a.settingsSection(c, "关于与更新", "检查到新版本后会下载并校验更新包，然后自动替换当前版本并重启；不需要再到系统安全设置里授权。", func() {
-		keyValue(c, "当前版本", updater.DisplayVersion())
+	a.settingsSection(c, tr("About & updates"), tr("When a new version is found, Grabby downloads and verifies it, then replaces the current version and restarts — no trip through System Settings."), func() {
+		keyValue(c, tr("Current version"), displayVersionText(updater.DisplayVersion()))
 
 		switch {
 		case a.update.busy:
@@ -49,18 +49,18 @@ func (a *App) updateSection(c *ui.Context) {
 		}
 
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			label := "检查更新"
+			label := tr("Check for updates")
 			if a.update.err != "" {
-				label = "重试"
+				label = tr("Retry")
 			}
 			quietButtonDisabled(c, label, a.update.busy).OnClick(a.checkForUpdates)
 			if a.update.releaseURL != "" {
-				quietButton(c, "查看发行说明").FontSize(12).OnClick(func() {
+				quietButton(c, tr("View release notes")).FontSize(12).OnClick(func() {
 					_ = openExternal(a.update.releaseURL)
 				})
 			}
 		})
-		hint(c, "更新包会与发布页 checksums.txt 里的 SHA-256 比对；校验失败时不会替换当前版本。")
+		hint(c, tr("The download is checked against the SHA-256 in checksums.txt on the release page. If the check fails, the current version is left alone."))
 	})
 }
 
@@ -71,7 +71,7 @@ func (a *App) checkForUpdates() {
 	a.update = updateState{
 		busy:     true,
 		phase:    "checking",
-		message:  "正在检查更新…",
+		message:  tr("Checking for updates…"),
 		progress: -1,
 	}
 	go a.runUpdate()
@@ -105,7 +105,7 @@ func (a *App) runUpdate() {
 	client := updater.New()
 	rel, err := client.Latest(ctx)
 	if err != nil {
-		a.updateFailed("检查更新失败: " + err.Error())
+		a.updateFailed(tr("Could not check for updates: %s", err.Error()))
 		return
 	}
 
@@ -117,7 +117,7 @@ func (a *App) runUpdate() {
 			u.upToDate = true
 			u.latest = latest
 			u.releaseURL = rel.HTMLURL
-			u.message = "已是最新版本（v" + updater.CurrentVersion() + "）"
+			u.message = tr("You're on the latest version (v%s)", updater.CurrentVersion())
 		})
 		return
 	}
@@ -129,7 +129,7 @@ func (a *App) runUpdate() {
 			u.phase = ""
 			u.latest = latest
 			u.releaseURL = rel.HTMLURL
-			u.message = fmt.Sprintf("发现新版本 v%s；当前是开发版，不自动替换，请手动下载安装。", latest)
+			u.message = tr("Version v%s is out. This is a development build, so it won't replace itself — download and install it manually.", latest)
 		})
 		return
 	}
@@ -139,7 +139,7 @@ func (a *App) runUpdate() {
 		u.latest = latest
 		u.releaseURL = rel.HTMLURL
 		u.progress = -1
-		u.message = "正在下载 v" + latest + "…"
+		u.message = tr("Downloading v%s…", latest)
 	})
 
 	var last time.Time
@@ -154,19 +154,19 @@ func (a *App) runUpdate() {
 		p := float64(done) / float64(total)
 		a.setUpdate(func(u *updateState) {
 			u.progress = p
-			u.message = fmt.Sprintf("正在下载 v%s… %s / %s（%d%%）",
+			u.message = tr("Downloading v%s… %s / %s (%d%%)",
 				latest, formatBytes(done), formatBytes(total), int(p*100))
 		})
 	})
 	if err != nil {
-		a.updateFailed("更新失败: " + err.Error())
+		a.updateFailed(tr("Update failed: %s", err.Error()))
 		return
 	}
 
 	a.setUpdate(func(u *updateState) {
 		u.phase = "installing"
 		u.progress = 1
-		u.message = "下载完成，正在重启并安装 v" + latest + "…"
+		u.message = tr("Download complete. Restarting to install v%s…", latest)
 	})
 	// Let the window draw the final state before the process exits. The
 	// detached helper waits for this process regardless, so this is purely
@@ -175,7 +175,7 @@ func (a *App) runUpdate() {
 
 	if err := staged.Apply(); err != nil {
 		_ = staged.Close()
-		a.updateFailed("无法安装更新: " + err.Error())
+		a.updateFailed(tr("Could not install the update: %s", err.Error()))
 		return
 	}
 	// Quit is posted to the UI thread by MyGo; the helper swaps the files once

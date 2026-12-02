@@ -25,15 +25,15 @@ func (a *App) readerPane(c *ui.Context) {
 		case a.reader.Loading:
 			ui.Column(c).Fill().Center().Gap(10).Children(func() {
 				ui.Spinner(c)
-				hint(c, "正在载入正文…")
+				hint(c, tr("Loading the full text…"))
 			})
 		case a.reader.Err != "":
 			ui.Column(c).Fill().Center().Gap(10).Padding(30).Children(func() {
-				ui.Text(c, "无法载入这篇内容").FontSize(16).FontWeight(650)
+				ui.Text(c, tr("Could not load this item")).FontSize(16).FontWeight(650)
 				hint(c, a.reader.Err)
 				if a.reader.Item != nil {
 					it := *a.reader.Item
-					quietButton(c, "重试").OnClick(func() { a.openReader(it) })
+					quietButton(c, tr("Retry")).OnClick(func() { a.openReader(it) })
 				}
 			})
 		case a.readerWV != nil:
@@ -44,11 +44,11 @@ func (a *App) readerPane(c *ui.Context) {
 			if a.reader.Item != nil {
 				ui.Column(c).Fill().Center().Gap(10).Children(func() {
 					ui.Spinner(c)
-					hint(c, "正在载入正文…")
+					hint(c, tr("Loading the full text…"))
 				})
 				return
 			}
-			emptyState(c, "选择一篇内容", "从左侧列表点开一条内容，正文会显示在这里。")
+			emptyState(c, tr("Select an item"), tr("Pick something from the list on the left and the full text appears here."))
 		}
 	})
 }
@@ -66,10 +66,10 @@ func (a *App) readerToolbar(c *ui.Context) {
 		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, shortSourceLabel(*it)).FontSize(10.5).FontWeight(700).TextColor(t.Accent).LetterSpacing(0.2).MaxLines(1)
 			if !compact && it.Category != "" {
-				softChip(c, categoryLabel(it.Category))
+				softChip(c, categoryDisplay(categoryLabel(it.Category)))
 			}
 			if !compact && it.AICategory != "" {
-				accentChip(c, it.AICategory)
+				accentChip(c, categoryDisplay(it.AICategory))
 			}
 			if it.QualityScore > 0 {
 				scoreMark(c, it.QualityScore)
@@ -79,7 +79,7 @@ func (a *App) readerToolbar(c *ui.Context) {
 			starred := it.Starred == 1
 			sb := ui.ButtonBase(c).Children(func() {
 				ui.Icon(c, starIcon(c, starred)).Size(14, 14)
-			}).Label("收藏").Tooltip("收藏").Padding(4, 6).Radius(7).TextColor(textFaint(c))
+			}).Label(tr("Star")).Tooltip(tr("Star")).Padding(4, 6).Radius(7).TextColor(textFaint(c))
 			if sb.Hovered() {
 				sb.Background(t.SurfaceHover)
 			}
@@ -89,20 +89,20 @@ func (a *App) readerToolbar(c *ui.Context) {
 			if sb.Clicked() {
 				a.toggleStar(*it)
 			}
-			readLabel := "标为未读"
+			readLabel := tr("Mark as unread")
 			if it.ReadStatus == 0 {
-				readLabel = "标为已读"
+				readLabel = tr("Mark as read")
 			}
 			if iconButton(c, iconCheck, readLabel).Clicked() {
 				a.markRead(*it, it.ReadStatus == 0)
 			}
-			if iconButton(c, iconRefresh, "重新分析").Clicked() {
+			if iconButton(c, iconRefresh, tr("Re-analyze")).Clicked() {
 				a.reanalyze(*it)
 			}
 			a.readerNav(c)
 		})
 
-		title := orDefault(it.Title, "未命名内容")
+		title := orDefault(it.Title, tr("Untitled"))
 		if tr := a.reader.Translation; tr != nil && strings.TrimSpace(tr.Title) != "" && a.reader.TranslateMode == "replace" {
 			title = tr.Title
 		}
@@ -110,14 +110,14 @@ func (a *App) readerToolbar(c *ui.Context) {
 		if title := a.readerTranslatedTitle(); title != "" {
 			ui.Text(c, title).FontSize(13).TextColor(textSoft(c)).MaxLines(2).LineHeight(1.45)
 		}
-		meta := joinNonEmpty(formatDate(itemTime(*it)), it.SourceCategory, it.AIModelUsed)
+		meta := joinNonEmpty(formatDate(itemTime(*it)), categoryDisplay(it.SourceCategory), it.AIModelUsed)
 		if meta != "" {
 			ui.Text(c, meta).FontSize(11).TextColor(textFaint(c))
 		}
 		a.readerTools(c)
 		if an := a.reader.Analysis; an != nil {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "AI 点评").FontSize(10.5).TextColor(textFaint(c))
+				ui.Text(c, tr("AI note")).FontSize(10.5).TextColor(textFaint(c))
 				ui.Text(c, truncate(an.AIComment, 120)).FontSize(12).TextColor(t.TextMuted).Grow(1).MaxLines(2).LineHeight(1.5)
 				if an.AITags != "" {
 					softChip(c, truncate(an.AITags, 30))
@@ -131,37 +131,37 @@ func (a *App) readerToolbar(c *ui.Context) {
 // translation is active. In replace mode the translated title becomes the main
 // title instead, so this returns nothing.
 func (a *App) readerTranslatedTitle() string {
-	tr := a.reader.Translation
-	if tr == nil || strings.TrimSpace(tr.Title) == "" {
+	translation := a.reader.Translation
+	if translation == nil || strings.TrimSpace(translation.Title) == "" {
 		return ""
 	}
 	switch a.reader.TranslateMode {
 	case "off", "replace":
 		return ""
 	}
-	return tr.Title
+	return translation.Title
 }
 
 var readerTranslateModes = []struct{ id, label string }{
-	{"off", "原文"},
-	{"replace", "替换"},
-	{"bilingual", "对照"},
-	{"hover", "悬浮"},
+	{"off", "Original"},
+	{"replace", "Replace"},
+	{"bilingual", "Side by side"},
+	{"hover", "On hover"},
 }
 
 func (a *App) readerTools(c *ui.Context) {
 	t := c.Theme()
-	tr := a.reader.Translation
+	translation := a.reader.Translation
 	ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
 		switch {
 		case a.reader.Translating:
 			ui.Spinner(c)
-			ui.Text(c, "正在翻译全文…").FontSize(11.5).TextColor(textSoft(c))
-		case tr != nil:
+			ui.Text(c, tr("Translating the full text…")).FontSize(11.5).TextColor(textSoft(c))
+		case translation != nil:
 			labels := make([]string, len(readerTranslateModes))
 			idx := 0
 			for i, m := range readerTranslateModes {
-				labels[i] = m.label
+				labels[i] = tr(m.label)
 				if a.reader.TranslateMode == m.id {
 					idx = i
 				}
@@ -169,11 +169,11 @@ func (a *App) readerTools(c *ui.Context) {
 			if ui.Segmented(c, &idx, labels...).Changed() {
 				a.setReaderTranslateMode(readerTranslateModes[idx].id)
 			}
-			if iconButton(c, iconRefresh, "重新翻译").Clicked() {
+			if iconButton(c, iconRefresh, tr("Retranslate")).Clicked() {
 				a.translateReader(true)
 			}
 		default:
-			if iconTextButton(c, iconTranslate, "翻译").Clicked() {
+			if iconTextButton(c, iconTranslate, tr("Translate")).Clicked() {
 				a.translateReader(false)
 			}
 		}
@@ -196,9 +196,9 @@ func (a *App) readerChatButtonLabel() string {
 		return ""
 	}
 	if s := a.chats[a.reader.Item.ID]; s != nil && (s.Streaming || s.hasVisibleMessages()) {
-		return "AI 对话"
+		return tr("AI chat")
 	}
-	return "AI 解读"
+	return tr("AI explain")
 }
 
 func (a *App) readerTargetLanguage() string {
@@ -208,7 +208,10 @@ func (a *App) readerTargetLanguage() string {
 	if a.aiDraft != nil && strings.TrimSpace(a.aiDraft.TranslationTargetLanguage) != "" {
 		return a.aiDraft.TranslationTargetLanguage
 	}
-	return "简体中文"
+	if uiLanguage() == LanguageZH {
+		return "简体中文"
+	}
+	return "English"
 }
 
 // translateReader fetches (or reuses) the paragraph-aligned translation and
@@ -236,7 +239,7 @@ func (a *App) translateReader(force bool) {
 	}
 	blocks := append([]string(nil), a.reader.Blocks...)
 	if len(blocks) == 0 {
-		a.notifyErr("这篇内容还没有可翻译的正文")
+		a.notifyErr(tr("This item has no text to translate yet"))
 		return
 	}
 	title, target := it.Title, a.readerTargetLanguage()
@@ -259,8 +262,8 @@ func (a *App) translateReader(force bool) {
 		}
 		scroll := a.readerScrollY()
 		a.win.Update(func() {
-			tr := res
-			a.translations[id] = &tr
+			translation := res
+			a.translations[id] = &translation
 			if a.reader.translateSeq != tseq || a.reader.Item == nil || a.reader.Item.ID != id || !a.reader.Open {
 				return
 			}
@@ -268,7 +271,7 @@ func (a *App) translateReader(force bool) {
 				scroll = 0
 			}
 			a.reader.Translating = false
-			a.reader.Translation = &tr
+			a.reader.Translation = &translation
 			a.reader.TranslateErr = ""
 			if a.reader.TranslateMode == "off" {
 				a.reader.TranslateMode = "bilingual"
@@ -359,13 +362,13 @@ func (a *App) readerNav(c *ui.Context) {
 	}
 	if idx > 0 {
 		prev := items[idx-1]
-		iconButton(c, iconChevronL, "上一篇").OnClick(func() { a.openReader(prev) })
+		iconButton(c, iconChevronL, tr("Previous")).OnClick(func() { a.openReader(prev) })
 	}
 	if idx < len(items)-1 {
 		next := items[idx+1]
-		iconButton(c, iconChevronR, "下一篇").OnClick(func() { a.openReader(next) })
+		iconButton(c, iconChevronR, tr("Next")).OnClick(func() { a.openReader(next) })
 	}
-	iconButton(c, iconClose, "关闭").OnClick(func() { a.reader.Open = false; a.chat.Open = false })
+	iconButton(c, iconClose, tr("Close")).OnClick(func() { a.reader.Open = false; a.chat.Open = false })
 }
 
 var audioURLRe = regexp.MustCompile(`(?i)https?://[^\s"'<>]+\.(?:mp3|m4a|aac|ogg|wav)(?:\?[^\s"'<>]*)?`)
@@ -478,16 +481,16 @@ func (a *App) buildReaderHTML(it Item, detail ItemDetail, an *Analysis) string {
 	return a.buildReaderPage(it, detail, an, nil, "off").HTML
 }
 
-func (a *App) buildReaderPage(it Item, detail ItemDetail, an *Analysis, tr *TranslationResult, mode string) readerPage {
-	return a.buildReaderPageAt(it, detail, an, tr, mode, 0)
+func (a *App) buildReaderPage(it Item, detail ItemDetail, an *Analysis, translation *TranslationResult, mode string) readerPage {
+	return a.buildReaderPageAt(it, detail, an, translation, mode, 0)
 }
 
-func (a *App) buildReaderPageAt(it Item, detail ItemDetail, an *Analysis, tr *TranslationResult, mode string, scroll int) readerPage {
+func (a *App) buildReaderPageAt(it Item, detail ItemDetail, an *Analysis, translation *TranslationResult, mode string, scroll int) readerPage {
 	var b strings.Builder
 	// The native toolbar above the web view already shows the source, title,
 	// meta and AI comment, so the document starts with the media player and the
 	// body to avoid repeating a second headline.
-	b.WriteString(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">`)
+	b.WriteString(`<!doctype html><html lang="` + readerHTMLLang() + `"><head><meta charset="utf-8">`)
 	b.WriteString(`<meta name="viewport" content="width=device-width, initial-scale=1">`)
 	b.WriteString(`<meta name="color-scheme" content="light dark">`)
 	// The document may be served from a loopback URL so its page has an origin
@@ -496,15 +499,15 @@ func (a *App) buildReaderPageAt(it Item, detail ItemDetail, an *Analysis, tr *Tr
 	if it.URL != "" {
 		b.WriteString(`<base href="` + html.EscapeString(it.URL) + `">`)
 	}
-	b.WriteString(`<title>` + html.EscapeString(orDefault(it.Title, "未命名内容")) + `</title><style>`)
+	b.WriteString(`<title>` + html.EscapeString(orDefault(it.Title, tr("Untitled"))) + `</title><style>`)
 	b.WriteString(readerCSS)
 	b.WriteString(`</style></head><body data-gb-mode="` + html.EscapeString(modeOrDefault(mode)) + `"><article>`)
 
 	if video, channel, duration := videoMedia(it); video != "" {
 		b.WriteString(`<section class="player video">`)
-		b.WriteString(`<div class="video-head"><span class="player-kicker">视频 · ` + html.EscapeString(channel) + `</span>`)
+		b.WriteString(`<div class="video-head"><span class="player-kicker">` + html.EscapeString(tr("Video · %s", channel)) + `</span>`)
 		if duration != "" {
-			b.WriteString(`<span class="player-duration">时长 ` + html.EscapeString(duration) + `</span>`)
+			b.WriteString(`<span class="player-duration">` + html.EscapeString(tr("Duration %s", duration)) + `</span>`)
 		}
 		b.WriteString(`</div>`)
 		b.WriteString(`<div class="video-frame"><iframe src="https://www.youtube.com/embed/` + url.PathEscape(video) +
@@ -514,22 +517,22 @@ func (a *App) buildReaderPageAt(it Item, detail ItemDetail, an *Analysis, tr *Tr
 	}
 
 	if audio, duration, podcast := podcastMedia(it); audio != "" {
-		b.WriteString(`<section class="player"><div class="player-kicker">播客 · ` + html.EscapeString(podcast) + `</div>`)
+		b.WriteString(`<section class="player"><div class="player-kicker">` + html.EscapeString(tr("Podcast · %s", podcast)) + `</div>`)
 		b.WriteString(`<audio controls preload="none" src="` + html.EscapeString(audio) + `"></audio>`)
 		if duration != "" {
-			b.WriteString(`<div class="player-duration">时长 ` + html.EscapeString(duration) + `</div>`)
+			b.WriteString(`<div class="player-duration">` + html.EscapeString(tr("Duration %s", duration)) + `</div>`)
 		}
 		b.WriteString(`</section>`)
 	}
 
 	if an != nil && strings.TrimSpace(an.AISummary) != "" {
 		b.WriteString(`<section class="analysis">`)
-		b.WriteString(`<div class="analysis-head"><span class="analysis-kicker">AI 摘要</span>`)
+		b.WriteString(`<div class="analysis-head"><span class="analysis-kicker">` + html.EscapeString(tr("AI summary")) + `</span>`)
 		if an.QualityScore > 0 {
 			b.WriteString(`<span class="score">` + fmt.Sprint(an.QualityScore) + `/10</span>`)
 		}
 		if an.AICategory != "" {
-			b.WriteString(`<span class="tag">` + html.EscapeString(an.AICategory) + `</span>`)
+			b.WriteString(`<span class="tag">` + html.EscapeString(categoryDisplay(an.AICategory)) + `</span>`)
 		}
 		b.WriteString(`</div>`)
 		b.WriteString(`<p class="ai-summary">` + html.EscapeString(an.AISummary) + `</p>`)
@@ -540,17 +543,17 @@ func (a *App) buildReaderPageAt(it Item, detail ItemDetail, an *Analysis, tr *Tr
 	if pdfURL != "" {
 		hasText := strings.TrimSpace(detail.HTMLContent) != "" || strings.TrimSpace(it.Content) != ""
 		b.WriteString(`<section class="pdf-card">`)
-		kicker := "PDF 文档"
+		kicker := tr("PDF document")
 		if pdfPages > 0 {
-			kicker = fmt.Sprintf("PDF 文档 · %d 页", pdfPages)
+			kicker = tr("PDF document · %d pages", pdfPages)
 		}
 		b.WriteString(`<div class="pdf-kicker">` + html.EscapeString(kicker) + `</div>`)
-		note := "这份 PDF 没有可提取的文字层（可能是扫描件），请打开原文阅读。"
+		note := tr("This PDF has no text layer (it may be a scan). Open the original to read it.")
 		if hasText {
-			note = "Grabby 已提取 PDF 的文字版，下面的排版可能与原文不同。"
+			note = tr("Grabby extracted the text from this PDF; the layout below may differ from the original.")
 		}
-		b.WriteString(`<p class="pdf-note">` + note + `</p>`)
-		b.WriteString(`<a class="pdf-open" href="` + html.EscapeString(pdfURL) + `" target="_blank" rel="noreferrer">打开 PDF 原文 →</a>`)
+		b.WriteString(`<p class="pdf-note">` + html.EscapeString(note) + `</p>`)
+		b.WriteString(`<a class="pdf-open" href="` + html.EscapeString(pdfURL) + `" target="_blank" rel="noreferrer">` + html.EscapeString(tr("Open PDF →")) + `</a>`)
 		b.WriteString(`</section>`)
 	}
 
@@ -565,17 +568,17 @@ func (a *App) buildReaderPageAt(it Item, detail ItemDetail, an *Analysis, tr *Tr
 		}
 	}
 	var translations []string
-	if tr != nil {
-		translations = tr.Translations
+	if translation != nil {
+		translations = translation.Translations
 	}
 	prepared, blocks := prepareReaderBody(body, translations, it.Title)
 	b.WriteString(`<div class="body">` + prepared + `</div>`)
-	originLabel := "在浏览器中打开原文 →"
+	originLabel := tr("Open original in browser →")
 	if pdfURL != "" {
-		originLabel = "打开 PDF 原文 →"
+		originLabel = tr("Open PDF →")
 	}
 	if it.URL != "" {
-		b.WriteString(`<div class="origin"><a href="` + html.EscapeString(it.URL) + `" target="_blank" rel="noreferrer">` + originLabel + `</a></div>`)
+		b.WriteString(`<div class="origin"><a href="` + html.EscapeString(it.URL) + `" target="_blank" rel="noreferrer">` + html.EscapeString(originLabel) + `</a></div>`)
 	}
 	b.WriteString(`</article>`)
 	if scroll > 0 {

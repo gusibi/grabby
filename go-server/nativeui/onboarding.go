@@ -62,13 +62,13 @@ func (a *App) disableAIProcessing() {
 		err := a.client.saveAISettings(cp)
 		a.win.Update(func() {
 			if err != nil {
-				a.notifyErr("关闭 AI 处理失败: " + err.Error())
+				a.notifyErr(tr("Could not turn off AI processing: %s", err.Error()))
 				return
 			}
 			a.aiDraft = nil
 			a.reloadView("ai")
 			a.reloadView("settings")
-			a.notify("已关闭 AI 处理，不会再向模型服务商发送内容")
+			a.notify(tr("AI processing is off. Nothing will be sent to the model provider."))
 		})
 	}()
 }
@@ -80,7 +80,7 @@ func (a *App) saveDesktopPrefs(mut func(*config.DesktopSettings)) {
 	cfg := config.LoadDesktopSettings()
 	mut(&cfg)
 	if err := config.SaveDesktopSettings(cfg); err != nil {
-		a.notifyErr("无法保存设置: " + err.Error())
+		a.notifyErr(tr("Could not save settings: %s", err.Error()))
 	}
 }
 
@@ -105,8 +105,8 @@ func (a *App) onboardingDialog(c *ui.Context) {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				a.brandMark(c)
 				ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, onboardingTitles[step]).FontSize(20).FontWeight(700).LetterSpacing(-0.3)
-					ui.Text(c, fmt.Sprintf("第 %d 步，共 %d 步", step+1, onboardingSteps)).FontSize(11.5).TextColor(textFaint(c))
+					ui.Text(c, tr(onboardingTitles[step])).FontSize(20).FontWeight(700).LetterSpacing(-0.3)
+					ui.Text(c, tr("Step %d of %d", step+1, onboardingSteps)).FontSize(11.5).TextColor(textFaint(c))
 				})
 			})
 			stepDots(c, step)
@@ -125,10 +125,10 @@ func (a *App) onboardingDialog(c *ui.Context) {
 }
 
 var onboardingTitles = [onboardingSteps]string{
-	"欢迎使用 Grabby",
-	"安装 Chrome 扩展",
-	"连接浏览器",
-	"AI 与隐私",
+	"Welcome to Grabby",
+	"Install the Chrome extension",
+	"Connect your browser",
+	"AI & privacy",
 }
 
 // stepDots draws the progress rail: a filled bar for each step reached.
@@ -146,29 +146,29 @@ func stepDots(c *ui.Context, step int) {
 }
 
 func (a *App) onboardingWelcome(c *ui.Context) {
-	hint(c, "Grabby 用你已登录的浏览器抓取网页，再把内容归档到本机的 SQLite。它不需要云端账号，内容也不会默认上传到任何服务器。")
-	hint(c, "只有你配置 AI 模型后，需要分析的正文才会发送给对应的模型服务商。")
+	hint(c, tr("Grabby captures pages through the browser you're already signed in to, then archives them in a local SQLite database. No cloud account, and nothing is uploaded by default."))
+	hint(c, tr("Only after you set up an AI model does an item's text get sent to the provider you chose."))
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		quietButton(c, "跳过引导").OnClick(func() { a.finishOnboarding() })
-		if primaryButton(c, "开始设置", false).Clicked() {
+		quietButton(c, tr("Skip the guide")).OnClick(func() { a.finishOnboarding() })
+		if primaryButton(c, tr("Get started"), false).Clicked() {
 			a.onboardingStep = 1
 		}
 	})
 }
 
 func (a *App) onboardingExtension(c *ui.Context) {
-	hint(c, "采集由 Chrome 扩展完成：它在真实浏览器里打开页面，保留你的登录态。请先安装扩展，并让 Chrome 保持运行。")
+	hint(c, tr("Captures run in the Chrome extension, which opens pages in your real, signed-in browser. Install it first and keep Chrome running."))
 	ui.Box(c).Padding(12, 14).Radius(10).Background(bgSubtle(c)).Children(func() {
 		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "扩展会自动连接本机 App，无需复制粘贴地址。").FontSize(12).TextColor(textSoft(c)).Grow(1).MinWidth(0)
-			if quietButton(c, "打开 Chrome 应用商店").Clicked() {
+			ui.Text(c, tr("The extension connects to the app on this computer automatically — no address to copy.")).FontSize(12).TextColor(textSoft(c)).Grow(1).MinWidth(0)
+			if quietButton(c, tr("Open the Chrome Web Store")).Clicked() {
 				_ = mygo.Shell.OpenExternal(chromeStoreURL)
 			}
 		})
 	})
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		quietButton(c, "上一步").OnClick(func() { a.onboardingStep = 0 })
-		if primaryButton(c, "扩展已安装，下一步", false).Clicked() {
+		quietButton(c, tr("Back")).OnClick(func() { a.onboardingStep = 0 })
+		if primaryButton(c, tr("Extension installed, next"), false).Clicked() {
 			a.onboardingStep = 2
 			a.checkBrowserConnection()
 		}
@@ -176,31 +176,32 @@ func (a *App) onboardingExtension(c *ui.Context) {
 }
 
 func (a *App) onboardingConnection(c *ui.Context) {
-	hint(c, fmt.Sprintf("扩展会连接 ws://localhost:%d/ws_browser。如果端口被占用，App 会自动顺延并在下方显示实际端口。", a.port()))
+	hint(c, tr("The extension connects to ws://localhost:%d/ws_browser. If that port is taken, the app picks the next free one and shows it below.", a.port()))
 	t := c.Theme()
 	connected := a.health.BrowserConnected || len(a.browsers) > 0
-	color, label := t.Danger, "尚未连接"
+	color, label := t.Danger, tr("Not connected")
 	if connected {
-		color, label = t.Success, fmt.Sprintf("已连接 %d 个浏览器", len(a.browsers))
+		color, label = t.Success, trn(len(a.browsers), "Connected to %d browser", "Connected to %d browsers")
+		label = fmt.Sprintf(label, len(a.browsers))
 		if len(a.browsers) == 0 {
-			label = "扩展已连接"
+			label = tr("Extension connected")
 		}
 	}
 	ui.Box(c).Padding(12, 14).Radius(10).Background(color.Alpha(0.08)).Children(func() {
 		ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
 			ui.Box(c).Size(7, 7).Radius(4).Background(color)
 			ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(color).Grow(1).MinWidth(0)
-			if quietButton(c, "重新检测").Clicked() {
+			if quietButton(c, tr("Check again")).Clicked() {
 				a.checkBrowserConnection()
 			}
 		})
 	})
-	hint(c, "没连上时依次检查：扩展已启用、Chrome 正在运行、扩展设置里的端口与这里一致。")
+	hint(c, tr("If it doesn't connect, check that the extension is enabled, Chrome is running, and the port in the extension settings matches the one shown here."))
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		quietButton(c, "上一步").OnClick(func() { a.onboardingStep = 1 })
-		next := "下一步"
+		quietButton(c, tr("Back")).OnClick(func() { a.onboardingStep = 1 })
+		next := tr("Continue")
 		if !connected {
-			next = "稍后连接，下一步"
+			next = tr("Skip for now, next")
 		}
 		if primaryButton(c, next, false).Clicked() {
 			a.onboardingStep = 3
@@ -209,19 +210,19 @@ func (a *App) onboardingConnection(c *ui.Context) {
 }
 
 func (a *App) onboardingAI(c *ui.Context) {
-	hint(c, "配置 AI 服务商后，Grabby 会把内容的正文发送给该服务商，用于质量评分、摘要、翻译和日报。API Key 只保存在本机数据目录，不会上传到 Grabby 自己的服务器。")
+	hint(c, tr("Once you set up an AI provider, Grabby sends item text to it for quality scoring, summaries, translation and digests. Your API key stays in the local data folder and never goes to a Grabby server."))
 	ui.Box(c).Padding(12, 14).Radius(10).Background(bgSubtle(c)).Children(func() {
 		consent := a.aiConsent
-		if ui.Checkbox(c, &consent, "我了解并同意将内容发送给我配置的 AI 服务商").Changed() {
+		if ui.Checkbox(c, &consent, tr("I understand and agree to send content to the AI provider I configure")).Changed() {
 			a.setAIConsent(consent)
 		}
 	})
 	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		quietButton(c, "上一步").OnClick(func() { a.onboardingStep = 2 })
-		if quietButton(c, "稍后配置").Clicked() {
+		quietButton(c, tr("Back")).OnClick(func() { a.onboardingStep = 2 })
+		if quietButton(c, tr("Set up later")).Clicked() {
 			a.finishOnboarding()
 		}
-		if primaryButton(c, "去配置模型", false).Clicked() {
+		if primaryButton(c, tr("Set up a model"), false).Clicked() {
 			a.finishOnboarding()
 			a.settingsTab = "models"
 			a.navigate("settings")
@@ -237,14 +238,14 @@ func (a *App) consentDialog(c *ui.Context) {
 	}
 	ui.Modal(c, &a.consentAsk, func() {
 		ui.Column(c).Width(460).MaxWidthPercent(92).Gap(14).Children(func() {
-			ui.Text(c, "启用 AI 功能").FontSize(17).FontWeight(700)
-			hint(c, "启用后，AI 分析、日报、翻译与对话会把相关内容的标题、正文或链接发送给你在设置里填写的模型服务商（例如 OpenAI、DeepSeek，或你自建的本地模型）。")
-			hint(c, "Grabby 没有自己的服务器，不会把数据发送到其他地方。你可以随时在「设置 → 关于 → 隐私与数据」里关掉。")
+			ui.Text(c, tr("Turn on AI")).FontSize(17).FontWeight(700)
+			hint(c, tr("With AI on, analysis, digests, translation and chat send the relevant titles, text or links to the model provider you configured — OpenAI, DeepSeek, or a local model you run."))
+			hint(c, tr("Grabby has no servers of its own and sends your data nowhere else. You can turn this off any time under Settings → About → Privacy & data."))
 			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if quietButton(c, "取消").Clicked() {
+				if quietButton(c, tr("Cancel")).Clicked() {
 					a.consentAsk = false
 				}
-				if primaryButton(c, "同意并启用", false).Clicked() {
+				if primaryButton(c, tr("Agree and turn on"), false).Clicked() {
 					a.consentAsk = false
 					a.setAIConsent(true)
 					a.saveAIDraft()

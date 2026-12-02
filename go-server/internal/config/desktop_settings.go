@@ -21,6 +21,9 @@ type DesktopSettings struct {
 	// the third-party model providers they configure. It gates saving an
 	// enabled AI configuration from the desktop UI.
 	AIConsent bool `json:"ai_consent"`
+	// Language overrides the interface language: "auto" follows the system,
+	// "zh" or "en" pins it. An empty value means "auto".
+	Language string `json:"language"`
 }
 
 const desktopSettingsFile = "desktop-settings.json"

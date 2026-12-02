@@ -15,25 +15,25 @@ type endpointInfo struct {
 }
 
 var publicEndpoints = []endpointInfo{
-	{"GET", "/open/api/health", "服务与浏览器连接状态"},
-	{"GET", "/open/api/stats", "归档、未读、收藏统计"},
-	{"GET", "/open/api/items", "内容列表（limit / cursor / q / starred）"},
-	{"GET", "/open/api/items/:id", "单条内容与渲染后的正文"},
-	{"GET", "/open/api/feed", "统一多平台 Feed（新闻 / YouTube / 播客）"},
-	{"GET", "/open/api/ai/items", "按质量分筛选 AI 优质内容"},
-	{"GET", "/open/api/ai/daily", "按日期与类型读取 AI 日报"},
-	{"GET", "/open/api/ai/daily/rss", "日报 RSS 订阅"},
+	{"GET", "/open/api/health", "Service and browser connection status"},
+	{"GET", "/open/api/stats", "Archive, unread and starred counts"},
+	{"GET", "/open/api/items", "Item list (limit / cursor / q / starred)"},
+	{"GET", "/open/api/items/:id", "One item with its rendered body"},
+	{"GET", "/open/api/feed", "Unified multi-platform feed (news / YouTube / podcasts)"},
+	{"GET", "/open/api/ai/items", "AI-picked items by quality score"},
+	{"GET", "/open/api/ai/daily", "Read an AI digest by date and type"},
+	{"GET", "/open/api/ai/daily/rss", "RSS feed for digests"},
 }
 
 var adminEndpoints = []endpointInfo{
-	{"POST", "/api/extract", "在真实浏览器里提取网页为 Markdown"},
-	{"POST", "/api/screenshot", "页面截图"},
-	{"POST", "/api/twitter/search", "X 搜索"},
-	{"POST", "/api/reddit/subreddit", "Reddit 板块"},
-	{"POST", "/api/xiaohongshu/search", "小红书搜索"},
-	{"GET", "/api/sources", "订阅源列表"},
-	{"POST", "/api/sources/:id/run", "立即抓取一个订阅源"},
-	{"POST", "/api/ai/settings", "保存 AI 配置"},
+	{"POST", "/api/extract", "Extract a page as Markdown in your real browser"},
+	{"POST", "/api/screenshot", "Page screenshot"},
+	{"POST", "/api/twitter/search", "X search"},
+	{"POST", "/api/reddit/subreddit", "Reddit subreddit"},
+	{"POST", "/api/xiaohongshu/search", "Xiaohongshu search"},
+	{"GET", "/api/sources", "List sources"},
+	{"POST", "/api/sources/:id/run", "Run a source now"},
+	{"POST", "/api/ai/settings", "Save AI configuration"},
 }
 
 func (a *App) apiHub(c *ui.Context) ui.Element {
@@ -43,29 +43,29 @@ func (a *App) apiHub(c *ui.Context) ui.Element {
 			t := c.Theme()
 			base := fmt.Sprintf("http://localhost:%d", a.port())
 
-			auth := "免密"
+			auth := tr("No token")
 			if a.desktop.TokenEnabled {
 				auth = "Token"
 			}
 			statsBar(c,
-				statItem{Value: base, Label: "本地 API", Size: 17},
-				statItem{Value: fmt.Sprint(a.port()), Label: "端口"},
-				statItem{Value: auth, Label: "鉴权"},
-				statItem{Value: fmt.Sprint(len(a.browsers)), Label: "浏览器"},
+				statItem{Value: base, Label: tr("Local API"), Size: 17},
+				statItem{Value: fmt.Sprint(a.port()), Label: tr("Port")},
+				statItem{Value: auth, Label: tr("Auth")},
+				statItem{Value: fmt.Sprint(len(a.browsers)), Label: tr("Browsers")},
 			)
 
 			if a.desktop.PortShifted {
 				ui.Row(c).Padding(10, 14).Background(t.Warning.Alpha(0.1)).Radius(10).Children(func() {
-					ui.Text(c, "默认端口被占用，已自动切换到 "+fmt.Sprint(a.port())+"。").FontSize(11).TextColor(t.Warning)
+					ui.Text(c, tr("The default port was busy, so Grabby switched to %s.", fmt.Sprint(a.port()))).FontSize(11).TextColor(t.Warning)
 				})
 			}
 
 			a.tokenPanel(c, base)
 
-			ui.Text(c, "公开端点（无需 Token）").FontSize(17).FontWeight(650).LetterSpacing(-0.3)
+			ui.Text(c, tr("Public endpoints (no token)")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
 			a.endpointTable(c, base, publicEndpoints)
 
-			ui.Text(c, "管理端点（本机免密，远程需 Token）").FontSize(17).FontWeight(650).LetterSpacing(-0.3)
+			ui.Text(c, tr("Admin endpoints (no token locally, token required remotely)")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
 			a.endpointTable(c, base, adminEndpoints)
 
 			a.mcpPanel(c, base)
@@ -83,9 +83,9 @@ func (a *App) tokenPanel(c *ui.Context, base string) {
 			if ui.Switch(c, &external).Changed() {
 				a.externalDraft = external
 			}
-			ui.Text(c, "开放局域网").FontSize(12).TextColor(textSoft(c))
+			ui.Text(c, tr("Allow LAN access")).FontSize(12).TextColor(textSoft(c))
 		})
-		hint(c, "默认只监听 127.0.0.1，且本机请求始终免密。需要给局域网其他设备调用时，开启「开放局域网」并设置 Token；保存后部分设置需要重启 APP。")
+		hint(c, tr("Grabby listens on 127.0.0.1 only, and local requests never need the token. To let other devices on your network call it, turn on “Allow LAN access” and set a token; some changes take effect after restarting the app."))
 		ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				ui.Text(c, "Token").FontSize(11).TextColor(textSoft(c))
@@ -98,35 +98,35 @@ func (a *App) tokenPanel(c *ui.Context, base string) {
 					a.tokenDraft = tok
 				}
 			})
-			if iconButton(c, iconCopy, "复制 Token").Clicked() {
+			if iconButton(c, iconCopy, tr("Copy token")).Clicked() {
 				a.copyText(a.tokenDraft)
 			}
-			label := "显示"
+			label := tr("Show")
 			if a.tokenReveal {
-				label = "隐藏"
+				label = tr("Hide")
 			}
 			quietButton(c, label).FontSize(11).OnClick(func() { a.tokenReveal = !a.tokenReveal })
-			quietButton(c, "生成").FontSize(11).OnClick(func() {
+			quietButton(c, tr("Generate")).FontSize(11).OnClick(func() {
 				a.tokenDraft = randomToken()
 				a.tokenReveal = true
 			})
 			if a.tokenDraft != "" {
-				quietButton(c, "清除").FontSize(11).OnClick(func() {
+				quietButton(c, tr("Clear")).FontSize(11).OnClick(func() {
 					a.tokenDraft = ""
 					a.externalDraft = false
 					a.tokenReveal = false
 				})
 			}
-			save := primaryButton(c, "保存", a.settingsBusy || (a.externalDraft && a.tokenDraft == ""))
+			save := primaryButton(c, tr("Save"), a.settingsBusy || (a.externalDraft && a.tokenDraft == ""))
 			if save.Clicked() && !a.settingsBusy {
 				a.saveDesktop()
 			}
 		})
 		if a.externalDraft && a.tokenDraft == "" {
-			ui.Text(c, "开放局域网访问前必须设置 Token。").FontSize(10.5).TextColor(t.Danger)
+			ui.Text(c, tr("Set a token before allowing LAN access.")).FontSize(10.5).TextColor(t.Danger)
 		}
 		if a.desktop.RestartRequired {
-			ui.Text(c, "设置已保存，重启 APP 后生效。").FontSize(10.5).TextColor(t.Warning)
+			ui.Text(c, tr("Settings saved. Restart the app to apply.")).FontSize(10.5).TextColor(t.Warning)
 		}
 	})
 }
@@ -163,7 +163,7 @@ func (a *App) saveDesktop() {
 			a.desktop = d
 			a.tokenDraft = d.APIToken
 			a.externalDraft = d.ExternalEnabled
-			a.toasts = append(a.toasts, toastMsg{Text: "桌面设置已保存"})
+			a.toasts = append(a.toasts, toastMsg{Text: tr("Desktop settings saved")})
 		})
 		return nil
 	})
@@ -186,8 +186,8 @@ func (a *App) endpointTable(c *ui.Context, base string, list []endpointInfo) {
 				}
 				ui.Text(c, ep.Method).FontSize(10.5).FontWeight(700).TextColor(methodColor).Width(42).Font("monospace")
 				ui.Text(c, ep.Path).FontSize(11).Font("monospace").Width(260).Shrink(0)
-				ui.Text(c, ep.Desc).FontSize(11.5).TextColor(textSoft(c)).Grow(1).MaxLines(1)
-				copy := iconButton(c, iconCopy, "复制 "+ep.Path)
+				ui.Text(c, tr(ep.Desc)).FontSize(11.5).TextColor(textSoft(c)).Grow(1).MaxLines(1)
+				copy := iconButton(c, iconCopy, tr("Copy %s", ep.Path))
 				if !hovered {
 					copy.Opacity(0.45)
 				}
@@ -202,11 +202,11 @@ func (a *App) endpointTable(c *ui.Context, base string, list []endpointInfo) {
 func (a *App) mcpPanel(c *ui.Context, base string) {
 	t := c.Theme()
 	ui.Column(c).Padding(18, 20).Background(t.Surface).Border(1, t.Border).Radius(14).Gap(12).Children(func() {
-		ui.Text(c, "MCP 接入").FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
-		hint(c, "同一进程也提供 MCP，Claude Code / Codex 等客户端可以直接把 Grabby 当作浏览器自动化与内容库工具。")
+		ui.Text(c, tr("MCP access")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
+		hint(c, tr("The same process speaks MCP, so clients like Claude Code and Codex can use Grabby as a browser-automation and library tool."))
 		keyValue(c, "Streamable", base+"/mcp")
 		keyValue(c, "SSE", base+"/mcp/sse")
-		keyValue(c, "鉴权", "远程访问时通过 Authorization: Bearer <API Token>")
+		keyValue(c, tr("Auth"), tr("Remote access: Authorization: Bearer <API Token>"))
 	})
 }
 
@@ -225,9 +225,9 @@ func (a *App) quickStart(c *ui.Context, base string) {
 	}
 	ui.Column(c).Padding(18, 20).Background(t.Surface).Border(1, t.Border).Radius(14).Gap(12).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "快速开始").FontSize(15.5).FontWeight(650).LetterSpacing(-0.2).Grow(1)
-			quietButton(c, "复制").FontSize(11).OnClick(func() { a.copyText(sample) })
-			quietButton(c, "打开数据目录").FontSize(11).OnClick(func() {
+			ui.Text(c, tr("Quick start")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2).Grow(1)
+			quietButton(c, tr("Copy")).FontSize(11).OnClick(func() { a.copyText(sample) })
+			quietButton(c, tr("Open data folder")).FontSize(11).OnClick(func() {
 				if a.desktop.DataDir != "" {
 					_ = openPath(a.desktop.DataDir)
 				}

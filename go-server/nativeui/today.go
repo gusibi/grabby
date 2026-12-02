@@ -21,21 +21,21 @@ func (a *App) today(c *ui.Context) ui.Element {
 			items := a.currentItems()
 			ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {
 				ui.Column(c).Gap(3).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, "今天的内容").FontSize(17).FontWeight(650).LetterSpacing(-0.3)
+					ui.Text(c, tr("Today's items")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
 					count := a.stats.TodayCount
 					if count == 0 && len(items) > 0 {
 						count = len(items)
 					}
-					ui.Text(c, fmt.Sprintf("今日收录 %s 条", formatCount(count))).FontSize(11.5).TextColor(textSoft(c))
+					ui.Text(c, fmt.Sprintf(trn(count, "%s item today", "%s items today"), formatCount(count))).FontSize(11.5).TextColor(textSoft(c))
 				})
-				quietButton(c, "打开内容库").OnClick(func() { a.navigate("library") })
+				quietButton(c, tr("Open library")).OnClick(func() { a.navigate("library") })
 			})
 			a.searchBar(c, "today")
 			a.filter(c, "today")
 			a.contentTypeRow(c, "today")
 
 			if len(items) == 0 {
-				emptyState(c, "今天还没有符合条件的内容", "换个类型或来源，或清除筛选；今天的全部内容都在内容库。")
+				emptyState(c, tr("Nothing for today yet"), tr("Try another type or source, or clear the filters. Everything from today is also in the library."))
 				return
 			}
 			a.feedPanel(c, items)
@@ -83,7 +83,7 @@ func (a *App) todayReport(c *ui.Context) {
 	cardSurface(c, 16).Children(func() {
 		ui.Column(c).Padding(20, 22).Gap(10).Children(func() {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				accentChip(c, "今日日报")
+				accentChip(c, tr("Today's digest"))
 				if r.ReportType != "" && r.ReportType != "daily" {
 					ui.Text(c, reportTypeLabel(r.ReportType)).FontSize(11.5).TextColor(textSoft(c))
 				}
@@ -92,21 +92,21 @@ func (a *App) todayReport(c *ui.Context) {
 			})
 			title := r.Title
 			if title == "" {
-				title = "Grabby 日报"
+				title = tr("Grabby Digest")
 			}
 			ui.Text(c, title).FontSize(19).FontWeight(650).MaxLines(2).LetterSpacing(-0.3).LineHeight(1.4)
 			if r.TotalItems > 0 {
 				ui.Text(c, joinNonEmpty(
-					fmt.Sprintf("收录 %d 条", r.TotalItems),
-					fmt.Sprintf("优质 %d 条", r.QualityItems),
+					fmt.Sprintf(trn(r.TotalItems, "%d item", "%d items"), r.TotalItems),
+					fmt.Sprintf(trn(r.QualityItems, "%d highlight", "%d highlights"), r.QualityItems),
 					r.ModelUsed,
 				)).FontSize(11).TextColor(textSoft(c))
 			}
 			ui.Row(c).Gap(8).Children(func() {
-				if primaryButton(c, "查看日报", false).Clicked() {
+				if primaryButton(c, tr("Read digest"), false).Clicked() {
 					a.openDaily(r.ReportDate, r.ReportType)
 				}
-				if quietButton(c, "重新生成").Clicked() {
+				if quietButton(c, tr("Regenerate")).Clicked() {
 					a.generateReport(r.ReportDate, r.ReportType)
 				}
 			})
@@ -117,14 +117,14 @@ func (a *App) todayReport(c *ui.Context) {
 func reportTypeLabel(t string) string {
 	switch t {
 	case "morning":
-		return "早报"
+		return tr("Morning digest")
 	case "evening":
-		return "晚报"
+		return tr("Evening digest")
 	case "daily":
-		return "日报"
+		return tr("Daily digest")
 	}
 	if t == "" {
-		return "日报"
+		return tr("Daily digest")
 	}
 	return t
 }

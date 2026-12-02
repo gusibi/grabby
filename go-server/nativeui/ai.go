@@ -116,7 +116,7 @@ func (a *App) toggleProfileModel(p *ProviderProfile, model string, on bool) {
 func profileTitle(p ProviderProfile, i int) string {
 	name := p.Name
 	if name == "" {
-		name = fmt.Sprintf("配置档 %d", i+1)
+		name = tr("Profile %d", i+1)
 	}
 	if p.Provider != "" {
 		return fmt.Sprintf("%s · %s", name, p.Provider)
@@ -130,20 +130,20 @@ func (a *App) readerModelsBody(c *ui.Context) {
 	d := a.ensureAIDraft()
 	ui.Column(c).Gap(14).Children(func() {
 		ui.Form(c, func() {
-			ui.Field(c, "翻译目标语言", func() {
-				ui.TextInput(c, &d.TranslationTargetLanguage).Placeholder("简体中文").MaxWidth(240)
+			ui.Field(c, tr("Translation language"), func() {
+				ui.TextInput(c, &d.TranslationTargetLanguage).Placeholder(tr("Simplified Chinese")).MaxWidth(240)
 			})
-			a.readerModelField(c, "翻译模型", d, &d.TranslationProfileID, &d.TranslationModel)
-			a.readerModelField(c, "解读模型", d, &d.InterpretationProfileID, &d.InterpretationModel)
+			a.readerModelField(c, tr("Translation model"), d, &d.TranslationProfileID, &d.TranslationModel)
+			a.readerModelField(c, tr("Explanation model"), d, &d.InterpretationProfileID, &d.InterpretationModel)
 		})
-		hint(c, "留空时跟随主配置里选中的配置档和首选模型；这里的模型只用于阅读页的翻译与 AI 解读，不影响自动分析。")
+		hint(c, tr("Leave these empty to follow the active profile and its preferred model. These models only power translation and AI explanations in the reader; automatic analysis is unaffected."))
 	})
 }
 
 func (a *App) readerModelField(c *ui.Context, label string, d *AISettings, profileID, model *string) {
 	ui.Field(c, label, func() {
 		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-			labels := []string{"跟随默认配置"}
+			labels := []string{tr("Follow the default profile")}
 			ids := []string{""}
 			for i, p := range d.Profiles {
 				labels = append(labels, profileTitle(p, i))
@@ -177,16 +177,16 @@ func (a *App) readerModelField(c *ui.Context, label string, d *AISettings, profi
 			}
 			models := profile.EffectiveModels()
 			if len(models) == 0 {
-				hint(c, "该配置档还没有填写模型。")
+				hint(c, tr("This profile has no models yet."))
 				return
 			}
-			modelLabels := []string{"配置档首选模型"}
+			modelLabels := []string{tr("Profile preferred model")}
 			modelIDs := []string{""}
 			for _, m := range models {
 				modelLabels = append(modelLabels, displayModel(m))
 				modelIDs = append(modelIDs, m)
 			}
-			curModel := "配置档首选模型"
+			curModel := tr("Profile preferred model")
 			matchedModel := false
 			for i, m := range models {
 				if m == *model || (*model != "" && displayModel(m) == displayModel(*model)) {
@@ -333,7 +333,7 @@ func (a *App) modelPicker(c *ui.Context, p *ProviderProfile) {
 					}
 				}
 				cur := labels[idx]
-				ui.Text(c, "首选模型").FontSize(11).TextColor(textSoft(c))
+				ui.Text(c, tr("Preferred model")).FontSize(11).TextColor(textSoft(c))
 				if ui.Select(c, &cur, labels).Width(240).Changed() {
 					for i, label := range labels {
 						if label == cur {
@@ -343,16 +343,16 @@ func (a *App) modelPicker(c *ui.Context, p *ProviderProfile) {
 					}
 				}
 			}
-			ui.Text(c, fmt.Sprintf("已选 %d 个", len(p.Models))).FontSize(11).TextColor(textFaint(c))
+			ui.Text(c, tr("%d selected", len(p.Models))).FontSize(11).TextColor(textFaint(c))
 		})
 
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.TextInput(c, &a.aiModelSearch).Placeholder("搜索模型").Width(180)
+			ui.TextInput(c, &a.aiModelSearch).Placeholder(tr("Search models")).Width(180)
 			busy := a.aiDiscoverBusy
-			if quietButtonDisabled(c, "从服务商获取", busy).Clicked() && !busy {
+			if quietButtonDisabled(c, tr("Fetch from provider"), busy).Clicked() && !busy {
 				a.discoverModels()
 			}
-			if quietButtonDisabled(c, "刷新在线目录", a.aiCatalogBusy).Clicked() && !a.aiCatalogBusy {
+			if quietButtonDisabled(c, tr("Refresh catalog"), a.aiCatalogBusy).Clicked() && !a.aiCatalogBusy {
 				a.loadAIModelCatalog(true)
 			}
 			if busy || a.aiCatalogBusy {
@@ -374,9 +374,9 @@ func (a *App) modelPicker(c *ui.Context, p *ProviderProfile) {
 				}
 				ui.Text(c, msg).FontSize(11).TextColor(color).MaxWidth(560).MaxLines(2)
 			} else if len(candidates) == 0 {
-				hint(c, "还没有可选的模型：点击「从服务商获取」，或在下方手动填写模型 ID。")
+				hint(c, tr("No models yet. Choose “Fetch from provider”, or enter a model ID by hand below."))
 			} else {
-				hint(c, "勾选要参与分析的模型；首选模型用于单模型策略。")
+				hint(c, tr("Check the models to analyze with. The preferred model is used by the single-model strategy."))
 			}
 		})
 
@@ -400,7 +400,7 @@ func (a *App) modelPicker(c *ui.Context, p *ProviderProfile) {
 					checked := hasProfileModel(p.Models, id)
 					box := ui.Checkbox(c, &checked, displayModel(id))
 					if cm, ok := meta[modelKey(id)]; ok && cm.Context > 0 {
-						box.Tooltip(fmt.Sprintf("%s · 上下文 %s", cm.ID, humanTokens(cm.Context)))
+						box.Tooltip(fmt.Sprintf(tr("%s · %s context"), cm.ID, humanTokens(cm.Context)))
 					}
 					if box.Changed() {
 						a.toggleProfileModel(p, id, checked)
@@ -408,22 +408,22 @@ func (a *App) modelPicker(c *ui.Context, p *ProviderProfile) {
 				}
 			})
 			if len(matches) > maxShown {
-				hint(c, fmt.Sprintf("还有 %d 个模型，用上面的搜索缩小范围。", len(matches)-maxShown))
+				hint(c, tr("%d more models. Narrow the list with the search above.", len(matches)-maxShown))
 			} else if len(matches) == 0 {
-				hint(c, "没有匹配的模型。")
+				hint(c, tr("No matching models."))
 			}
 		}
 
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			manual := a.aiManualOpen
-			if ui.Checkbox(c, &manual, "手动填写模型 ID").Changed() {
+			if ui.Checkbox(c, &manual, tr("Enter a model ID manually")).Changed() {
 				a.aiManualOpen = manual
 			}
 			if !a.aiManualOpen {
 				return
 			}
-			ui.TextInput(c, &a.aiManualModel).Font("monospace").Placeholder("例如 gpt-4o-mini").Width(260)
-			if quietButton(c, "添加此模型").Clicked() {
+			ui.TextInput(c, &a.aiManualModel).Font("monospace").Placeholder(tr("e.g. gpt-4o-mini")).Width(260)
+			if quietButton(c, tr("Add model")).Clicked() {
 				if id := strings.TrimSpace(a.aiManualModel); id != "" {
 					a.toggleProfileModel(p, id, true)
 					a.aiManualModel = ""
@@ -450,14 +450,14 @@ func (a *App) loadAIModelCatalog(refresh bool) {
 	a.aiCatalogBusy = true
 	a.aiCatalogTried = true
 	a.aiCatalogErr = false
-	a.aiCatalogMsg = "正在加载在线模型目录…"
+	a.aiCatalogMsg = tr("Loading the model catalog…")
 	go func() {
 		providers, err := a.client.modelCatalog(refresh)
 		a.win.Update(func() {
 			a.aiCatalogBusy = false
 			if err != nil {
 				a.aiCatalogErr = true
-				a.aiCatalogMsg = "在线模型目录不可用：" + err.Error()
+				a.aiCatalogMsg = tr("Model catalog unavailable: %s", err.Error())
 				return
 			}
 			a.aiCatalog = providers
@@ -466,7 +466,7 @@ func (a *App) loadAIModelCatalog(refresh bool) {
 			for _, p := range providers {
 				total += len(p.Models)
 			}
-			a.aiCatalogMsg = fmt.Sprintf("在线目录：%d 个服务商 · %d 个模型", len(providers), total)
+			a.aiCatalogMsg = tr("Catalog: %d providers · %d models", len(providers), total)
 		})
 	}()
 }
@@ -480,14 +480,14 @@ func (a *App) aiView(c *ui.Context) ui.Element {
 			a.aiCategoriesPanel(c)
 
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "AI 优质内容").FontSize(17).FontWeight(650).LetterSpacing(-0.3).Grow(1)
-				ui.Text(c, "按质量评分 ≥ 7").FontSize(11.5).TextColor(textSoft(c))
+				ui.Text(c, tr("AI picks")).FontSize(17).FontWeight(650).LetterSpacing(-0.3).Grow(1)
+				ui.Text(c, tr("Quality score ≥ 7")).FontSize(11.5).TextColor(textSoft(c))
 			})
 			a.searchBar(c, "ai")
 			a.filter(c, "ai")
 			items := a.currentItems()
 			if len(items) == 0 {
-				emptyState(c, "还没有 AI 优质内容", "开启 AI 分析后，达到质量阈值的内容会出现在这里。")
+				emptyState(c, tr("No AI picks yet"), tr("Once AI analysis is on, items above the quality threshold appear here."))
 			} else {
 				a.feedGrid(c, items, a.cardColumns(c))
 				a.loadMoreRow(c, "ai")
@@ -502,10 +502,10 @@ func (a *App) aiStatsPanel(c *ui.Context) {
 		avg = fmt.Sprintf("%.1f", a.aiStats.AverageScore)
 	}
 	statsBar(c,
-		statItem{Value: fmt.Sprint(a.aiStats.TotalProcessed), Label: "已分析"},
-		statItem{Value: fmt.Sprint(a.aiStats.TotalPending), Label: "待分析"},
-		statItem{Value: fmt.Sprint(a.aiStats.QueueLength), Label: "队列中"},
-		statItem{Value: avg, Label: "平均分"},
+		statItem{Value: fmt.Sprint(a.aiStats.TotalProcessed), Label: tr("Analyzed")},
+		statItem{Value: fmt.Sprint(a.aiStats.TotalPending), Label: tr("Pending")},
+		statItem{Value: fmt.Sprint(a.aiStats.QueueLength), Label: tr("Queued")},
+		statItem{Value: avg, Label: tr("Average score")},
 	)
 }
 
@@ -520,16 +520,16 @@ func (a *App) aiSettingsBody(c *ui.Context) {
 			if ui.Switch(c, &enabled).Changed() {
 				d.Enabled = enabled
 			}
-			ui.Text(c, "自动分析新内容").FontSize(12.5)
-			ui.Text(c, map[bool]string{true: "已启用", false: "未启用"}[enabled]).FontSize(11).TextColor(textSoft(c))
+			ui.Text(c, tr("Analyze new items automatically")).FontSize(12.5)
+			ui.Text(c, map[bool]string{true: tr("On"), false: tr("Off")}[enabled]).FontSize(11).TextColor(textSoft(c))
 			ui.Spacer(c).Grow(1)
 		})
-		hint(c, "同一条分析任务会按配置档与模型的组合轮询；失败时按策略回退。")
+		hint(c, tr("Analysis jobs rotate across profiles and models, and fall back according to the strategy."))
 
 		if len(d.Profiles) == 0 {
 			ui.Row(c).Gap(8).Children(func() {
-				quietButton(c, "添加配置档").OnClick(func() { a.addProfile() })
-				quietButton(c, "导入已有配置").OnClick(func() { a.importAIConfig() })
+				quietButton(c, tr("Add profile")).OnClick(func() { a.addProfile() })
+				quietButton(c, tr("Import existing config")).OnClick(func() { a.importAIConfig() })
 			})
 			return
 		}
@@ -539,7 +539,7 @@ func (a *App) aiSettingsBody(c *ui.Context) {
 			return
 		}
 		ui.Form(c, func() {
-			ui.Field(c, "配置档", func() {
+			ui.Field(c, tr("Profile"), func() {
 				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
 					labels := make([]string, len(d.Profiles))
 					for i, prof := range d.Profiles {
@@ -557,18 +557,20 @@ func (a *App) aiSettingsBody(c *ui.Context) {
 							}
 						}
 					}
-					if quietButton(c, "添加").Clicked() {
+					if quietButton(c, tr("Add")).Clicked() {
 						a.addProfile()
 					}
-					if quietButton(c, "导入").Clicked() {
+					if quietButton(c, tr("Import")).Clicked() {
 						a.importAIConfig()
 					}
-					if quietButton(c, "删除").Clicked() {
+					if quietButton(c, tr("Delete")).Clicked() {
 						a.removeProfile()
 					}
 				})
 			})
-			ui.Field(c, "名称", func() { ui.TextInput(c, &p.Name).MaxWidth(420) })
+			ui.Field(c, tr("Name"), func() {
+				ui.TextInput(c, &p.Name).Placeholder(profileTitle(*p, a.aiProfileIndex)).MaxWidth(420)
+			})
 			ui.Field(c, "Provider", func() {
 				providers := []string{"openai", "anthropic", "gemini", "custom", "ollama", "lmstudio"}
 				cur := p.Provider
@@ -579,7 +581,7 @@ func (a *App) aiSettingsBody(c *ui.Context) {
 				}
 			})
 			ui.Field(c, "Base URL", func() {
-				placeholder := "留空使用官方端点"
+				placeholder := tr("Leave empty to use the official endpoint")
 				if cp := a.catalogProviderFor(p); cp != nil && cp.API != "" {
 					placeholder = cp.API
 				}
@@ -588,29 +590,29 @@ func (a *App) aiSettingsBody(c *ui.Context) {
 			ui.Field(c, "API Key", func() {
 				ui.TextInput(c, &p.APIKey).Password().Placeholder("sk-…").MaxWidth(420)
 			})
-			ui.Field(c, "模型", func() {
+			ui.Field(c, tr("Model"), func() {
 				a.modelPicker(c, p)
 			})
-			ui.Field(c, "每分钟请求", func() {
+			ui.Field(c, tr("Requests per minute"), func() {
 				rpm := float64(p.RequestsPerMinute)
-				if numberStepper(c, &rpm, 0, 120, 1, " 次") {
+				if numberStepper(c, &rpm, 0, 120, 1, tr(" req")) {
 					p.RequestsPerMinute = int(rpm)
 				}
 			})
-			ui.Field(c, "禁用", func() {
+			ui.Field(c, tr("Disabled"), func() {
 				disabled := p.Disabled
 				if ui.Switch(c, &disabled).Changed() {
 					p.Disabled = disabled
 				}
 			})
-			ui.Field(c, "质量阈值", func() {
+			ui.Field(c, tr("Quality threshold"), func() {
 				threshold := float64(d.QualityThreshold)
-				if numberStepper(c, &threshold, 1, 10, 1, " 分") {
+				if numberStepper(c, &threshold, 1, 10, 1, tr(" pts")) {
 					d.QualityThreshold = int(threshold)
 				}
 			})
-			ui.Field(c, "策略", func() {
-				strategyLabels := []string{"单模型", "轮询", "故障转移"}
+			ui.Field(c, tr("Strategy"), func() {
+				strategyLabels := []string{tr("Single model"), tr("Round robin"), tr("Failover")}
 				strategyIDs := []string{"single", "round-robin", "failover"}
 				cur := strategyLabels[0]
 				for i, id := range strategyIDs {
@@ -634,7 +636,7 @@ func (a *App) aiSettingsBody(c *ui.Context) {
 		// the connection test so there is a single commit point for the form.
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			busy := a.aiBusy
-			test := quietButton(c, "测试连接").Disabled(busy)
+			test := quietButton(c, tr("Test connection")).Disabled(busy)
 			if test.Clicked() && !busy {
 				a.testAIDraft()
 			}
@@ -645,7 +647,7 @@ func (a *App) aiSettingsBody(c *ui.Context) {
 				}
 				ui.Text(c, a.aiTestMsg).FontSize(11).TextColor(color).Grow(1).MaxLines(2)
 			} else {
-				hint(c, "用当前配置发一次请求，验证密钥与模型是否可用。")
+				hint(c, tr("Sends one request with the current settings to check the key and model."))
 			}
 		})
 	})
@@ -655,7 +657,6 @@ func (a *App) addProfile() {
 	d := a.ensureAIDraft()
 	p := ProviderProfile{
 		ID:                fmt.Sprintf("profile-%d", len(d.Profiles)+1),
-		Name:              fmt.Sprintf("配置档 %d", len(d.Profiles)+1),
 		Provider:          "openai",
 		RequestsPerMinute: 10,
 	}
@@ -674,7 +675,7 @@ func (a *App) removeProfile() {
 	}
 	idx := a.aiProfileIndex
 	removed := d.Profiles[idx]
-	a.ask("删除配置档", "「"+profileTitle(removed, idx)+"」将被删除。", "删除", func() error {
+	a.ask(tr("Delete profile"), tr("“%s” will be deleted.", profileTitle(removed, idx)), tr("Delete"), func() error {
 		a.win.Update(func() {
 			d.Profiles = append(d.Profiles[:idx], d.Profiles[idx+1:]...)
 			if a.aiProfileIndex >= len(d.Profiles) {
@@ -725,7 +726,7 @@ func (a *App) persistAIDraft(d *AISettings) {
 			}
 			a.aiDraft = nil
 			a.aiTestMsg = ""
-			a.toasts = append(a.toasts, toastMsg{Text: "AI 设置已保存"})
+			a.toasts = append(a.toasts, toastMsg{Text: tr("AI settings saved")})
 			a.reloadView("ai")
 			a.reloadView("settings")
 		})
@@ -736,14 +737,14 @@ func (a *App) testAIDraft() {
 	a.ensureAIDraft()
 	p := a.currentProfile()
 	if p == nil {
-		a.notifyErr("请先添加一个配置档")
+		a.notifyErr(tr("Add a profile first"))
 		return
 	}
 	normalizeProfileModels(p)
 	prof := *p
 	prompt := a.promptSystem
 	a.aiBusy = true
-	a.aiTestMsg = "正在测试连接…"
+	a.aiTestMsg = tr("Testing the connection…")
 	a.aiTestErr = false
 	go func() {
 		res, err := a.client.testAI(prof, prompt)
@@ -751,7 +752,7 @@ func (a *App) testAIDraft() {
 			a.aiBusy = false
 			if err != nil {
 				a.aiTestErr = true
-				a.aiTestMsg = "测试失败: " + err.Error()
+				a.aiTestMsg = tr("Test failed: %s", err.Error())
 				return
 			}
 			if res.Error != "" {
@@ -762,9 +763,9 @@ func (a *App) testAIDraft() {
 			if res.Message != "" {
 				a.aiTestMsg = res.Message
 			} else if res.Summary != "" {
-				a.aiTestMsg = "连接成功 · " + truncate(res.Summary, 80)
+				a.aiTestMsg = tr("Connected · %s", truncate(res.Summary, 80))
 			} else {
-				a.aiTestMsg = "连接成功"
+				a.aiTestMsg = tr("Connected")
 			}
 			if !res.Success && res.Success2 {
 				a.aiTestErr = false
@@ -774,7 +775,7 @@ func (a *App) testAIDraft() {
 }
 
 func (a *App) importAIConfig() {
-	a.runAsync("已扫描本地 AI 配置", func() error {
+	a.runAsync(tr("Scanned for local AI configs"), func() error {
 		var out map[string]any
 		err := a.client.post("/api/ai/import", map[string]any{"source": "auto", "apply": true}, &out)
 		if err != nil {
@@ -796,15 +797,15 @@ func (a *App) aiUsagePanel(c *ui.Context) {
 	u := a.aiUsage
 	cardSurface(c, 16).Children(func() {
 		ui.Column(c).Padding(20, 22).Gap(14).Children(func() {
-			ui.Text(c, "近 7 天调用").FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
+			ui.Text(c, tr("Usage over the last 7 days")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
 			// Five figures need the full width; a narrow pane shows them two
 			// rows deep instead of wrapping half a label.
 			figures := []struct{ value, label string }{
-				{fmt.Sprint(u.TotalRequests), "请求"},
-				{fmt.Sprint(u.FailedRequests), "失败"},
+				{fmt.Sprint(u.TotalRequests), tr("Requests")},
+				{fmt.Sprint(u.FailedRequests), tr("Failed")},
 				{humanTokens(u.TotalTokens), "Token"},
-				{fmt.Sprintf("$%.4f", u.Cost), "成本"},
-				{fmt.Sprintf("%.0f ms", u.AvgLatencyMS), "平均延迟"},
+				{fmt.Sprintf("$%.4f", u.Cost), tr("Cost")},
+				{fmt.Sprintf("%.0f ms", u.AvgLatencyMS), tr("Average latency")},
 			}
 			if a.contentWidth(c) < 720 {
 				ui.Row(c).Gap(16).Children(func() {
@@ -837,16 +838,17 @@ func (a *App) aiCategoriesPanel(c *ui.Context) {
 	}
 	cardSurface(c, 16).Children(func() {
 		ui.Column(c).Padding(20, 22).Gap(12).Children(func() {
-			ui.Text(c, "AI 分类").FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
+			ui.Text(c, tr("AI categories")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
 			ui.Row(c).Gap(6).Wrap().Children(func() {
 				for _, cat := range a.aiCategories {
 					if cat.Count == 0 {
 						continue
 					}
-					b := softChip(c, fmt.Sprintf("%s · %d", cat.Name, cat.Count))
+					name := categoryDisplay(cat.Name)
+					b := softChip(c, fmt.Sprintf("%s · %d", name, cat.Count))
 					cat := cat
 					if a.filters["ai"].AICategory == cat.Name {
-						b = accentChip(c, fmt.Sprintf("%s · %d", cat.Name, cat.Count))
+						b = accentChip(c, fmt.Sprintf("%s · %d", name, cat.Count))
 					}
 					b.OnClick(func() {
 						if a.filters["ai"].AICategory == cat.Name {
@@ -892,31 +894,31 @@ func max(a, b int) int {
 func (a *App) discoverModels() {
 	p := a.currentProfile()
 	if p == nil {
-		a.notifyErr("请先添加一个配置档")
+		a.notifyErr(tr("Add a profile first"))
 		return
 	}
 	provider, baseURL, apiKey, profileID := p.Provider, p.BaseURL, p.APIKey, p.ID
 	key := discoverKey(provider, baseURL)
 	a.aiDiscoverBusy = true
 	a.aiDiscoverErr = false
-	a.aiDiscoverMsg = "正在从服务商获取模型…"
+	a.aiDiscoverMsg = tr("Fetching models from the provider…")
 	go func() {
 		models, err := a.client.discoverModels(provider, baseURL, apiKey, profileID)
 		a.win.Update(func() {
 			a.aiDiscoverBusy = false
 			if err != nil {
 				a.aiDiscoverErr = true
-				a.aiDiscoverMsg = "获取模型失败：" + err.Error()
+				a.aiDiscoverMsg = tr("Could not fetch models: %s", err.Error())
 				return
 			}
 			if len(models) == 0 {
 				a.aiDiscoverErr = true
-				a.aiDiscoverMsg = "服务商没有返回可用模型"
+				a.aiDiscoverMsg = tr("The provider returned no models")
 				return
 			}
 			a.aiDiscovered[key] = models
 			a.aiDiscoverErr = false
-			a.aiDiscoverMsg = fmt.Sprintf("服务商返回 %d 个模型，勾选后保存生效", len(models))
+			a.aiDiscoverMsg = tr("The provider returned %d models. Check the ones you want and save.", len(models))
 		})
 	}()
 }

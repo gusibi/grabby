@@ -47,7 +47,7 @@ func TestIsReleaseBuild(t *testing.T) {
 	if IsReleaseBuild() {
 		t.Fatal("a source build must not count as a release build")
 	}
-	if DisplayVersion() != "开发版" {
+	if DisplayVersion() != "dev" {
 		t.Fatalf("DisplayVersion() = %q", DisplayVersion())
 	}
 

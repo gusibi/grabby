@@ -116,7 +116,7 @@ func (c *Client) doWith(hc *http.Client, method, path string, body []byte, out a
 		return nil
 	}
 	if err := json.Unmarshal(raw, out); err != nil {
-		return fmt.Errorf("解析响应失败: %w", err)
+		return fmt.Errorf("%s", tr("Could not parse the response: %s", err))
 	}
 	return nil
 }
@@ -376,9 +376,9 @@ func (c *Client) waitForDaily(date, typ string, since time.Time, timeout time.Du
 		}
 		if time.Now().After(deadline) {
 			if lastErr != nil {
-				return last, fmt.Errorf("等待日报生成超时：%w", lastErr)
+				return last, fmt.Errorf("%s", tr("Timed out waiting for the digest: %s", lastErr))
 			}
-			return last, fmt.Errorf("等待日报生成超时，请稍后刷新查看")
+			return last, fmt.Errorf("%s", tr("Timed out waiting for the digest. Refresh in a moment to check."))
 		}
 		time.Sleep(2 * time.Second)
 	}
@@ -563,7 +563,7 @@ func (c *Client) streamChat(ctx context.Context, id int64, messages []ChatMessag
 		if ctx.Err() != nil {
 			return "", ctx.Err()
 		}
-		return "", fmt.Errorf("连接中断，未收到完整响应")
+		return "", fmt.Errorf("%s", tr("The connection dropped before the full response arrived."))
 	}
 	return model, nil
 }
@@ -687,7 +687,7 @@ func (c *Client) platformCapture(adapter, value string) (json.RawMessage, error)
 	case "gsc":
 		path, body = "/api/gsc/record", map[string]string{"kind": value}
 	default:
-		return nil, fmt.Errorf("未知的采集动作: %s", adapter)
+		return nil, fmt.Errorf("%s", tr("Unknown capture action: %s", adapter))
 	}
 	err := c.post(path, body, &out)
 	return out, err

@@ -60,14 +60,14 @@ func (a *App) dailyToolbar(c *ui.Context) {
 	compact := avail < 780
 	fields := func() {
 		ui.Column(c).Gap(5).Width(150).Shrink(0).Children(func() {
-			ui.Text(c, "日期").FontSize(10.5).TextColor(textFaint(c))
+			ui.Text(c, tr("Date")).FontSize(10.5).TextColor(textFaint(c))
 			if ui.TextInput(c, &a.dailyDate).Font("monospace").Submitted() {
 				a.chooseDaily(a.dailyDate, a.dailyType)
 			}
 		})
 		ui.Column(c).Gap(5).Width(120).Shrink(0).Children(func() {
-			ui.Text(c, "类型").FontSize(10.5).TextColor(textFaint(c))
-			labels := []string{"日报", "早报", "晚报"}
+			ui.Text(c, tr("Type")).FontSize(10.5).TextColor(textFaint(c))
+			labels := []string{tr("Daily digest"), tr("Morning digest"), tr("Evening digest")}
 			ids := []string{"daily", "morning", "evening"}
 			cur := labels[0]
 			for i, id := range ids {
@@ -85,9 +85,9 @@ func (a *App) dailyToolbar(c *ui.Context) {
 		})
 	}
 	nav := func() {
-		quietButton(c, "前一天").FontSize(12).OnClick(func() { a.shiftDaily(-1) })
-		quietButton(c, "后一天").FontSize(12).OnClick(func() { a.shiftDaily(1) })
-		quietButton(c, "今天").FontSize(12).OnClick(func() {
+		quietButton(c, tr("Previous day")).FontSize(12).OnClick(func() { a.shiftDaily(-1) })
+		quietButton(c, tr("Next day")).FontSize(12).OnClick(func() { a.shiftDaily(1) })
+		quietButton(c, tr("Today")).FontSize(12).OnClick(func() {
 			a.chooseDaily(time.Now().Format("2006-01-02"), a.dailyType)
 		})
 	}
@@ -95,10 +95,10 @@ func (a *App) dailyToolbar(c *ui.Context) {
 		if a.dailyBusy {
 			ui.Spinner(c)
 		}
-		primaryButton(c, "生成日报", a.dailyBusy).OnClick(func() { a.generateDaily() })
+		primaryButton(c, tr("Generate digest"), a.dailyBusy).OnClick(func() { a.generateDaily() })
 	}
 	week := func() {
-		quietButton(c, "补生成近 7 天").FontSize(12).OnClick(func() { a.generateWeek() })
+		quietButton(c, tr("Backfill last 7 days")).FontSize(12).OnClick(func() { a.generateWeek() })
 	}
 	if compact {
 		// The pane cannot hold fields, navigation and actions in one line, so
@@ -149,12 +149,12 @@ func (a *App) dailyRail(c *ui.Context) {
 	ui.Column(c).Width(dailyRailWidth).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(t.Border).
 		Background(sidebarBg(c)).Children(func() {
 		ui.Row(c).Padding(14, 16, 10, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "历史日报").FontSize(12.5).FontWeight(650).Grow(1)
+			ui.Text(c, tr("Digest history")).FontSize(12.5).FontWeight(650).Grow(1)
 			ui.Text(c, fmt.Sprint(len(a.dailyList))).FontSize(10.5).TextColor(textFaint(c))
 		})
 		if len(a.dailyList) == 0 {
 			ui.Column(c).Padding(2, 16).Children(func() {
-				hint(c, "还没有生成过日报。")
+				hint(c, tr("No digests yet."))
 			})
 			return
 		}
@@ -178,7 +178,7 @@ func (a *App) dailyRail(c *ui.Context) {
 								ui.Text(c, report.ReportDate).FontSize(10.5).Font("monospace").FontWeight(600).TextColor(textSoft(c))
 								ui.Text(c, reportTypeLabel(report.ReportType)).FontSize(10.5).TextColor(textFaint(c))
 								ui.Spacer(c).Grow(1)
-								ui.Text(c, fmt.Sprintf("优质 %d/%d", report.QualityItems, report.TotalItems)).FontSize(10).TextColor(textFaint(c))
+								ui.Text(c, fmt.Sprintf(tr("%d/%d highlights"), report.QualityItems, report.TotalItems)).FontSize(10).TextColor(textFaint(c))
 							})
 							titleColor := textSoft(c)
 							if selected {
@@ -201,7 +201,7 @@ func (a *App) dailyBody(c *ui.Context) {
 		// reports the rail beside it lists.
 		ui.Column(c).Fill().Center().Gap(10).Children(func() {
 			ui.Spinner(c)
-			hint(c, "正在载入日报…")
+			hint(c, tr("Loading digest…"))
 		})
 		return
 	}
@@ -218,7 +218,7 @@ func (a *App) dailyBody(c *ui.Context) {
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				accentChip(c, reportTypeLabel(d.ReportType))
 				ui.Text(c, d.ReportDate).FontSize(11).TextColor(textSoft(c)).Font("monospace")
-				ui.Text(c, fmt.Sprintf("· 收录 %d · 优质 %d", d.TotalItems, d.QualityItems)).FontSize(11).TextColor(textSoft(c))
+				ui.Text(c, fmt.Sprintf(tr("· %d items · %d highlights"), d.TotalItems, d.QualityItems)).FontSize(11).TextColor(textSoft(c))
 				ui.Spacer(c).Grow(1)
 				if d.ModelUsed != "" {
 					softChip(c, d.ModelUsed)
@@ -231,7 +231,7 @@ func (a *App) dailyBody(c *ui.Context) {
 				// Stored as JSON, shown as a document: sections of the day's
 				// items with their summaries, AI comments and scores.
 				if !dailyReportDocument(c, d.Content) {
-					hint(c, "这份日报的内容无法解析，重新生成一次即可。")
+					hint(c, tr("This digest could not be parsed. Regenerate it to try again."))
 				}
 			default:
 				markdown.View(c, d.Content, nil)
@@ -251,15 +251,15 @@ func (a *App) dailyEmpty(c *ui.Context) {
 		ui.Box(c).Size(52, 52).Radius(26).Background(bgSubtle(c)).Center().Children(func() {
 			ui.Icon(c, iconInbox).Size(24, 24).TextColor(textSoft(c))
 		})
-		ui.Text(c, a.dailyDate+" 暂无"+reportTypeLabel(a.dailyType)).FontSize(15).FontWeight(600)
-		desc := "点击「生成日报」在后台生成，完成后这一页会自动刷新。"
+		ui.Text(c, tr("No %[2]s for %[1]s", a.dailyDate, reportTypeLabel(a.dailyType))).FontSize(15).FontWeight(600)
+		desc := tr("Click “Generate digest” to build it in the background; this page refreshes when it's ready.")
 		if newest != nil {
-			desc = "最近一期是 " + newest.ReportDate + " " + reportTypeLabel(newest.ReportType) + "，可以先读它，或为这一天生成日报。"
+			desc = tr("Latest: %[2]s · %[1]s. Read it first, or generate a digest for this day.", newest.ReportDate, reportTypeLabel(newest.ReportType))
 		}
 		ui.Text(c, desc).FontSize(12.5).TextColor(textSoft(c)).TextAlign(ui.Center).MaxWidth(420).LineHeight(1.5)
 		if newest != nil {
 			report := *newest
-			if quietButton(c, "查看最近一期").Clicked() {
+			if quietButton(c, tr("Open latest")).Clicked() {
 				a.chooseDaily(report.ReportDate, report.ReportType)
 			}
 		}
@@ -270,7 +270,7 @@ func (a *App) dailyHistory(c *ui.Context) {
 	if len(a.dailyList) == 0 {
 		return
 	}
-	ui.Text(c, "历史日报").FontSize(17).FontWeight(650).LetterSpacing(-0.3)
+	ui.Text(c, tr("Digest history")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
 	flatPanel(c, func() {
 		for i, r := range a.dailyList {
 			if i > 0 {
@@ -328,7 +328,7 @@ func (a *App) generateReport(date, typ string) {
 		}
 		a.win.Update(func() {
 			a.dailyBusy = false
-			a.toasts = append(a.toasts, toastMsg{Text: "日报已生成"})
+			a.toasts = append(a.toasts, toastMsg{Text: tr("Digest ready")})
 			a.reloadView("daily")
 			a.reloadView("today")
 		})
@@ -354,7 +354,7 @@ func (a *App) generateWeek() {
 				a.toasts = append(a.toasts, toastMsg{Text: firstErr.Error(), Error: true})
 				return
 			}
-			a.toasts = append(a.toasts, toastMsg{Text: "已提交近 7 天的日报生成"})
+			a.toasts = append(a.toasts, toastMsg{Text: tr("Backfill queued for the last 7 days")})
 			a.reloadView("daily")
 		})
 	}()
@@ -405,7 +405,7 @@ func dailyReportDocument(c *ui.Context, raw string) bool {
 	})
 	ui.Column(c).Gap(16).Children(func() {
 		if editor := strings.TrimSpace(doc.Editor); editor != "" {
-			ui.Text(c, "编辑 · "+editor).FontSize(11.5).TextColor(textSoft(c))
+			ui.Text(c, tr("Edited by %s", editor)).FontSize(11.5).TextColor(textSoft(c))
 		}
 		first := true
 		for _, k := range keys {
@@ -418,7 +418,7 @@ func dailyReportDocument(c *ui.Context, raw string) bool {
 			}
 			first = false
 			ui.Column(c).Gap(12).Children(func() {
-				ui.Text(c, orDefault(sec.Title, "重点")).FontSize(16).FontWeight(650).LetterSpacing(-0.2)
+				ui.Text(c, orDefault(sec.Title, tr("Highlights"))).FontSize(16).FontWeight(650).LetterSpacing(-0.2)
 				for j, it := range sec.Items {
 					if j > 0 {
 						ui.Divider(c)
@@ -452,7 +452,7 @@ var dailyLink = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
 func cleanDailyText(s string) string {
 	s = dailyLink.ReplaceAllStringFunc(s, func(m string) string {
 		label := dailyLink.FindStringSubmatch(m)[1]
-		if strings.TrimSpace(label) == "阅读原文" {
+		if label := strings.TrimSpace(dailyLink.FindStringSubmatch(m)[1]); label == tr("Read original") || label == "阅读原文" {
 			return ""
 		}
 		return label
@@ -484,7 +484,7 @@ func dailyReportItem(c *ui.Context, it dailyDocItem) {
 				}
 				if it.Link != "" {
 					link := it.Link
-					if quietButton(c, "阅读原文").FontSize(11).TextColor(t.Accent).Clicked() {
+					if quietButton(c, tr("Read original")).FontSize(11).TextColor(t.Accent).Clicked() {
 						_ = openExternal(link)
 					}
 				}

@@ -217,23 +217,42 @@ func main() {
 				log.Printf("desktop: cannot build tray icon: %v", err)
 			}
 		}
-		menu := mygo.NewMenu([]*mygo.MenuItem{
-			{Label: "打开 " + desktopAppName, Click: func(*mygo.MenuItem, *mygo.Window) { openMainWindow() }},
-			mygo.Separator(),
-			{Label: "版本 " + updater.DisplayVersion(), Disabled: true},
-			{Label: "API " + apiAddr, Disabled: true},
-			mygo.Separator(),
-			{Label: "退出 " + desktopAppName, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
-		})
-		if _, err := mygo.NewTray(mygo.TrayOptions{
+		// The tray menu follows the interface language, so it is rebuilt when
+		// the user changes it. TrayLabels keeps nativeui's catalog private.
+		var tray *mygo.Tray
+		trayMenu := func() (*mygo.Menu, string) {
+			pref := config.LoadDesktopSettings().Language
+			open, version, tooltip, quit := nativeui.TrayLabels(pref, updater.DisplayVersion(), apiAddr)
+			menu := mygo.NewMenu([]*mygo.MenuItem{
+				{Label: open, Click: func(*mygo.MenuItem, *mygo.Window) { openMainWindow() }},
+				mygo.Separator(),
+				{Label: version, Disabled: true},
+				{Label: "API " + apiAddr, Disabled: true},
+				mygo.Separator(),
+				{Label: quit, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
+			})
+			return menu, tooltip
+		}
+		menu, tooltip := trayMenu()
+		if t, err := mygo.NewTray(mygo.TrayOptions{
 			ID:             "grabby-main",
 			Icon:           icon,
 			IconIsTemplate: true,
-			ToolTip:        desktopAppName + " · API " + apiAddr,
+			ToolTip:        tooltip,
 			Menu:           menu,
 		}); err != nil {
 			log.Printf("desktop: tray unavailable: %v", err)
+		} else {
+			tray = t
 		}
+		mygo.App.OnLocaleChanged(func(string) {
+			if tray == nil {
+				return
+			}
+			menu, tooltip := trayMenu()
+			tray.SetToolTip(tooltip)
+			tray.SetMenu(menu)
+		})
 		openMainWindow()
 	})
 

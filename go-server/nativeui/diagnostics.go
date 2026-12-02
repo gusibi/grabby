@@ -27,7 +27,7 @@ func (a *App) exportDiagnostics() {
 	}
 	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 		Parent:      a.win,
-		Title:       "导出诊断包",
+		Title:       tr("Export diagnostics"),
 		DefaultPath: fmt.Sprintf("grabby-diagnostics-%s.zip", time.Now().Format("20060102-150405")),
 		Filters:     []mygo.FileFilter{{Name: "ZIP", Extensions: []string{"zip"}}},
 	})
@@ -35,10 +35,10 @@ func (a *App) exportDiagnostics() {
 		return
 	}
 	if err := a.writeDiagnostics(path); err != nil {
-		a.notifyErr("导出诊断包失败: " + err.Error())
+		a.notifyErr(tr("Could not export diagnostics: %s", err.Error()))
 		return
 	}
-	a.notify("已导出诊断包到 " + path)
+	a.notify(tr("Diagnostics exported to %s", path))
 }
 
 func (a *App) writeDiagnostics(path string) error {

@@ -53,10 +53,11 @@ func CurrentVersion() string {
 	return strings.TrimPrefix(strings.TrimSpace(Version), "v")
 }
 
-// DisplayVersion is what the settings page shows for the running build.
+// DisplayVersion is what the settings page shows for the running build. A
+// source build reports "dev"; the interface translates that label.
 func DisplayVersion() string {
 	if !IsReleaseBuild() {
-		return "开发版"
+		return "dev"
 	}
 	return CurrentVersion()
 }

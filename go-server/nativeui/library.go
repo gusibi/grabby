@@ -15,10 +15,10 @@ func (a *App) libraryStats(c *ui.Context) {
 		connected = fmt.Sprint(len(a.browsers))
 	}
 	statsBar(c,
-		statItem{Value: formatCount(a.stats.TotalCount), Label: "已归档"},
-		statItem{Value: formatCount(a.stats.UnreadCount), Label: "未读"},
-		statItem{Value: formatCount(a.stats.StarredCount), Label: "已收藏"},
-		statItem{Value: connected, Label: "浏览器"},
+		statItem{Value: formatCount(a.stats.TotalCount), Label: tr("Archived")},
+		statItem{Value: formatCount(a.stats.UnreadCount), Label: tr("Unread")},
+		statItem{Value: formatCount(a.stats.StarredCount), Label: tr("Starred")},
+		statItem{Value: connected, Label: tr("Browsers")},
 	)
 }
 
@@ -35,7 +35,7 @@ func (a *App) library(c *ui.Context) ui.Element {
 				a.libraryStats(c)
 				items := a.currentItems()
 				if len(items) == 0 {
-					emptyState(c, "没有符合条件的内容", "换个订阅源或类型，或点「清除筛选」。")
+					emptyState(c, tr("No matching items"), tr("Try another source or type, or clear the filters."))
 					return
 				}
 				a.feedPanel(c, items)
@@ -54,12 +54,12 @@ func (a *App) contentTypeRow(c *ui.Context, view string) {
 		return
 	}
 	types := []struct{ id, label string }{
-		{"", "全部类型"}, {"article", "文章"}, {"podcast", "播客"}, {"youtube", "视频"}, {"tweet", "推文"},
+		{"", tr("All types")}, {"article", tr("Article")}, {"podcast", tr("Podcast")}, {"youtube", tr("Video")}, {"tweet", tr("Tweet")},
 	}
 	sourceLabels, sourceIDs := a.sourceFilterOptions(f.SourceID)
 	ui.Row(c).Gap(5).Wrap().AlignItems(ui.Center).Children(func() {
 		if len(sourceLabels) > 1 {
-			ui.Text(c, "订阅源").FontSize(10.5).TextColor(textFaint(c)).LetterSpacing(0.3).Padding(0, 5, 0, 3)
+			ui.Text(c, tr("Source")).FontSize(10.5).TextColor(textFaint(c)).LetterSpacing(0.3).Padding(0, 5, 0, 3)
 			idx := 0
 			for i, id := range sourceIDs {
 				if id == f.SourceID {
@@ -74,7 +74,7 @@ func (a *App) contentTypeRow(c *ui.Context, view string) {
 			}
 			ui.Divider(c).Vertical().Height(14)
 		}
-		ui.Text(c, "类型").FontSize(10.5).TextColor(textFaint(c)).LetterSpacing(0.3).Padding(0, 5, 0, 3)
+		ui.Text(c, tr("Type")).FontSize(10.5).TextColor(textFaint(c)).LetterSpacing(0.3).Padding(0, 5, 0, 3)
 		for _, ty := range types {
 			ty := ty
 			on := f.ContentType == ty.id
@@ -87,14 +87,14 @@ func (a *App) contentTypeRow(c *ui.Context, view string) {
 		}
 		if len(a.stats.SourceCategories) > 0 {
 			ui.Divider(c).Vertical().Height(14)
-			ui.Text(c, "主题").FontSize(10.5).TextColor(textFaint(c)).LetterSpacing(0.3).Padding(0, 8, 0, 3)
+			ui.Text(c, tr("Topic")).FontSize(10.5).TextColor(textFaint(c)).LetterSpacing(0.3).Padding(0, 8, 0, 3)
 			for _, name := range a.stats.SourceCategories {
 				if name == "" {
 					continue
 				}
 				name := name
 				on := f.SourceCategory == name
-				pill(c, name, on).OnClick(func() {
+				pill(c, categoryDisplay(name), on).OnClick(func() {
 					if f.SourceCategory == name {
 						f.SourceCategory = ""
 					} else {
@@ -112,7 +112,7 @@ func (a *App) contentTypeRow(c *ui.Context, view string) {
 // Labels carry unread counts and are made unique even when two feeds share a
 // name, because Select reports the chosen label.
 func (a *App) sourceFilterOptions(selectedID string) ([]string, []string) {
-	labels := []string{"全部订阅源"}
+	labels := []string{tr("All sources")}
 	ids := []string{""}
 	seen := map[string]int{}
 	for _, sc := range a.stats.SourceCounts {
@@ -122,9 +122,9 @@ func (a *App) sourceFilterOptions(selectedID string) ([]string, []string) {
 		label := sc.Name
 		switch {
 		case sc.Unread > 0:
-			label = fmt.Sprintf("%s · %d 未读", sc.Name, sc.Unread)
+			label = fmt.Sprintf(tr("%s · %d unread"), sc.Name, sc.Unread)
 		default:
-			label = fmt.Sprintf("%s · %d 条", sc.Name, sc.Total)
+			label = fmt.Sprintf(trn(sc.Total, "%s · %d item", "%s · %d items"), sc.Name, sc.Total)
 		}
 		seen[label]++
 		if seen[label] > 1 {
@@ -230,7 +230,7 @@ func (a *App) itemCard(c *ui.Context, it Item) {
 				ui.Text(c, timeAgo(itemTime(it))).FontSize(10.5).TextColor(textFaint(c))
 				star := ui.ButtonBase(c).Children(func() {
 					ui.Icon(c, starIcon(c, it.Starred == 1)).Size(13, 13)
-				}).Label("收藏").Padding(1, 4).Radius(6).TextColor(textFaint(c))
+				}).Label(tr("Star")).Padding(1, 4).Radius(6).TextColor(textFaint(c))
 				if star.Hovered() {
 					star.Background(t.SurfaceHover)
 				}
@@ -241,13 +241,13 @@ func (a *App) itemCard(c *ui.Context, it Item) {
 					a.toggleStar(it)
 				}
 			})
-			ui.Text(c, orDefault(it.Title, "未命名内容")).FontSize(15).FontWeight(600).TextColor(titleColor).MaxLines(2).LineHeight(1.42).LetterSpacing(-0.2)
+			ui.Text(c, orDefault(it.Title, tr("Untitled"))).FontSize(15).FontWeight(600).TextColor(titleColor).MaxLines(2).LineHeight(1.42).LetterSpacing(-0.2)
 			if s := cleanSummary(it.DisplaySummary()); s != "" {
 				ui.Text(c, truncate(s, 150)).FontSize(12.5).TextColor(textSoft(c)).MaxLines(2).LineHeight(1.6)
 			}
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				if it.AICategory != "" {
-					accentChip(c, it.AICategory)
+					accentChip(c, categoryDisplay(it.AICategory))
 				} else if it.Category != "" && it.Category != "article" {
 					softChip(c, categoryLabel(it.Category))
 				}
@@ -294,13 +294,13 @@ func (a *App) itemRow(c *ui.Context, it Item) {
 					ui.Box(c).Size(5, 5).Radius(3).Background(dot)
 					ui.Text(c, shortSourceLabel(it)).FontSize(10.5).TextColor(t.Accent).FontWeight(600).LetterSpacing(0.2).MaxLines(1)
 					if it.AICategory != "" {
-						ui.Text(c, "· "+it.AICategory).FontSize(10.5).TextColor(textSoft(c)).MaxLines(1)
+						ui.Text(c, "· "+categoryDisplay(it.AICategory)).FontSize(10.5).TextColor(textSoft(c)).MaxLines(1)
 					}
 					if file, _ := itemPDF(it); file != "" {
 						ui.Text(c, "· PDF").FontSize(10.5).TextColor(t.Accent).FontWeight(600).MaxLines(1)
 					}
 				})
-				ui.Text(c, orDefault(it.Title, "未命名内容")).FontSize(13.5).FontWeight(600).MaxLines(1).LetterSpacing(-0.1)
+				ui.Text(c, orDefault(it.Title, tr("Untitled"))).FontSize(13.5).FontWeight(600).MaxLines(1).LetterSpacing(-0.1)
 				if s := cleanSummary(it.DisplaySummary()); s != "" {
 					ui.Text(c, truncate(s, 140)).FontSize(12).TextColor(textSoft(c)).MaxLines(1)
 				}
@@ -313,7 +313,7 @@ func (a *App) itemRow(c *ui.Context, it Item) {
 			})
 			star := ui.ButtonBase(c).Children(func() {
 				ui.Icon(c, starIcon(c, it.Starred == 1)).Size(13, 13)
-			}).Label("收藏").Padding(3, 5).Radius(6).TextColor(textFaint(c))
+			}).Label(tr("Star")).Padding(3, 5).Radius(6).TextColor(textFaint(c))
 			if star.Hovered() {
 				star.Background(t.SurfacePressed)
 			}
@@ -335,7 +335,7 @@ func (a *App) loadMoreRow(c *ui.Context, view string) {
 		return
 	}
 	ui.Row(c).AlignItems(ui.Center).Padding(4, 0, 12, 0).Children(func() {
-		quietButton(c, "加载更多").FontSize(12).OnClick(func() { a.loadMore(view) })
+		quietButton(c, tr("Load more")).FontSize(12).OnClick(func() { a.loadMore(view) })
 	})
 }
 
@@ -356,11 +356,11 @@ func orDefault(s, fallback string) string {
 func (it Item) ContentTypeLabel() string {
 	switch it.Category {
 	case "podcast":
-		return "播客"
+		return tr("Podcast")
 	case "youtube":
-		return "视频"
+		return tr("Video")
 	case "tweet":
-		return "推文"
+		return tr("Tweet")
 	}
 	return ""
 }
@@ -369,15 +369,15 @@ func (it Item) ContentTypeLabel() string {
 func categoryLabel(cat string) string {
 	switch cat {
 	case "article":
-		return "文章"
+		return tr("Article")
 	case "news":
-		return "新闻"
+		return tr("News")
 	case "podcast":
-		return "播客"
+		return tr("Podcast")
 	case "youtube":
-		return "视频"
+		return tr("Video")
 	case "tweet":
-		return "推文"
+		return tr("Tweet")
 	}
 	return cat
 }

@@ -14,12 +14,12 @@ import (
 // Six cards in one scroll became hard to scan, and the model editor in
 // particular deserves the whole pane.
 var settingsTabs = []struct{ ID, Label string }{
-	{"general", "常规"},
-	{"models", "AI 模型"},
-	{"reading", "阅读与转写"},
-	{"prompts", "提示词与日报"},
-	{"security", "安全"},
-	{"about", "关于"},
+	{"general", "General"},
+	{"models", "AI Models"},
+	{"reading", "Reading & Speech"},
+	{"prompts", "Prompts & Digest"},
+	{"security", "Security"},
+	{"about", "About"},
 }
 
 func (a *App) settingsView(c *ui.Context) ui.Element {
@@ -34,7 +34,7 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 	labels := make([]string, len(settingsTabs))
 	selected := 0
 	for i, tab := range settingsTabs {
-		labels[i] = tab.Label
+		labels[i] = tr(tab.Label)
 		if tab.ID == a.settingsTab {
 			selected = i
 		}
@@ -52,26 +52,26 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 
 				switch a.settingsTab {
 				case "models":
-					a.settingsSection(c, "AI 模型", "配置服务商、模型与轮询策略；保存后立即生效。调用用量与分析结果在「AI 分析」页。", func() {
+					a.settingsSection(c, tr("AI Models"), tr("Set up providers, models and rotation. Changes take effect as soon as you save. Usage and analysis results live on the AI Analysis page."), func() {
 						a.aiSettingsBody(c)
 					})
 
 				case "reading":
-					a.settingsSection(c, "阅读增强", "阅读页的全文翻译与 AI 对话（解读与追问）可以使用独立模型；不选则跟随主配置。", func() {
+					a.settingsSection(c, tr("Reading enhancements"), tr("Full-text translation and the AI chat in the reader can use a separate model. Leave it unset to follow the main configuration."), func() {
 						a.readerModelsBody(c)
 					})
 					a.asrSection(c, d)
 
 				case "prompts":
-					a.settingsSection(c, "提示词", "决定单条内容分析与日报生成的输出风格；留空则使用内置提示词。", func() {
+					a.settingsSection(c, tr("Prompts"), tr("Shapes the style of per-item analysis and digest generation. Leave blank to use the built-in prompts."), func() {
 						ui.Column(c).Gap(6).Children(func() {
-							ui.Text(c, "单条内容分析").FontSize(12).TextColor(textSoft(c))
-							ui.TextArea(c, &a.promptSystem).Height(120).Font("monospace").Placeholder("留空使用内置提示词").MaxWidth(640)
-							ui.Text(c, "AI 日报").FontSize(12).TextColor(textSoft(c))
-							ui.TextArea(c, &a.promptDaily).Height(120).Font("monospace").Placeholder("留空使用内置提示词").MaxWidth(640)
+							ui.Text(c, tr("Item analysis")).FontSize(12).TextColor(textSoft(c))
+							ui.TextArea(c, &a.promptSystem).Height(120).Font("monospace").Placeholder(tr("Use the built-in prompt")).MaxWidth(640)
+							ui.Text(c, tr("AI Digest")).FontSize(12).TextColor(textSoft(c))
+							ui.TextArea(c, &a.promptDaily).Height(120).Font("monospace").Placeholder(tr("Use the built-in prompt")).MaxWidth(640)
 						})
 					})
-					a.settingsSection(c, "日报定时", "到点自动生成早报 / 晚报；定时改动需重启 APP 后才生效。", func() {
+					a.settingsSection(c, tr("Digest schedule"), tr("Generates the morning and evening digests automatically. Timing changes apply after restarting the app."), func() {
 						autoSave := func() { a.saveAIDraft() }
 						ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
 							m := d.MorningReportEnabled
@@ -79,7 +79,7 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 								d.MorningReportEnabled = m
 								autoSave()
 							}
-							ui.Text(c, "早报").FontSize(12).Width(50)
+							ui.Text(c, tr("Morning")).FontSize(12).Width(50)
 							ui.TextInput(c, &d.MorningReportTime).Width(90).Font("monospace")
 						})
 						ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -88,58 +88,58 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 								d.EveningReportEnabled = e
 								autoSave()
 							}
-							ui.Text(c, "晚报").FontSize(12).Width(50)
+							ui.Text(c, tr("Evening")).FontSize(12).Width(50)
 							ui.TextInput(c, &d.EveningReportTime).Width(90).Font("monospace")
 						})
 					})
 
 				case "security":
-					a.settingsSection(c, "API 与安全", "默认只监听本机且不需要 Token；对外提供 API 时才需要设置 Token。", func() {
+					a.settingsSection(c, tr("API & security"), tr("By default Grabby only listens on this machine and never asks for a token. Set one only when you expose the API to other devices."), func() {
 						a.tokenPanel(c, fmt.Sprintf("http://localhost:%d", a.port()))
 					})
 
 				case "about":
-					a.settingsSection(c, "隐私与数据", "抓取的内容、AI 分析与日报默认只保存在这台电脑上。只有你主动使用 AI 功能时，相关内容才会发送给你自己配置的模型服务商，Grabby 没有自己的服务器。", func() {
+					a.settingsSection(c, tr("Privacy & data"), tr("Your captures, AI analysis and digests stay on this computer by default. Content goes only to the model provider you configured, and only when you use an AI feature. Grabby has no servers of its own."), func() {
 						ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 							consent := a.aiConsent
 							if ui.Switch(c, &consent).Changed() {
 								a.setAIConsent(consent)
 							}
-							ui.Text(c, "允许将内容发送给 AI 服务商").FontSize(12.5)
+							ui.Text(c, tr("Allow sending content to the AI provider")).FontSize(12.5)
 						})
-						hint(c, "关闭后会同时关闭 AI 处理开关，本地抓取与阅读不受影响；重新启用时到「AI 模型」打开开关即可。")
+						hint(c, tr("Turning this off also disables AI processing. Local capture and reading are unaffected; turn it back on under AI Models."))
 						ui.Row(c).Gap(8).Children(func() {
-							quietButtonDisabled(c, map[bool]string{true: "导出中…", false: "导出全部数据"}[a.dataBusy], a.dataBusy).
+							quietButtonDisabled(c, map[bool]string{true: tr("Exporting…"), false: tr("Export all data")}[a.dataBusy], a.dataBusy).
 								OnClick(func() { go a.exportAllData() })
-							quietButtonDisabled(c, "删除全部内容", a.dataBusy).
+							quietButtonDisabled(c, tr("Delete all content"), a.dataBusy).
 								OnClick(a.wipeAllData)
 						})
-						hint(c, "导出包含内容库、AI 分析与日报，API Key 会被清空；删除会清空内容与抓取记录，订阅源和 AI 配置保留。")
+						hint(c, tr("The export includes the library, AI analysis and digests, with API keys removed. Deleting clears content and capture logs but keeps sources and AI settings."))
 					})
-					a.settingsSection(c, "数据与文件", "订阅源、内容库与设置文件都保存在同一个数据目录里。", func() {
-						keyValue(c, "数据目录", orDefault(a.desktop.DataDir, "—"))
+					a.settingsSection(c, tr("Data & files"), tr("Sources, library and settings all live in one data folder."), func() {
+						keyValue(c, tr("Data folder"), orDefault(a.desktop.DataDir, "—"))
 						ui.Row(c).Gap(8).Children(func() {
-							quietButton(c, "导出配置备份").FontSize(12).OnClick(func() { go a.exportConfig() })
-							quietButton(c, "导入配置备份").FontSize(12).OnClick(func() { go a.pickImportConfig() })
+							quietButton(c, tr("Export config backup")).FontSize(12).OnClick(func() { go a.exportConfig() })
+							quietButton(c, tr("Import config backup")).FontSize(12).OnClick(func() { go a.pickImportConfig() })
 						})
-						hint(c, "备份文件包含明文 API Key，请妥善保管。导入时 AI 配置整体覆盖并立即生效；数据源按 ID 新增或更新。")
+						hint(c, tr("Backups contain plaintext API keys, so keep them safe. Importing replaces the AI configuration in full and applies at once; sources are added or updated by ID."))
 					})
-					a.settingsSection(c, "帮助与反馈", "遇到问题时先导出诊断包，它包含版本、平台和已脱敏的配置与日志，不包含内容正文或 API Key。", func() {
+					a.settingsSection(c, tr("Help & feedback"), tr("If something goes wrong, export a diagnostics bundle first. It includes the version, platform and redacted settings and logs — no article text or API keys."), func() {
 						ui.Row(c).Gap(8).Children(func() {
-							quietButton(c, "导出诊断包").FontSize(12).OnClick(func() { go a.exportDiagnostics() })
-							quietButton(c, "反馈问题").FontSize(12).OnClick(func() {
+							quietButton(c, tr("Export diagnostics")).FontSize(12).OnClick(func() { go a.exportDiagnostics() })
+							quietButton(c, tr("Report a problem")).FontSize(12).OnClick(func() {
 								_ = mygo.Shell.OpenExternal(feedbackURL)
 							})
-							quietButton(c, "重新查看上手引导").FontSize(12).OnClick(func() { a.beginOnboarding() })
+							quietButton(c, tr("Replay the setup guide")).FontSize(12).OnClick(func() { a.beginOnboarding() })
 						})
-						hint(c, "反馈时请附上诊断包，并说明复现步骤。")
+						hint(c, tr("When reporting, attach the diagnostics bundle and list the steps to reproduce."))
 					})
-					a.settingsSection(c, "快捷键", "菜单栏与窗口内通用的操作。", func() {
+					a.settingsSection(c, tr("Keyboard shortcuts"), tr("Available from the menu bar and anywhere in the window."), func() {
 						rows := [][2]string{
-							{"⌘F", "搜索"},
-							{"⌘R", "刷新当前页面"},
-							{"⌘1 … ⌘9", "切换页面：今天、内容库、订阅源、新闻、AI 分析、日报、设备、API 中心、设置"},
-							{"Esc", "关闭对话框 / 返回列表"},
+							{"⌘F", tr("Search")},
+							{"⌘R", tr("Refresh this page")},
+							{"⌘1 … ⌘9", tr("Switch pages: Today, Library, Sources, News, AI Analysis, Digest, Browsers, API Hub, Settings")},
+							{"Esc", tr("Close a dialog / go back to the list")},
 						}
 						for _, row := range rows {
 							ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
@@ -151,23 +151,44 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 					a.updateSection(c)
 
 				default:
-					a.settingsSection(c, "服务状态", "HTTP / WebSocket / MCP 服务随 APP 启动；关窗后留在托盘继续运行，从托盘「退出」才真正结束。", func() {
-						status := "运行中"
+					a.settingsSection(c, tr("Interface"), tr("Interface language. Automatic follows your system language; changes apply immediately."), func() {
+						langs := []struct {
+							id    Language
+							label string
+						}{
+							{LanguageAuto, tr("Automatic")},
+							{LanguageZH, "简体中文"},
+							{LanguageEN, "English"},
+						}
+						labels := make([]string, len(langs))
+						idx := 0
+						for i, l := range langs {
+							labels[i] = l.label
+							if l.id == a.langPref {
+								idx = i
+							}
+						}
+						if ui.Segmented(c, &idx, labels...).Changed() {
+							a.changeLanguage(langs[idx].id)
+						}
+					})
+					a.settingsSection(c, tr("Service status"), tr("HTTP, WebSocket and MCP start with the app. Closing the window keeps it in the tray; quit from the tray to stop the server."), func() {
+						status := tr("Running")
 						if a.health.Status != "" && a.health.Status != "ok" {
 							status = a.health.Status
 						}
-						keyValue(c, "服务", status)
-						keyValue(c, "监听", fmt.Sprintf("%s:%d", orDefault(a.desktop.Host, "127.0.0.1"), a.port()))
-						keyValue(c, "浏览器", fmt.Sprintf("%d 个已注册 · %s", len(a.browsers), map[bool]string{true: "扩展已连接", false: "扩展未连接"}[a.health.BrowserConnected]))
-						keyValue(c, "数据目录", orDefault(a.desktop.DataDir, "—"))
-						keyValue(c, "日志", defaultLogPath())
+						keyValue(c, tr("Service"), status)
+						keyValue(c, tr("Listening on"), fmt.Sprintf("%s:%d", orDefault(a.desktop.Host, "127.0.0.1"), a.port()))
+						keyValue(c, tr("Browsers"), fmt.Sprintf(tr("%d registered · %s"), len(a.browsers), map[bool]string{true: tr("extension connected"), false: tr("extension not connected")}[a.health.BrowserConnected]))
+						keyValue(c, tr("Data folder"), orDefault(a.desktop.DataDir, "—"))
+						keyValue(c, tr("Log file"), defaultLogPath())
 						ui.Row(c).Gap(8).Children(func() {
-							quietButton(c, "打开数据目录").FontSize(12).OnClick(func() {
+							quietButton(c, tr("Open data folder")).FontSize(12).OnClick(func() {
 								if a.desktop.DataDir != "" {
 									_ = openPath(a.desktop.DataDir)
 								}
 							})
-							quietButton(c, "打开日志目录").FontSize(12).OnClick(func() {
+							quietButton(c, tr("Open log folder")).FontSize(12).OnClick(func() {
 								_ = openPath(filepath.Dir(defaultLogPath()))
 							})
 						})
@@ -181,10 +202,10 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 // asrSection draws the speech-to-text card: mode, endpoint, and the local
 // toolchain status.
 func (a *App) asrSection(c *ui.Context, d *AISettings) {
-	a.settingsSection(c, "音视频转文字 (ASR)", "用于无字幕 YouTube 视频和播客音频自动生成文字版；支持本地 CLI 与云端 Whisper 接口。", func() {
+	a.settingsSection(c, tr("Speech-to-text (ASR)"), tr("Generates transcripts for YouTube videos and podcasts without captions. Works with a local CLI or a cloud Whisper endpoint."), func() {
 		ui.Form(c, func() {
-			ui.Field(c, "模式", func() {
-				labels := []string{"自动", "云端", "本地", "关闭"}
+			ui.Field(c, tr("Mode"), func() {
+				labels := []string{tr("Auto"), tr("Cloud"), tr("Local"), tr("Off")}
 				ids := []string{"auto", "cloud", "local", "disabled"}
 				cur := labels[0]
 				for i, id := range ids {
@@ -203,16 +224,16 @@ func (a *App) asrSection(c *ui.Context, d *AISettings) {
 			ui.Field(c, "Provider", func() { ui.TextInput(c, &d.ASRProvider).Placeholder("groq / openai / custom").MaxWidth(420) })
 			ui.Field(c, "Base URL", func() { ui.TextInput(c, &d.ASRBaseURL).Font("monospace").MaxWidth(420) })
 			ui.Field(c, "API Key", func() { ui.TextInput(c, &d.ASRAPIKey).Password().MaxWidth(420) })
-			ui.Field(c, "模型", func() { ui.TextInput(c, &d.ASRModel).Font("monospace").MaxWidth(420) })
+			ui.Field(c, tr("Model"), func() { ui.TextInput(c, &d.ASRModel).Font("monospace").MaxWidth(420) })
 		})
 		if a.asrEnv != nil {
 			ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-				state := "本地未就绪"
+				state := tr("Local not ready")
 				if a.asrEnv.LocalReady {
-					state = "本地可用"
+					state = tr("Local ready")
 				}
 				if a.asrEnv.CloudReady {
-					state += " · 云端可用"
+					state += " · " + tr("cloud ready")
 				}
 				softChip(c, state)
 				for _, name := range []string{"ffmpeg", "yt-dlp", "mlx_whisper", "whisper"} {
@@ -220,9 +241,9 @@ func (a *App) asrSection(c *ui.Context, d *AISettings) {
 					if a.asrEnv.Tools != nil {
 						ok = a.asrEnv.Tools[name].Installed
 					}
-					label := name + " 未安装"
+					label := tr("%s not installed", name)
 					if ok {
-						label = name + " 已安装"
+						label = tr("%s installed", name)
 					}
 					if ok {
 						softChip(c, label)
@@ -234,13 +255,13 @@ func (a *App) asrSection(c *ui.Context, d *AISettings) {
 			if cmd := a.asrEnv.InstallCommand; cmd != "" {
 				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					ui.Text(c, cmd).Font("monospace").FontSize(10).TextColor(textSoft(c)).Grow(1).MaxLines(1)
-					quietButton(c, "复制命令").FontSize(12).OnClick(func() { a.copyText(cmd) })
+					quietButton(c, tr("Copy command")).FontSize(12).OnClick(func() { a.copyText(cmd) })
 				})
 			}
 		}
 		ui.Row(c).Gap(8).Children(func() {
-			quietButton(c, "一键安装本地转写工具").FontSize(12).OnClick(func() {
-				a.runAsync("已开始安装本地转写工具", a.client.installASR)
+			quietButton(c, tr("Install local transcription tools")).FontSize(12).OnClick(func() {
+				a.runAsync(tr("Installing local transcription tools"), a.client.installASR)
 			})
 		})
 	})
@@ -280,7 +301,7 @@ func (a *App) exportAllData() {
 	}
 	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 		Parent:      a.win,
-		Title:       "导出全部数据",
+		Title:       tr("Export all data"),
 		DefaultPath: fmt.Sprintf("grabby-export-%s.zip", time.Now().Format("20060102-150405")),
 		Filters:     []mygo.FileFilter{{Name: "ZIP", Extensions: []string{"zip"}}},
 	})
@@ -291,10 +312,10 @@ func (a *App) exportAllData() {
 	defer a.win.Update(func() { a.dataBusy = false })
 
 	if err := a.client.exportAllTo(path); err != nil {
-		a.win.Update(func() { a.notifyErr("导出失败: " + err.Error()) })
+		a.win.Update(func() { a.notifyErr(tr("Export failed: %s", err.Error())) })
 		return
 	}
-	a.win.Update(func() { a.notify("已导出到 " + path) })
+	a.win.Update(func() { a.notify(tr("Exported to %s", path)) })
 }
 
 // wipeAllData clears collected content after an explicit confirmation,
@@ -303,7 +324,7 @@ func (a *App) wipeAllData() {
 	if a.dataBusy {
 		return
 	}
-	a.ask("删除全部内容", "将删除所有已抓取内容、抓取日志、AI 分析与日报；订阅源和 AI 配置会保留。此操作无法撤销，建议先导出全部数据。", "删除", func() error {
+	a.ask(tr("Delete all content"), tr("This deletes every captured item, capture log, AI analysis and digest. Sources and AI settings are kept. It cannot be undone — export your data first if you want a copy."), tr("Delete"), func() error {
 		a.win.Update(func() { a.dataBusy = true })
 		defer a.win.Update(func() { a.dataBusy = false })
 		if err := a.client.wipeData(); err != nil {
@@ -331,7 +352,7 @@ func (a *App) wipeAllData() {
 func (a *App) exportConfig() {
 	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
 		Parent:      a.win,
-		Title:       "导出配置备份",
+		Title:       tr("Export config backup"),
 		DefaultPath: fmt.Sprintf("grabby-config-%s.json", time.Now().Format("20060102-150405")),
 		Filters:     []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
 	})
@@ -344,16 +365,16 @@ func (a *App) exportConfig() {
 		return
 	}
 	if err := os.WriteFile(path, raw, 0o644); err != nil {
-		a.notifyErr("写入失败: " + err.Error())
+		a.notifyErr(tr("Write failed: %s", err.Error()))
 		return
 	}
-	a.notify("已导出到 " + path)
+	a.notify(tr("Exported to %s", path))
 }
 
 func (a *App) pickImportConfig() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:  a.win,
-		Title:   "导入配置备份",
+		Title:   tr("Import config backup"),
 		Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
 	})
 	if err != nil || len(paths) == 0 {
@@ -361,15 +382,15 @@ func (a *App) pickImportConfig() {
 	}
 	raw, err := os.ReadFile(paths[0])
 	if err != nil {
-		a.notifyErr("读取失败: " + err.Error())
+		a.notifyErr(tr("Read failed: %s", err.Error()))
 		return
 	}
 	if len(raw) > 16<<20 {
-		a.notifyErr("备份文件过大（上限 16 MB）")
+		a.notifyErr(tr("That backup is too large (16 MB limit)"))
 		return
 	}
 	a.pendingImport = raw
-	a.ask("导入配置备份", "导入会覆盖当前 AI 配置并立即生效；数据源按 ID 新增或更新，不影响已抓取内容。备份文件包含明文 API Key。", "确认导入", func() error {
+	a.ask(tr("Import config backup"), tr("Importing replaces the current AI configuration and takes effect at once; sources are added or updated by ID and captured content is untouched. The backup contains plaintext API keys."), tr("Import"), func() error {
 		raw := a.pendingImport
 		a.pendingImport = nil
 		out, err := a.client.configImport(raw)
