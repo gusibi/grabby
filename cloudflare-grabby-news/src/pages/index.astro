@@ -5,14 +5,14 @@ import DigestBody from '../components/DigestBody.astro';
 import SubscribeBlock from '../components/SubscribeBlock.astro';
 import { formatDuration, loadReportDocument, loadSiteIndex, reportTypeLabel } from '../lib/r2';
 
-const { index, isDemo } = await loadSiteIndex(Astro.locals);
+const { index, isEmpty } = await loadSiteIndex(Astro.locals);
 const latestEntry = index.episodes[0];
 const { report } = latestEntry
   ? await loadReportDocument(Astro.locals, latestEntry.slug)
   : { report: null };
 
 const siteOrigin = Astro.url.origin;
-const feedUrl = index.podcast.feed_url && !isDemo ? index.podcast.feed_url : `${siteOrigin}/podcast.xml`;
+const feedUrl = index.podcast.feed_url || `${siteOrigin}/podcast.xml`;
 const coverUrl = index.podcast.cover_url || '/podcast-cover.png';
 ---
 
@@ -21,7 +21,6 @@ const coverUrl = index.podcast.cover_url || '/podcast-cover.png';
   description={index.podcast.description}
   activeNav="daily"
   feedUrl={feedUrl}
-  isDemo={isDemo}
 >
   <main>
     {report ? (
@@ -83,12 +82,46 @@ const coverUrl = index.podcast.cover_url || '/podcast-cover.png';
         </div>
       </>
     ) : (
-      <div class="container" style="padding: 72px 24px;">
-        <h1 class="lead-title">等待首期日报发布</h1>
-        <p class="lead-summary">
-          在 Grabby 桌面端生成每日日报并启用 Cloudflare R2 发布后，这里会自动展示最新一期文字日报与语音播客。
-        </p>
-      </div>
+      <>
+        <section class="lead-band">
+          <div class="container">
+            <div class="lead-grid">
+              <div>
+                <h1 class="lead-title">Grabby News 每日日报与播客</h1>
+                <p class="lead-meta">
+                  <span>每日精选 AI 资讯日报</span>
+                  <span>自动语音播客</span>
+                  <span>Cloudflare R2 实时索引</span>
+                </p>
+                <p class="lead-summary">
+                  {index.podcast.description}
+                </p>
+              </div>
+              <div class="cover-frame">
+                <img src={coverUrl} alt="Grabby News 播客封面" width="220" height="220" loading="eager" />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="container content-layout">
+          <section class="digest-section" aria-labelledby="empty-list-heading">
+            <h2 id="empty-list-heading" class="section-heading">日报与播客列表</h2>
+            <div class="player-bar">
+              <p class="story-title" style="margin: 0;">当前内容是空的</p>
+              <p class="player-note">
+                {isEmpty
+                  ? '尚未在 Cloudflare R2 存储桶中检测到已发布的日报索引（index.json）。请在 Grabby 桌面端生成每日日报与播客并点击「发布到 R2」，刷新此页面后内容列表与音频播放器会自动更新。'
+                  : '暂未找到最新一期的日报详情文件。'}
+              </p>
+            </div>
+          </section>
+
+          <aside class="sidebar">
+            <SubscribeBlock feedUrl={feedUrl} />
+          </aside>
+        </div>
+      </>
     )}
   </main>
 </BaseLayout>

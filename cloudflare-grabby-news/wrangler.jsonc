@@ -4,7 +4,8 @@
   "pages_build_output_dir": "./dist",
   "compatibility_date": "2026-01-01",
   "compatibility_flags": [
-    "nodejs_compat"
+    "nodejs_compat",
+    "disable_nodejs_process_v2"
   ],
   "vars": {
     "R2_PUBLIC_URL": "",

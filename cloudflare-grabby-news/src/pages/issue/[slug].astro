@@ -6,7 +6,7 @@ import SubscribeBlock from '../../components/SubscribeBlock.astro';
 import { formatDuration, loadReportDocument, loadSiteIndex, reportTypeLabel } from '../../lib/r2';
 
 const slug = Astro.params.slug || '';
-const [{ index, isDemo }, { report }] = await Promise.all([
+const [{ index }, { report }] = await Promise.all([
   loadSiteIndex(Astro.locals),
   loadReportDocument(Astro.locals, slug),
 ]);
@@ -16,7 +16,7 @@ if (!report) {
 }
 
 const siteOrigin = Astro.url.origin;
-const feedUrl = index.podcast.feed_url && !isDemo ? index.podcast.feed_url : `${siteOrigin}/podcast.xml`;
+const feedUrl = index.podcast.feed_url || `${siteOrigin}/podcast.xml`;
 const coverUrl = index.podcast.cover_url || '/podcast-cover.png';
 const entry = index.episodes.find((ep) => ep.slug === slug);
 ---
@@ -26,7 +26,6 @@ const entry = index.episodes.find((ep) => ep.slug === slug);
   description={report.summary}
   activeNav="daily"
   feedUrl={feedUrl}
-  isDemo={isDemo}
 >
   <main>
     <section class="lead-band">

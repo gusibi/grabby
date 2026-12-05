@@ -1,5 +1,19 @@
-import { DEMO_INDEX, DEMO_REPORTS } from './fallback';
 import type { PublishedReportDocument, ReportSection, SiteIndex } from './types';
+
+const EMPTY_INDEX: SiteIndex = {
+  version: 1,
+  updated_at: '',
+  podcast: {
+    title: 'Grabby News 每日播客',
+    description: '由 Grabby AI 自动筛选、整理与播报的每日精选资讯日报与音频播客。',
+    author: 'Grabby News',
+    site_url: '',
+    feed_url: '',
+    cover_url: '/podcast-cover.png',
+    language: 'zh-cn',
+  },
+  episodes: [],
+};
 
 interface CloudflareEnv {
   DIGEST_BUCKET?: R2Bucket;
@@ -54,57 +68,35 @@ async function readTextFromR2(locals: App.Locals, relPath: string): Promise<stri
   return null;
 }
 
-export async function loadSiteIndex(locals: App.Locals): Promise<{ index: SiteIndex; isDemo: boolean }> {
+export async function loadSiteIndex(locals: App.Locals): Promise<{ index: SiteIndex; isEmpty: boolean }> {
   const raw = await readTextFromR2(locals, 'index.json');
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as SiteIndex;
       if (parsed && Array.isArray(parsed.episodes)) {
-        return { index: parsed, isDemo: false };
+        return { index: parsed, isEmpty: parsed.episodes.length === 0 };
       }
     } catch {
       // ignore malformed JSON
     }
   }
-  return { index: DEMO_INDEX, isDemo: true };
+  return { index: EMPTY_INDEX, isEmpty: true };
 }
 
 export async function loadReportDocument(
   locals: App.Locals,
   slug: string
-): Promise<{ report: PublishedReportDocument | null; isDemo: boolean }> {
+): Promise<{ report: PublishedReportDocument | null }> {
   const raw = await readTextFromR2(locals, `reports/${slug}.json`);
   if (raw) {
     try {
       const parsed = JSON.parse(raw) as PublishedReportDocument;
-      return { report: parsed, isDemo: false };
+      return { report: parsed };
     } catch {
       // ignore malformed JSON
     }
   }
-  if (DEMO_REPORTS[slug]) {
-    return { report: DEMO_REPORTS[slug], isDemo: true };
-  }
-  const fallbackEntry = DEMO_INDEX.episodes.find((ep) => ep.slug === slug);
-  if (fallbackEntry) {
-    return {
-      report: {
-        ...DEMO_REPORTS['2026-12-05-daily'],
-        slug: fallbackEntry.slug,
-        date: fallbackEntry.date,
-        report_type: fallbackEntry.report_type,
-        title: fallbackEntry.title,
-        summary: fallbackEntry.summary,
-        total_items: fallbackEntry.total_items,
-        quality_items: fallbackEntry.quality_items,
-        duration_seconds: fallbackEntry.duration_seconds,
-        tts_provider: fallbackEntry.tts_provider,
-        tts_voice: fallbackEntry.tts_voice,
-      },
-      isDemo: true,
-    };
-  }
-  return { report: null, isDemo: false };
+  return { report: null };
 }
 
 export async function loadPodcastRSS(locals: App.Locals, siteOrigin: string): Promise<string> {

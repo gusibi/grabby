@@ -50,9 +50,9 @@ Grabby News 是 Grabby 的每日日报与播客 Web 站点，基于 **Astro 5 + 
    - **Variable name（变量名）** 填写：`DIGEST_BUCKET`
    - **R2 bucket** 选择：`grabby`
    - 保存（Production 和 Preview 环境建议都绑定）。
-2. **开启 `nodejs_compat` 兼容标志**：
+2. **开启兼容标志**：
    - 进入 **Settings → Runtime → Compatibility flags**。
-   - 为 Production（和 Preview）添加 `nodejs_compat`，保存。
+   - 为 Production（和 Preview）添加 `nodejs_compat` 和 `disable_nodejs_process_v2`（项目内的 `wrangler.jsonc` 也已默认配置），保存。
 3. 回到 **Deployments（部署）** 页面，对最新一次部署点击 **Retry deployment**，使绑定与兼容标志生效。
 
 ### 4. 绑定自定义域名（可选）
