@@ -230,6 +230,12 @@ func (c *Client) port() int {
 
 // --- endpoint helpers ---
 
+func (c *Client) sourceProviders() ([]ProviderDescriptor, error) {
+	var out []ProviderDescriptor
+	err := c.get("/api/sources/providers", &out)
+	return out, err
+}
+
 func (c *Client) health() (Health, error) {
 	var h Health
 	err := c.get("/open/api/health", &h)
@@ -394,6 +400,8 @@ func (c *Client) items(filter Filter, cursor string) (ItemsPage, error) {
 		path += "&read_status=0"
 	case "starred":
 		path += "&starred=1"
+	case "read_later":
+		path += "&read_status=2"
 	}
 	if filter.Query != "" {
 		path += "&q=" + q(filter.Query)
@@ -448,7 +456,11 @@ func (c *Client) markRead(id int64, read bool) error {
 	if read {
 		v = 1
 	}
-	return c.post(fmt.Sprintf("/api/items/%d/read", id), map[string]int{"read_status": v}, nil)
+	return c.markReadStatus(id, v)
+}
+
+func (c *Client) markReadStatus(id int64, status int) error {
+	return c.post(fmt.Sprintf("/api/items/%d/read", id), map[string]int{"read_status": status}, nil)
 }
 
 func (c *Client) star(id int64, starred bool) error {
@@ -461,6 +473,28 @@ func (c *Client) star(id int64, starred bool) error {
 
 func (c *Client) reanalyze(id int64) error {
 	return c.post(fmt.Sprintf("/api/ai/reanalyze/%d", id), map[string]any{}, nil)
+}
+
+func (c *Client) generateDailyPodcast(date, reportType string) error {
+	return c.post("/api/ai/daily/podcast/generate", map[string]string{
+		"date":        date,
+		"report_type": reportType,
+	}, nil)
+}
+
+func (c *Client) publishDailyPodcast(date, reportType string) error {
+	return c.post("/api/ai/daily/podcast/publish", map[string]string{
+		"date":        date,
+		"report_type": reportType,
+	}, nil)
+}
+
+func (c *Client) testTTS(s *AISettings) error {
+	return c.post("/api/ai/tts/test", s, nil)
+}
+
+func (c *Client) testR2(s *AISettings) error {
+	return c.post("/api/ai/r2/test", s, nil)
 }
 
 func (c *Client) translate(id int64, title, target string, blocks []string) (TranslationResult, error) {
@@ -701,5 +735,117 @@ func (c *Client) configExport() ([]byte, error) {
 func (c *Client) configImport(raw []byte) (map[string]any, error) {
 	var out map[string]any
 	err := c.rawPost("/api/config/import", raw, &out)
+	return out, err
+}
+
+// --- curation & custom feeds ---
+
+func (c *Client) listCustomFeeds() ([]CustomFeed, error) {
+	var out []CustomFeed
+	err := c.get("/api/custom-feeds", &out)
+	return out, err
+}
+
+func (c *Client) saveCustomFeed(f CustomFeed) (CustomFeed, error) {
+	var out CustomFeed
+	err := c.post("/api/custom-feeds", f, &out)
+	return out, err
+}
+
+func (c *Client) deleteCustomFeed(id string) error {
+	return c.del("/api/custom-feeds/"+q(id), nil)
+}
+
+func (c *Client) listCurationRules() ([]CurationRule, error) {
+	var out []CurationRule
+	err := c.get("/api/curation/rules", &out)
+	return out, err
+}
+
+func (c *Client) createCurationRule(r CurationRule) (CurationRule, error) {
+	var out CurationRule
+	err := c.post("/api/curation/rules", r, &out)
+	return out, err
+}
+
+func (c *Client) deleteCurationRule(id int64) error {
+	return c.del(fmt.Sprintf("/api/curation/rules/%d", id), nil)
+}
+
+func (c *Client) getInterestProfile() (UserInterestProfile, error) {
+	var out UserInterestProfile
+	err := c.get("/api/curation/profile", &out)
+	return out, err
+}
+
+func (c *Client) saveInterestProfile(p UserInterestProfile) error {
+	return c.put("/api/curation/profile", p, nil)
+}
+
+func (c *Client) submitFeedback(itemID int64, action, target string) error {
+	return c.post(fmt.Sprintf("/api/items/%d/feedback", itemID), map[string]string{
+		"action":       action,
+		"target_value": target,
+	}, nil)
+}
+
+func (c *Client) markReadBatch(sourceID, sourceCategory, since string) (int64, error) {
+	var out struct {
+		Updated int64 `json:"updated"`
+	}
+	err := c.post("/api/items/mark-read-batch", map[string]string{
+		"source_id":       sourceID,
+		"source_category": sourceCategory,
+		"since":           since,
+	}, &out)
+	return out.Updated, err
+}
+
+func (c *Client) listUnhealthySources() ([]Source, error) {
+	var out []Source
+	err := c.get("/api/sources/unhealthy", &out)
+	return out, err
+}
+
+// --- js data-source plugins ---
+
+func (c *Client) listPlugins() (PluginListResponse, error) {
+	var out PluginListResponse
+	err := c.get("/api/plugins", &out)
+	return out, err
+}
+
+func (c *Client) reloadPlugins() (PluginListResponse, error) {
+	var out PluginListResponse
+	err := c.post("/api/plugins/reload", nil, &out)
+	return out, err
+}
+
+func (c *Client) installPlugin(fileName, code string, enabled bool) (PluginInfo, error) {
+	var out PluginInfo
+	err := c.post("/api/plugins", map[string]any{
+		"file_name": fileName,
+		"code":      code,
+		"enabled":   enabled,
+	}, &out)
+	return out, err
+}
+
+func (c *Client) togglePlugin(pluginType string, enabled bool) (PluginInfo, error) {
+	var out PluginInfo
+	err := c.post("/api/plugins/"+q(pluginType)+"/toggle", map[string]bool{"enabled": enabled}, &out)
+	return out, err
+}
+
+func (c *Client) deletePlugin(pluginType string) error {
+	return c.del("/api/plugins/"+q(pluginType), nil)
+}
+
+func (c *Client) dryRunPlugin(pluginType, configJSON, sampleURL string) (PluginDryRunResult, error) {
+	var out PluginDryRunResult
+	err := c.post("/api/plugins/"+q(pluginType)+"/dry-run", map[string]string{
+		"config": configJSON,
+		"url":    sampleURL,
+	}, &out)
 	return out, err
 }

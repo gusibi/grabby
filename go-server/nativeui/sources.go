@@ -3,6 +3,7 @@ package nativeui
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -33,8 +34,14 @@ func (a *App) sourcesView(c *ui.Context) ui.Element {
 				statItem{Value: fmt.Sprint(len(groups)), Label: tr("Groups")},
 			)
 
+			filtered := a.filteredSources()
+
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("Sources")).FontSize(17).FontWeight(650).LetterSpacing(-0.3).Grow(1)
+				title := tr("Sources")
+				if len(filtered) != len(a.sources) {
+					title = fmt.Sprintf(tr("Sources (%d / %d)"), len(filtered), len(a.sources))
+				}
+				ui.Text(c, title).FontSize(17).FontWeight(650).LetterSpacing(-0.3).Grow(1)
 				if quietButton(c, tr("Run all")).Clicked() {
 					a.runAllSources()
 				}
@@ -45,14 +52,195 @@ func (a *App) sourcesView(c *ui.Context) ui.Element {
 				return
 			}
 
+			a.sourcesFilterBar(c)
+
+			if len(filtered) == 0 {
+				emptyState(c, tr("No matching sources"), tr("Try another group, type, status, or clear the filters."))
+				return
+			}
+
 			flatPanel(c, func() {
-				for i, s := range a.sources {
+				for i, s := range filtered {
 					if i > 0 {
 						ui.Divider(c)
 					}
 					a.sourceRow(c, s)
 				}
 			})
+		})
+	})
+}
+
+func (a *App) hasSourceFilters() bool {
+	return strings.TrimSpace(a.sourceFilterQuery) != "" ||
+		a.sourceFilterStatus != "" ||
+		a.sourceFilterCategory != "" ||
+		a.sourceFilterType != ""
+}
+
+func (a *App) clearSourceFilters() {
+	a.sourceFilterQuery = ""
+	a.sourceFilterStatus = ""
+	a.sourceFilterCategory = ""
+	a.sourceFilterType = ""
+}
+
+func (a *App) sourceIsUnhealthy(s Source) bool {
+	if s.HealthState != "" && s.HealthState != "ok" {
+		return true
+	}
+	if s.LastFetchStatus != nil && *s.LastFetchStatus == "error" {
+		return true
+	}
+	return false
+}
+
+func (a *App) filteredSources() []Source {
+	q := strings.ToLower(strings.TrimSpace(a.sourceFilterQuery))
+	out := make([]Source, 0, len(a.sources))
+	for _, s := range a.sources {
+		switch a.sourceFilterStatus {
+		case "enabled":
+			if !a.sourceEnabled(s) {
+				continue
+			}
+		case "paused":
+			if a.sourceEnabled(s) {
+				continue
+			}
+		case "error":
+			if !a.sourceIsUnhealthy(s) {
+				continue
+			}
+		}
+		if a.sourceFilterCategory != "" {
+			if a.sourceFilterCategory == "__ungrouped__" {
+				if strings.TrimSpace(s.Category) != "" {
+					continue
+				}
+			} else if s.Category != a.sourceFilterCategory {
+				continue
+			}
+		}
+		if a.sourceFilterType != "" && !strings.EqualFold(s.Type, a.sourceFilterType) {
+			continue
+		}
+		if q != "" {
+			hay := strings.ToLower(strings.Join([]string{
+				s.Name, s.URL, s.Category, s.Type, sourceTypeLabel(s.Type), s.DefaultCategory,
+			}, " "))
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (a *App) sourcesFilterBar(c *ui.Context) {
+	// Collect unique groups and types present in current sources.
+	catSet := map[string]struct{}{}
+	hasUngrouped := false
+	typeSet := map[string]struct{}{}
+	for _, s := range a.sources {
+		if strings.TrimSpace(s.Category) == "" {
+			hasUngrouped = true
+		} else {
+			catSet[s.Category] = struct{}{}
+		}
+		if strings.TrimSpace(s.Type) != "" {
+			typeSet[s.Type] = struct{}{}
+		}
+	}
+	cats := make([]string, 0, len(catSet))
+	for k := range catSet {
+		cats = append(cats, k)
+	}
+	sort.Strings(cats)
+
+	types := make([]string, 0, len(typeSet))
+	for k := range typeSet {
+		types = append(types, k)
+	}
+	sort.Strings(types)
+
+	ui.Column(c).Gap(10).Children(func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.TextInput(c, &a.sourceFilterQuery).
+				Placeholder(tr("Search sources by name, URL, group or type…")).
+				Grow(1).MinWidth(180)
+
+			statusValues := []string{"", "enabled", "paused", "error"}
+			statusLabels := []string{tr("All"), tr("Enabled"), tr("Paused"), tr("Issues")}
+			statusIdx := 0
+			for i, v := range statusValues {
+				if v == a.sourceFilterStatus {
+					statusIdx = i
+					break
+				}
+			}
+			if ui.Segmented(c, &statusIdx, statusLabels...).Changed() {
+				a.sourceFilterStatus = statusValues[statusIdx]
+			}
+		})
+
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			// Group dropdown
+			catValues := []string{""}
+			catLabels := []string{tr("All groups")}
+			for _, cat := range cats {
+				catValues = append(catValues, cat)
+				catLabels = append(catLabels, categoryDisplay(cat))
+			}
+			if hasUngrouped {
+				catValues = append(catValues, "__ungrouped__")
+				catLabels = append(catLabels, tr("Ungrouped"))
+			}
+			curCatLabel := catLabels[0]
+			for i, v := range catValues {
+				if v == a.sourceFilterCategory {
+					curCatLabel = catLabels[i]
+					break
+				}
+			}
+			if ui.Select(c, &curCatLabel, catLabels).MaxWidth(200).Changed() {
+				for i, l := range catLabels {
+					if l == curCatLabel {
+						a.sourceFilterCategory = catValues[i]
+						break
+					}
+				}
+			}
+
+			// Type dropdown
+			typeValues := []string{""}
+			typeLabels := []string{tr("All types")}
+			for _, tp := range types {
+				typeValues = append(typeValues, tp)
+				typeLabels = append(typeLabels, sourceTypeLabel(tp))
+			}
+			curTypeLabel := typeLabels[0]
+			for i, v := range typeValues {
+				if v == a.sourceFilterType {
+					curTypeLabel = typeLabels[i]
+					break
+				}
+			}
+			if ui.Select(c, &curTypeLabel, typeLabels).MaxWidth(180).Changed() {
+				for i, l := range typeLabels {
+					if l == curTypeLabel {
+						a.sourceFilterType = typeValues[i]
+						break
+					}
+				}
+			}
+
+			if a.hasSourceFilters() {
+				if quietButton(c, tr("Clear filters")).FontSize(11.5).Clicked() {
+					a.clearSourceFilters()
+				}
+			}
 		})
 	})
 }
@@ -95,9 +283,35 @@ func (a *App) sourceRow(c *ui.Context, s Source) {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, s.Name).FontSize(13.5).FontWeight(600).Grow(1).MaxLines(1)
 			if s.Category != "" {
-				softChip(c, categoryDisplay(s.Category))
+				catBtn := ui.ButtonBase(c).Padding(0).Cursor(ui.CursorPointer).Children(func() {
+					if a.sourceFilterCategory == s.Category {
+						accentChip(c, categoryDisplay(s.Category))
+					} else {
+						softChip(c, categoryDisplay(s.Category))
+					}
+				})
+				if catBtn.Clicked() {
+					if a.sourceFilterCategory == s.Category {
+						a.sourceFilterCategory = ""
+					} else {
+						a.sourceFilterCategory = s.Category
+					}
+				}
 			}
-			softChip(c, sourceTypeLabel(s.Type))
+			typeBtn := ui.ButtonBase(c).Padding(0).Cursor(ui.CursorPointer).Children(func() {
+				if strings.EqualFold(a.sourceFilterType, s.Type) {
+					accentChip(c, sourceTypeLabel(s.Type))
+				} else {
+					softChip(c, sourceTypeLabel(s.Type))
+				}
+			})
+			if typeBtn.Clicked() {
+				if strings.EqualFold(a.sourceFilterType, s.Type) {
+					a.sourceFilterType = ""
+				} else {
+					a.sourceFilterType = s.Type
+				}
+			}
 			on := a.sourceEnabled(s)
 			_, saving := a.sourceToggles[s.ID]
 			if ui.Switch(c, &on).Label(tr("Enable source %s", s.Name)).Disabled(saving).DimDisabled(false).Changed() && !saving {
@@ -181,6 +395,14 @@ func sourceTypeLabel(t string) string {
 		return tr("Video")
 	case "twitter":
 		return tr("Twitter / X")
+	case "reddit":
+		return "Reddit"
+	case "xiaohongshu":
+		return tr("Xiaohongshu")
+	case "github_trending":
+		return "GitHub Trending"
+	case "github_releases":
+		return "GitHub Releases"
 	case "web_scrape":
 		return tr("Web page")
 	case "api":
@@ -276,7 +498,20 @@ func (a *App) loadSourceConfigDraft(raw string) {
 	}
 	// Preserve keys the form does not expose (headers, transcribe_audio, ...).
 	a.sourceConfigExtra = map[string]any{}
+	a.sourceDynStrings = map[string]*string{}
+	a.sourceDynBools = map[string]*bool{}
 	for k, v := range cfg {
+		switch tv := v.(type) {
+		case bool:
+			b := tv
+			a.sourceDynBools[k] = &b
+		case float64:
+			s := fmt.Sprint(int(tv))
+			a.sourceDynStrings[k] = &s
+		case string:
+			s := tv
+			a.sourceDynStrings[k] = &s
+		}
 		switch k {
 		case "full_content", "fetch_full_via_scrape", "crawl_links", "list_selector",
 			"article_link_selector", "article_url_pattern", "max_items", "max_backfill",
@@ -284,6 +519,105 @@ func (a *App) loadSourceConfigDraft(raw string) {
 			continue
 		}
 		a.sourceConfigExtra[k] = v
+	}
+}
+
+func (a *App) providerByType(typ string) *ProviderDescriptor {
+	for i := range a.providers {
+		if strings.EqualFold(a.providers[i].Type, typ) {
+			return &a.providers[i]
+		}
+	}
+	return nil
+}
+
+func (a *App) dynStringPtr(key string, def any) *string {
+	if a.sourceDynStrings == nil {
+		a.sourceDynStrings = map[string]*string{}
+	}
+	if ptr, ok := a.sourceDynStrings[key]; ok {
+		return ptr
+	}
+	val := ""
+	if def != nil {
+		val = fmt.Sprint(def)
+	}
+	a.sourceDynStrings[key] = &val
+	return &val
+}
+
+func (a *App) dynBoolPtr(key string, def any) *bool {
+	if a.sourceDynBools == nil {
+		a.sourceDynBools = map[string]*bool{}
+	}
+	if ptr, ok := a.sourceDynBools[key]; ok {
+		return ptr
+	}
+	val, _ := def.(bool)
+	a.sourceDynBools[key] = &val
+	return &val
+}
+
+func isLegacySourceType(typ string) bool {
+	switch typ {
+	case "rss", "twitter", "podcast", "youtube", "api", "web_scrape":
+		return true
+	}
+	return false
+}
+
+func (a *App) renderDynamicProviderFields(c *ui.Context, desc *ProviderDescriptor, advancedOnly bool) {
+	if desc == nil {
+		return
+	}
+	for _, field := range desc.ConfigSchema {
+		if field.Advanced != advancedOnly {
+			continue
+		}
+		f := field
+		ui.Field(c, tr(f.Label), func() {
+			ui.Column(c).Gap(4).Children(func() {
+				switch f.Type {
+				case "bool":
+					ptr := a.dynBoolPtr(f.Key, f.Default)
+					ui.Switch(c, ptr)
+				case "select":
+					ptr := a.dynStringPtr(f.Key, f.Default)
+					if *ptr == "" && len(f.Options) > 0 {
+						*ptr = f.Options[0].Value
+					}
+					labels := make([]string, len(f.Options))
+					curLabel := ""
+					for i, opt := range f.Options {
+						labels[i] = tr(opt.Label)
+						if opt.Value == *ptr {
+							curLabel = labels[i]
+						}
+					}
+					if curLabel == "" && len(labels) > 0 {
+						curLabel = labels[0]
+					}
+					if ui.Select(c, &curLabel, labels).MaxWidth(240).Changed() {
+						for i, l := range labels {
+							if l == curLabel && i < len(f.Options) {
+								*ptr = f.Options[i].Value
+								break
+							}
+						}
+					}
+				default:
+					ptr := a.dynStringPtr(f.Key, f.Default)
+					w := float32(420)
+					if f.Type == "int" {
+						w = 140
+					}
+					ui.TextInput(c, ptr).Placeholder(tr(f.Placeholder)).MaxWidth(w)
+				}
+				if f.HelpText != "" {
+					hint(c, tr(f.HelpText))
+				}
+			})
+		})
 	}
 }
 
@@ -331,6 +665,30 @@ func (a *App) buildSourceConfig() string {
 			cfg["min_views"] = n
 		}
 	}
+	if a.sourceEditing != nil && !isLegacySourceType(a.sourceEditing.Type) {
+		if desc := a.providerByType(a.sourceEditing.Type); desc != nil {
+			for _, f := range desc.ConfigSchema {
+				switch f.Type {
+				case "bool":
+					if ptr, ok := a.sourceDynBools[f.Key]; ok && ptr != nil {
+						cfg[f.Key] = *ptr
+					}
+				case "int":
+					if ptr, ok := a.sourceDynStrings[f.Key]; ok && ptr != nil {
+						if n, err := strconv.Atoi(strings.TrimSpace(*ptr)); err == nil && n > 0 {
+							cfg[f.Key] = n
+						}
+					}
+				default:
+					if ptr, ok := a.sourceDynStrings[f.Key]; ok && ptr != nil {
+						if v := strings.TrimSpace(*ptr); v != "" {
+							cfg[f.Key] = v
+						}
+					}
+				}
+			}
+		}
+	}
 	b, err := json.Marshal(cfg)
 	if err != nil {
 		return "{}"
@@ -354,38 +712,58 @@ func (a *App) sourceDialog(c *ui.Context) {
 				ui.Field(c, tr("Name"), func() {
 					ui.TextInput(c, &f.Name).AutoFocus().Placeholder(tr("e.g. The Verge")).MaxWidth(420)
 				})
+				typeValues := []string{"rss", "twitter", "podcast", "youtube", "reddit", "xiaohongshu", "api", "web_scrape"}
+				typeLabels := []string{"RSS", tr("Twitter / X"), tr("Podcast"), tr("Video"), "Reddit", tr("Xiaohongshu"), "API", tr("Web page / article")}
+				if len(a.providers) > 0 {
+					typeValues = make([]string, len(a.providers))
+					typeLabels = make([]string, len(a.providers))
+					for i, p := range a.providers {
+						typeValues[i] = p.Type
+						typeLabels[i] = tr(p.Name)
+					}
+				}
 				typeIdx := 0
-				typeValues := []string{"rss", "twitter", "podcast", "youtube", "api", "web_scrape"}
 				for i, v := range typeValues {
 					if f.Type == v {
 						typeIdx = i
 						break
 					}
 				}
-				typeLabels := []string{"RSS", tr("Twitter / X"), tr("Podcast"), tr("Video"), "API", tr("Web page / article")}
 				typeLabel := typeLabels[typeIdx]
 				ui.Field(c, tr("Type"), func() {
-					if ui.Select(c, &typeLabel, typeLabels).MaxWidth(200).Changed() {
+					if ui.Select(c, &typeLabel, typeLabels).MaxWidth(220).Changed() {
 						f.Type = typeValues[typeIdxFor(typeLabel, typeLabels)]
 						if f.Type == "twitter" && strings.TrimSpace(f.URL) == "" {
 							f.URL = "https://x.com/home"
 						}
 					}
 				})
-				ui.Field(c, "URL", func() {
+				activeDesc := a.providerByType(f.Type)
+				urlLabel := "URL"
+				if activeDesc != nil && !activeDesc.URLRequired {
+					urlLabel = tr("URL (optional)")
+				}
+				ui.Field(c, urlLabel, func() {
 					placeholder := "https://example.com/feed.xml"
-					switch f.Type {
-					case "twitter":
-						placeholder = tr("https://x.com/home (home timeline, search or likes page)")
-					case "youtube":
-						placeholder = tr("https://www.youtube.com/@handle/videos or a channel ID")
-					case "podcast":
-						placeholder = "https://podcasts.example.com/feed.rss"
-					case "web_scrape":
-						placeholder = tr("https://example.com/news or a single article URL")
+					if activeDesc != nil && activeDesc.URLPlaceholder != "" {
+						placeholder = tr(activeDesc.URLPlaceholder)
+					} else {
+						switch f.Type {
+						case "twitter":
+							placeholder = tr("https://x.com/home (home timeline, search or likes page)")
+						case "youtube":
+							placeholder = tr("https://www.youtube.com/@handle/videos or a channel ID")
+						case "podcast":
+							placeholder = "https://podcasts.example.com/feed.rss"
+						case "web_scrape":
+							placeholder = tr("https://example.com/news or a single article URL")
+						}
 					}
 					ui.TextInput(c, &f.URL).Placeholder(placeholder).MaxWidth(420)
 				})
+				if !isLegacySourceType(f.Type) && activeDesc != nil {
+					a.renderDynamicProviderFields(c, activeDesc, false)
+				}
 				if f.Type == "twitter" {
 					ui.Field(c, tr("Fetch frequency"), func() {
 						presetValues := []string{"0 * * * *", "0 */2 * * *", "0 */4 * * *", "0 */6 * * *", "0 9 * * *"}
@@ -480,6 +858,9 @@ func (a *App) sourceDialog(c *ui.Context) {
 							ui.TextInput(c, &a.sourceMaxItems).Placeholder(maxPlaceholder).MaxWidth(120)
 						})
 					}
+					if !isLegacySourceType(f.Type) && activeDesc != nil {
+						a.renderDynamicProviderFields(c, activeDesc, true)
+					}
 					ui.Field(c, "ID", func() {
 						if editing {
 							ui.TextInput(c, &f.ID).ReadOnly(true).MaxWidth(420)
@@ -498,8 +879,16 @@ func (a *App) sourceDialog(c *ui.Context) {
 					a.sourceDialogOpen = false
 				}
 				if primaryButton(c, tr("Save"), false).Clicked() {
-					if strings.TrimSpace(f.Name) == "" || strings.TrimSpace(f.URL) == "" {
-						a.notifyErr(tr("A name and URL are required"))
+					urlReq := true
+					if desc := a.providerByType(f.Type); desc != nil {
+						urlReq = desc.URLRequired
+					}
+					if strings.TrimSpace(f.Name) == "" || (urlReq && strings.TrimSpace(f.URL) == "") {
+						if urlReq {
+							a.notifyErr(tr("A name and URL are required"))
+						} else {
+							a.notifyErr(tr("A name is required"))
+						}
 						return
 					}
 					if f.Schedule == "" {

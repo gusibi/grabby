@@ -17,6 +17,7 @@ type ScrapedItem struct {
 	FetchedAt      time.Time  `json:"fetched_at"`
 	ReadStatus     int        `json:"read_status"` // 0-unread, 1-read, 2-read later
 	Starred        int        `json:"starred"`     // 0-unstarred, 1-starred
+	Muted          int        `json:"muted,omitempty"`
 	Tags           string     `json:"tags"`
 	Metadata       string     `json:"metadata,omitempty"`
 }
@@ -68,8 +69,10 @@ type ScrapedItemWithAI struct {
 	ScrapedItem
 	AICategory    string     `json:"ai_category"`
 	AISubcategory string     `json:"ai_subcategory"`
-	QualityScore  int        `json:"quality_score"`
-	AISummary     string     `json:"ai_summary"`
+	QualityScore   int        `json:"quality_score"`
+	RelevanceScore int        `json:"relevance_score,omitempty"`
+	RuleFlags      string     `json:"rule_flags,omitempty"`
+	AISummary      string     `json:"ai_summary"`
 	AIComment     string     `json:"ai_comment"`
 	AITags        string     `json:"ai_tags"`
 	AIModelUsed   string     `json:"ai_model_used"`

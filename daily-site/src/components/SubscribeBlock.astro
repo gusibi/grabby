@@ -1,0 +1,54 @@
+---
+interface Props {
+  feedUrl: string;
+}
+
+const { feedUrl } = Astro.props;
+const applePodcastUrl = feedUrl.replace(/^https?:\/\//, 'podcast://');
+const overcastUrl = `https://overcast.fm/itunes-search?q=${encodeURIComponent(feedUrl)}`;
+const pocketCastsUrl = `https://pca.st/search?q=${encodeURIComponent(feedUrl)}`;
+---
+
+<section class="sidebar-block" aria-labelledby="subscribe-heading">
+  <h2 id="subscribe-heading" class="sidebar-heading">播客客户端订阅</h2>
+  <p class="sidebar-copy">
+    标准 Podcast RSS 2.0 协议，复制到 Apple Podcasts、小宇宙、Overcast 或 Pocket Casts 即可每日自动更新音频与文本。
+  </p>
+  <div class="rss-box">
+    <input
+      type="text"
+      readonly
+      value={feedUrl}
+      class="rss-url-input"
+      aria-label="Podcast RSS 订阅地址"
+      data-rss-input
+    />
+    <button type="button" class="primary-action" data-copy-rss={feedUrl}>
+      复制 Podcast RSS 地址
+    </button>
+  </div>
+  <div class="subscribe-links">
+    <a href={applePodcastUrl} class="text-link">Apple Podcasts</a>
+    <a href={overcastUrl} target="_blank" rel="noopener noreferrer" class="text-link">Overcast</a>
+    <a href={pocketCastsUrl} target="_blank" rel="noopener noreferrer" class="text-link">Pocket Casts</a>
+  </div>
+</section>
+
+<script>
+  document.querySelectorAll<HTMLButtonElement>('[data-copy-rss]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const url = btn.dataset.copyRss || '';
+      try {
+        await navigator.clipboard.writeText(url);
+        const orig = btn.textContent;
+        btn.textContent = '已复制 RSS 地址';
+        setTimeout(() => {
+          btn.textContent = orig;
+        }, 1800);
+      } catch {
+        const input = btn.parentElement?.querySelector<HTMLInputElement>('[data-rss-input]');
+        input?.select();
+      }
+    });
+  });
+</script>

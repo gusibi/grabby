@@ -959,9 +959,9 @@ async function handleUiActionCommand(data) {
     }
 }
 
-// youtubeTranscriptPageScript 在页面 MAIN world 中执行（executeScript 会序列化
-// 函数体，因此只能使用页面上的全局对象）。返回视频元信息与按 30 秒分段的字幕。
-async function youtubeTranscriptPageScript() {
+// youtubeMetadataPageScript 在页面 MAIN world 中读取 ytInitialPlayerResponse 的
+// 轻量元信息（不直接 fetch timedtext，避免 Web 端 POT token 风控返回空文本）。
+function youtubeMetadataPageScript() {
     const extractJsonAfter = (text, marker) => {
         const idx = text.indexOf(marker);
         if (idx < 0) return null;
@@ -989,118 +989,158 @@ async function youtubeTranscriptPageScript() {
         }
         return null;
     };
+
+    const currentVideoId = (() => {
+        try {
+            const u = new URL(window.location.href);
+            if (u.pathname === '/watch') return u.searchParams.get('v') || '';
+            for (const prefix of ['/shorts/', '/live/', '/embed/']) {
+                if (u.pathname.startsWith(prefix)) {
+                    return u.pathname.slice(prefix.length).split('/')[0] || '';
+                }
+            }
+        } catch (_) {}
+        return '';
+    })();
+
     let pr = window.ytInitialPlayerResponse || null;
+    if (pr && currentVideoId && pr.videoDetails?.videoId && pr.videoDetails.videoId !== currentVideoId) {
+        pr = null;
+    }
     if (!pr) {
         for (const s of document.scripts) {
             const txt = s.textContent || '';
             if (txt.includes('ytInitialPlayerResponse')) {
-                pr = extractJsonAfter(txt, 'ytInitialPlayerResponse');
-                if (pr) break;
+                const candidate = extractJsonAfter(txt, 'ytInitialPlayerResponse');
+                if (candidate && (!currentVideoId || !candidate.videoDetails?.videoId || candidate.videoDetails.videoId === currentVideoId)) {
+                    pr = candidate;
+                    break;
+                }
             }
         }
     }
-    if (!pr) return null;
-    const vd = pr.videoDetails || {};
-    const tracks = pr.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
-    let picked = tracks.find((t) => (t.languageCode || '').toLowerCase().startsWith('zh'))
-        || tracks.find((t) => (t.languageCode || '').toLowerCase().startsWith('en'))
-        || tracks[0]
-        || null;
 
-    const fmtTime = (ms) => {
-        const totalSec = Math.max(0, Math.floor(ms / 1000));
-        const m = String(Math.floor(totalSec / 60)).padStart(2, '0');
-        const s = String(totalSec % 60).padStart(2, '0');
-        return `[${m}:${s}]`;
-    };
-
-    let transcript = '';
-    if (picked && picked.baseUrl) {
-        try {
-            const jsonUrl = picked.baseUrl.includes('fmt=')
-                ? picked.baseUrl.replace(/fmt=[^&]+/, 'fmt=json3')
-                : picked.baseUrl + '&fmt=json3';
-            const resp = await fetch(jsonUrl, { credentials: 'include' });
-            if (resp.ok) {
-                const data = await resp.json();
-                const events = Array.isArray(data?.events) ? data.events : [];
-                const lines = [];
-                let bucketStart = -1;
-                let bucketWords = [];
-                for (const ev of events) {
-                    const segs = Array.isArray(ev?.segs) ? ev.segs : [];
-                    const text = segs.map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim();
-                    if (!text) continue;
-                    const tMs = Number(ev.tStartMs || 0);
-                    if (bucketStart < 0) bucketStart = tMs;
-                    if (tMs - bucketStart >= 30000 && bucketWords.length > 0) {
-                        lines.push(`${fmtTime(bucketStart)} ${bucketWords.join(' ')}`);
-                        bucketStart = tMs;
-                        bucketWords = [text];
-                    } else {
-                        bucketWords.push(text);
-                    }
-                }
-                if (bucketWords.length > 0) {
-                    lines.push(`${fmtTime(Math.max(0, bucketStart))} ${bucketWords.join(' ')}`);
-                }
-                transcript = lines.join('\n\n');
-            }
-        } catch (_) {}
-
-        if (!transcript) {
-            try {
-                const resp = await fetch(picked.baseUrl, { credentials: 'include' });
-                if (resp.ok) {
-                    const xmlText = await resp.text();
-                    const doc = new DOMParser().parseFromString(xmlText, 'text/xml');
-                    const nodes = Array.from(doc.querySelectorAll('text'));
-                    const lines = [];
-                    let bucketStart = -1;
-                    let bucketWords = [];
-                    for (const n of nodes) {
-                        const txt = (n.textContent || '').replace(/\s+/g, ' ').trim();
-                        if (!txt) continue;
-                        const tMs = Math.floor(Number(n.getAttribute('start') || 0) * 1000);
-                        if (bucketStart < 0) bucketStart = tMs;
-                        if (tMs - bucketStart >= 30000 && bucketWords.length > 0) {
-                            lines.push(`${fmtTime(bucketStart)} ${bucketWords.join(' ')}`);
-                            bucketStart = tMs;
-                            bucketWords = [txt];
-                        } else {
-                            bucketWords.push(txt);
-                        }
-                    }
-                    if (bucketWords.length > 0) {
-                        lines.push(`${fmtTime(Math.max(0, bucketStart))} ${bucketWords.join(' ')}`);
-                    }
-                    transcript = lines.join('\n\n');
-                }
-            } catch (_) {}
-        }
-    }
+    const vd = pr?.videoDetails || {};
+    const tracks = Array.isArray(pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks)
+        ? pr.captions.playerCaptionsTracklistRenderer.captionTracks
+        : [];
+    const captionTracks = tracks.map((t) => ({
+        languageCode: t?.languageCode || '',
+        kind: t?.kind || ''
+    }));
+    const captionLanguages = tracks
+        .map((t) => {
+            const code = (t?.languageCode || '').trim();
+            if (!code) return '';
+            return t?.kind === 'asr' ? `${code} (auto)` : code;
+        })
+        .filter(Boolean);
 
     return {
-        videoId: vd.videoId || '',
+        hasPlayerResponse: Boolean(pr && (vd.videoId || vd.title)),
+        videoId: vd.videoId || currentVideoId || '',
         title: vd.title || document.title || '',
         author: vd.author || '',
         channelId: vd.channelId || '',
         shortDescription: vd.shortDescription || '',
         lengthSeconds: vd.lengthSeconds || '',
-        transcript,
-        languageCode: picked ? (picked.languageCode || '') : '',
-        hasCaptions: tracks.length > 0
+        hasCaptions: tracks.length > 0,
+        captionLanguages,
+        captionTracks
     };
 }
 
-// extractYouTubeTranscript 在指定标签页读取 YouTube 视频信息与字幕。
-async function extractYouTubeTranscript(tabId) {
-    const [{ result } = {}] = await chrome.scripting.executeScript({
+// ensureDefuddleBundleInjected 在目标标签页默认 ISOLATED world 注入 defuddle bundle
+//（ISOLATED world 不受 YouTube 页面 Trusted Types CSP 限制）。
+async function ensureDefuddleBundleInjected(tabId) {
+    const [{ result: ready } = {}] = await chrome.scripting.executeScript({
         target: { tabId },
-        world: 'MAIN',
-        func: youtubeTranscriptPageScript,
+        func: () => typeof window.__defuddleExtractAsync === 'function'
     });
-    return result || null;
+    if (!ready) {
+        await chrome.scripting.executeScript({
+            target: { tabId },
+            files: ['lib/defuddle.bundle.js']
+        });
+    }
+}
+
+// extractYouTubeTranscript 在指定标签页读取 YouTube 视频信息与字幕：
+// 1. 通过 Defuddle 的异步 YoutubeExtractor（InnerTube iOS/Android/Web + DOM 面板兜底）获取字幕；
+// 2. 通过 MAIN world 读取 ytInitialPlayerResponse 补齐完整简介、时长、频道 ID 与字幕轨道元信息。
+async function extractYouTubeTranscript(tabId) {
+    let defuddleData = null;
+    try {
+        await ensureDefuddleBundleInjected(tabId);
+        const [{ result } = {}] = await chrome.scripting.executeScript({
+            target: { tabId },
+            func: async () => {
+                if (typeof window.__defuddleExtractAsync !== 'function') return null;
+                const d = await window.__defuddleExtractAsync({
+                    url: window.location.href,
+                    markdown: false
+                });
+                return {
+                    title: (d?.title || '').trim(),
+                    author: (d?.author || '').trim(),
+                    description: (d?.description || '').trim(),
+                    language: (d?.variables?.language || d?.language || '').trim(),
+                    transcript: (d?.variables?.transcript || '').trim()
+                };
+            }
+        });
+        defuddleData = result || null;
+    } catch (err) {
+        logger.log('youtube', 'warn', 'Defuddle 异步字幕提取失败，回退基础元信息', { error: err?.message || String(err) });
+    }
+
+    let meta = null;
+    try {
+        const [{ result } = {}] = await chrome.scripting.executeScript({
+            target: { tabId },
+            world: 'MAIN',
+            func: youtubeMetadataPageScript,
+        });
+        meta = result || null;
+    } catch (err) {
+        logger.log('youtube', 'warn', '读取 ytInitialPlayerResponse 失败', { error: err?.message || String(err) });
+    }
+
+    if (!defuddleData && !meta) return null;
+
+    const transcript = (defuddleData?.transcript || '').trim();
+    const languageCode = (defuddleData?.language || '').trim();
+    const tracks = Array.isArray(meta?.captionTracks) ? meta.captionTracks : [];
+    const matchedTrack = languageCode
+        ? tracks.find((t) => (t.languageCode || '').toLowerCase() === languageCode.toLowerCase())
+            || tracks.find((t) => (t.languageCode || '').toLowerCase().startsWith(languageCode.toLowerCase().split('-')[0]))
+        : tracks[0];
+
+    const shortDescription = (meta?.shortDescription || '').length >= (defuddleData?.description || '').length
+        ? (meta?.shortDescription || '')
+        : (defuddleData?.description || '');
+
+    let captionStatus = 'unverified';
+    if (transcript) {
+        captionStatus = 'available';
+    } else if (meta?.hasPlayerResponse && !meta?.hasCaptions) {
+        captionStatus = 'unavailable';
+    }
+
+    return {
+        videoId: meta?.videoId || '',
+        title: meta?.title || defuddleData?.title || '',
+        author: meta?.author || defuddleData?.author || '',
+        channelId: meta?.channelId || '',
+        shortDescription,
+        lengthSeconds: meta?.lengthSeconds || '',
+        transcript,
+        languageCode: languageCode || matchedTrack?.languageCode || '',
+        captionKind: matchedTrack?.kind || '',
+        captionLanguages: Array.isArray(meta?.captionLanguages) ? meta.captionLanguages : [],
+        captionStatus,
+        hasCaptions: Boolean(meta?.hasCaptions || transcript)
+    };
 }
 
 // ===== runPageScript 命令：白名单页面脚本 =====

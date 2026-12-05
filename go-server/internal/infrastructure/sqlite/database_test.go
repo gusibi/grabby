@@ -201,8 +201,8 @@ func TestFetchLogMigrationFromVersion7(t *testing.T) {
 	}
 	defer db.Close()
 	var version int
-	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
-		t.Fatalf("expected schema v8, got %d (%v)", version, err)
+	if err := db.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version < 8 {
+		t.Fatalf("expected schema >= v8, got %d (%v)", version, err)
 	}
 	log, err := db.GetFetchLog(99)
 	if err != nil || log == nil || log.Status != "success" || log.ItemsAdded != 2 || log.Trigger != "manual" {

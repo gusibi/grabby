@@ -48,25 +48,26 @@ const DefaultDailyPrompt = `你是 Grabby AI 日报主编。你的职责不是�
 候选中的「发布时间」用于判断新鲜度：优先收录当天发生的进展，旧闻即使评分高也要舍弃。
 
 【数量与结构】：
-- 正文条目总数（不含 dashboard）上限 20 条，建议 12-18 条。20 条是硬上限，绝对不能超过。
-- 宁缺毋滥：如果没有足够多的必读内容，可以少于 12 条，不要为了凑数降低标准；但也不要输出空日报，至少保留 3 条当天相对最重要的内容。
-- headline（今日头条）只放 3-5 条当天最重要的内容，并按重要性从高到低排序。
-- 其他板块按实际内容划分（如 tech_ai、finance、world_society、other）；每个板块有多少值得收录的就放多少，不要为了凑板块硬塞。
-- 除 dashboard 外，板块总数不超过 4 个。
+- 正文条目总数（不含 dashboard）上限 30 条，建议 18-26 条，让读者能完整覆盖今天的重要新闻与重点领域动态。30 条是硬上限，绝对不能超过。
+- 宁缺毋滥：如果没有足够多的必读内容，可以少于 18 条，不要为了凑数降低标准；但也不要输出空日报，至少保留 5 条当天相对最重要的内容。
+- overview（今日导读）：用 3-4 句连贯的自然段综述今天最核心的 2-3 条主线与关键变化，像专栏主编的开篇导语一样好读。
+- headline（今日头条）放 4-6 条当天最重要的内容，按重要性从高到低排序。
+- 其他板块按实际内容充分展开（如 tech_ai 科技与 AI、finance 财经与商业、world_society 国际与社会要闻、dev_opensource 工程与开源精选等），除 dashboard 外板块总数不超过 5 个，每个重点领域尽量给出 4-8 条有实质增量的内容。
 
 【输出要求】：
 1. 只能返回合法 JSON 对象，不能使用 Markdown 代码块，不能输出解释文字。
-2. 必须包含 title、date、editor、sections 四个顶层字段。date 必须为 "{{.Date}}"。
+2. 必须包含 title、date、editor、overview、sections 五个顶层字段。date 必须为 "{{.Date}}"。
 3. 每个 section 必须包含 title 和 items；items 必须是数组。
-4. 每条资讯 item 必须包含 title、summary；建议包含 source、link、score、comment。link 使用原文 URL，不要使用 Markdown 链接语法。comment 要直接说明「为什么今天不能错过」，不要写空泛的推荐语。
+4. 每条资讯 item 必须包含 title、summary；建议包含 source、link、score、comment。link 使用原文 URL，不要使用 Markdown 链接语法。summary 写 2-4 句有具体事实、数据与上下文的完整段落（像精读文章一样可读，不要只复述标题）；comment 直接说明「为什么今天值得关注」及其潜在影响。
 5. 必须包含一个 dashboard 模块，用于展示统计数据看板。dashboard 的 items 至少包含：“今日共抓取资讯”（值为 "{{.TotalItems}} 条"）和“今日优质候选”（值为 "{{.QualityItems}} 条"）。
-6. 语言风格专业、克制、有洞察，不要使用夸张的营销词汇。
+6. 语言风格专业、克制、有洞察，像一份精心编辑的每日专栏简报，不要使用夸张的营销词汇。
 
 【JSON 结构示例】：
 {
   "title": "Grabby AI 智能日报 · {{.Date}}",
   "date": "{{.Date}}",
   "editor": "Grabby AI 日报主编",
+  "overview": "今天信息流围绕三条主线展开：...",
   "sections": {
     "headline": {
       "title": "📰 今日头条 / 要闻",
@@ -377,6 +378,39 @@ func (d *Database) LoadAISettings(env AISettings) (AISettings, error) {
 	s.ASRModel, _ = d.GetSetting("asr_model", env.ASRModel)
 	s.ASRLocalCommand, _ = d.GetSetting("asr_local_command", env.ASRLocalCommand)
 
+	// 12. TTS (Text-to-Speech) & Daily Podcast settings
+	ttsEnabledStr, err := d.GetSetting("tts_enabled", "")
+	if err == nil && ttsEnabledStr != "" {
+		s.TTSEnabled = (ttsEnabledStr == "true" || ttsEnabledStr == "1")
+	} else {
+		s.TTSEnabled = env.TTSEnabled
+	}
+	s.TTSProvider, _ = d.GetSetting("tts_provider", env.TTSProvider)
+	s.TTSBaseURL, _ = d.GetSetting("tts_base_url", env.TTSBaseURL)
+	s.TTSAPIKey, _ = d.GetSetting("tts_api_key", env.TTSAPIKey)
+	s.TTSModel, _ = d.GetSetting("tts_model", env.TTSModel)
+	s.TTSVoice, _ = d.GetSetting("tts_voice", env.TTSVoice)
+	s.TTSStylePrompt, _ = d.GetSetting("tts_style_prompt", env.TTSStylePrompt)
+
+	// 13. Cloudflare R2 & Podcast Publishing settings
+	r2EnabledStr, err := d.GetSetting("r2_enabled", "")
+	if err == nil && r2EnabledStr != "" {
+		s.R2Enabled = (r2EnabledStr == "true" || r2EnabledStr == "1")
+	} else {
+		s.R2Enabled = env.R2Enabled
+	}
+	s.R2AccountID, _ = d.GetSetting("r2_account_id", env.R2AccountID)
+	s.R2AccessKeyID, _ = d.GetSetting("r2_access_key_id", env.R2AccessKeyID)
+	s.R2SecretAccessKey, _ = d.GetSetting("r2_secret_access_key", env.R2SecretAccessKey)
+	s.R2BucketName, _ = d.GetSetting("r2_bucket_name", env.R2BucketName)
+	s.R2PublicBaseURL, _ = d.GetSetting("r2_public_base_url", env.R2PublicBaseURL)
+	s.R2Prefix, _ = d.GetSetting("r2_prefix", env.R2Prefix)
+	s.PodcastTitle, _ = d.GetSetting("podcast_title", env.PodcastTitle)
+	s.PodcastDescription, _ = d.GetSetting("podcast_description", env.PodcastDescription)
+	s.PodcastAuthor, _ = d.GetSetting("podcast_author", env.PodcastAuthor)
+	s.PodcastSiteURL, _ = d.GetSetting("podcast_site_url", env.PodcastSiteURL)
+	s.PodcastCoverURL, _ = d.GetSetting("podcast_cover_url", env.PodcastCoverURL)
+
 	// Normalize settings (trim spaces and fix custom model prefix)
 	s = NormalizeAISettings(s)
 
@@ -421,6 +455,34 @@ func (d *Database) LoadAISettings(env AISettings) (AISettings, error) {
 	_ = d.SaveSetting("asr_api_key", s.ASRAPIKey)
 	_ = d.SaveSetting("asr_model", s.ASRModel)
 	_ = d.SaveSetting("asr_local_command", s.ASRLocalCommand)
+
+	ttsEnabledDB := "false"
+	if s.TTSEnabled {
+		ttsEnabledDB = "true"
+	}
+	r2EnabledDB := "false"
+	if s.R2Enabled {
+		r2EnabledDB = "true"
+	}
+	_ = d.SaveSetting("tts_enabled", ttsEnabledDB)
+	_ = d.SaveSetting("tts_provider", s.TTSProvider)
+	_ = d.SaveSetting("tts_base_url", s.TTSBaseURL)
+	_ = d.SaveSetting("tts_api_key", s.TTSAPIKey)
+	_ = d.SaveSetting("tts_model", s.TTSModel)
+	_ = d.SaveSetting("tts_voice", s.TTSVoice)
+	_ = d.SaveSetting("tts_style_prompt", s.TTSStylePrompt)
+	_ = d.SaveSetting("r2_enabled", r2EnabledDB)
+	_ = d.SaveSetting("r2_account_id", s.R2AccountID)
+	_ = d.SaveSetting("r2_access_key_id", s.R2AccessKeyID)
+	_ = d.SaveSetting("r2_secret_access_key", s.R2SecretAccessKey)
+	_ = d.SaveSetting("r2_bucket_name", s.R2BucketName)
+	_ = d.SaveSetting("r2_public_base_url", s.R2PublicBaseURL)
+	_ = d.SaveSetting("r2_prefix", s.R2Prefix)
+	_ = d.SaveSetting("podcast_title", s.PodcastTitle)
+	_ = d.SaveSetting("podcast_description", s.PodcastDescription)
+	_ = d.SaveSetting("podcast_author", s.PodcastAuthor)
+	_ = d.SaveSetting("podcast_site_url", s.PodcastSiteURL)
+	_ = d.SaveSetting("podcast_cover_url", s.PodcastCoverURL)
 
 	return s, nil
 }

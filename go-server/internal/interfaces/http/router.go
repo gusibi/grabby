@@ -4,6 +4,7 @@ import (
 	"embed"
 
 	aiapp "go-server/internal/application/ai"
+	"go-server/internal/application/podcast"
 	"go-server/internal/application/scheduler"
 	"go-server/internal/application/scraping"
 	"go-server/internal/config"
@@ -13,6 +14,7 @@ import (
 	"go-server/internal/infrastructure/sqlite"
 	mcpiface "go-server/internal/interfaces/mcp"
 	wsiface "go-server/internal/interfaces/websocket"
+	"go-server/internal/plugin"
 
 	"github.com/labstack/echo/v4"
 	"github.com/labstack/echo/v4/middleware"
@@ -28,9 +30,11 @@ type Dependencies struct {
 	BrowserRegistry *browserregistry.BrowserRegistry
 	AIEngine        *aiapp.AIEngine
 	DailyManager    *aiapp.AIDailyManager
+	PodcastManager  *podcast.Manager
 	Catalog         *catalog.Service
 	TaskQueue       *scraping.TaskQueue
 	Scraper         *scraping.Scraper
+	PluginManager   *plugin.Manager
 	Scheduler       *scheduler.Scheduler
 	StaticFS        embed.FS
 }
@@ -49,6 +53,8 @@ func NewRouter(deps Dependencies) *echo.Echo {
 
 	RegisterAuthHandlers(api, deps)
 	RegisterHandlers(openAPI, api, deps)
+	RegisterCurationHandlers(openAPI, api, deps)
+	RegisterPluginHandlers(openAPI, api, deps)
 	RegisterFeedHandlers(openAPI, api, deps)
 	RegisterBrowserHandlers(api, deps)
 	RegisterTwitterHandlers(api, deps)

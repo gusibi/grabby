@@ -95,6 +95,10 @@ type viewData struct {
 	categories []AICategory
 	dailyList  []ReportListItem
 	sources    []Source
+	providers  []ProviderDescriptor
+	feeds      []CustomFeed
+	unhealthy  []Source
+	readLater  []Item
 	captures   []ExtractRecord
 	aiSettings *AISettings
 	aiStats    *AIStats
@@ -102,6 +106,8 @@ type viewData struct {
 	desktop    *DesktopSettings
 	asrEnv     *ASREnv
 	daily      *DailyReport
+	todayDaily *DailyReport
+	todayPicks []Item
 	err        error
 }
 
@@ -127,7 +133,41 @@ type App struct {
 	browsers     []Browser
 	aiCategories []AICategory
 	dailyList    []ReportListItem
-	sources      []Source
+	sources            []Source
+	providers          []ProviderDescriptor
+	customFeeds        []CustomFeed
+	unhealthySources   []Source
+	readLaterItems     []Item
+	activeCustomFeedID string
+	saveFeedDialogOpen bool
+	saveFeedFromView   string
+	saveFeedName       string
+	clusterStories     bool
+	expandedClusters   map[int64]bool
+	selectedItemIdx    int
+	curationLoaded     bool
+	interestFocus      string
+	interestTracking   string
+	interestMuted      string
+	interestPref       string
+	curationRules      []CurationRule
+	newRuleMatchType   string
+	newRuleMatchValue  string
+	newRuleAction      string
+	newRuleActionValue string
+	pluginsLoaded      bool
+	plugins            []PluginInfo
+	pluginsDir         string
+	pluginSampleCode   string
+	pluginEditorOpen   bool
+	pluginDraftFile    string
+	pluginDraftCode    string
+	pluginDryRunTarget string
+	pluginDryRunResult *PluginDryRunResult
+	todayTab           int
+	todayDaily         *DailyReport
+	todayPicks         []Item
+	todayExpanded      map[string]bool
 	captures     []ExtractRecord
 	aiSettings   *AISettings
 	aiStats      AIStats
@@ -199,6 +239,12 @@ type App struct {
 	sourceMinLikes        string
 	sourceMinViews        string
 	sourceConfigExtra     map[string]any
+	sourceDynStrings      map[string]*string
+	sourceDynBools        map[string]*bool
+	sourceFilterQuery     string
+	sourceFilterStatus    string
+	sourceFilterCategory  string
+	sourceFilterType      string
 
 	aiDraft        *AISettings
 	aiProfileIndex int
@@ -347,7 +393,7 @@ func (a *App) View(c *ui.Context) {
 }
 
 func readerEligible(view string) bool {
-	return view == "today" || view == "library" || view == "ai"
+	return view == "today" || view == "library" || view == "readlater" || view == "ai"
 }
 
 // pageMaxWidth caps the page column on large screens, where a card or a line
@@ -399,6 +445,8 @@ func (a *App) page(c *ui.Context) ui.Element {
 	switch a.view {
 	case "library":
 		return a.library(c)
+	case "readlater":
+		return a.readLaterView(c)
 	case "sources":
 		return a.sourcesView(c)
 	case "news":
@@ -477,15 +525,17 @@ func (a *App) sidebar(c *ui.Context) {
 				a.navSection(c, tr("Content"), func() {
 					a.navItem(c, "today", iconToday, tr("Today"), "")
 					a.navItem(c, "library", iconLibrary, tr("Library"), countLabel(a.stats.UnreadCount))
+					a.navItem(c, "readlater", iconDaily, tr("Read Later"), countLabel(len(a.readLaterItems)))
 					a.navItem(c, "sources", iconRSS, tr("RSS Feeds"), "")
 					a.navItem(c, "news", iconNews, tr("News"), "")
 				})
+				a.sidebarChannels(c)
 				a.navSection(c, tr("AI"), func() {
 					a.navItem(c, "ai", iconAI, tr("AI Analysis"), "")
 					a.navItem(c, "daily", iconDaily, tr("AI Digest"), "")
 				})
 				a.navSection(c, tr("Service"), func() {
-					a.navItem(c, "devices", iconDevices, tr("Browsers"), countLabel(len(a.browsers)))
+					a.navItem(c, "devices", iconDevices, tr("Browsers"), countLabel(a.onlineBrowserCount()))
 					a.navItem(c, "apihub", iconAPI, tr("API Access"), "")
 				})
 				a.navSection(c, tr("Preferences"), func() {
@@ -496,15 +546,17 @@ func (a *App) sidebar(c *ui.Context) {
 
 		ui.Divider(c)
 		ui.Row(c).Padding(12, 16).Gap(7).AlignItems(ui.Center).Children(func() {
+			online := a.onlineBrowserCount()
+			connected := a.browserConnected()
 			dot := t.Danger
-			if a.health.BrowserConnected {
+			if connected {
 				dot = t.Success
 			}
 			ui.Box(c).Size(7, 7).Radius(4).Background(dot)
 			label := tr("No extension connected")
-			if a.health.BrowserConnected {
-				if n := len(a.browsers); n > 0 {
-					label = fmt.Sprintf(trn(n, "%d browser online", "%d browsers online"), n)
+			if connected {
+				if online > 0 {
+					label = fmt.Sprintf(trn(online, "%d browser online", "%d browsers online"), online)
 				} else {
 					label = tr("Extension connected")
 				}
@@ -591,7 +643,7 @@ func (a *App) navigate(view string) {
 func (a *App) header(c *ui.Context) {
 	t := c.Theme()
 	titles := map[string]string{
-		"today": tr("Today"), "library": tr("Library"), "sources": tr("RSS Feeds"), "news": tr("News"),
+		"today": tr("Today"), "library": tr("Library"), "readlater": tr("Read Later"), "sources": tr("RSS Feeds"), "news": tr("News"),
 		"ai": tr("AI Analysis"), "daily": tr("AI Digest"), "devices": tr("Browsers"),
 		"apihub": tr("API Access"), "settings": tr("Settings"),
 	}
@@ -736,6 +788,29 @@ func (a *App) fetch(view string) viewData {
 		}
 		if l, err := a.client.dailyList(2); err == nil {
 			d.dailyList = l
+			if view == "today" {
+				todayStr := time.Now().Format("2006-01-02")
+				for _, r := range l {
+					if r.ReportDate == todayStr {
+						if rep, err := a.client.daily(r.ReportDate, r.ReportType); err == nil {
+							d.todayDaily = &rep
+						}
+						break
+					}
+				}
+			}
+		}
+		if view == "today" {
+			pf := Filter{Mode: "quality", ScoreMin: 7, Since: startOfToday()}
+			if qp, err := a.client.qualityItems(pf, ""); err == nil {
+				d.todayPicks = qp.Items
+			}
+		}
+		if cf, err := a.client.listCustomFeeds(); err == nil {
+			d.feeds = cf
+		}
+		if uh, err := a.client.listUnhealthySources(); err == nil {
+			d.unhealthy = uh
 		}
 		f := a.filters[view]
 		if view == "today" {
@@ -751,9 +826,22 @@ func (a *App) fetch(view string) viewData {
 			return fail(err)
 		}
 		d.items = &p
+	case "readlater":
+		if cf, err := a.client.listCustomFeeds(); err == nil {
+			d.feeds = cf
+		}
+		f := Filter{Mode: "read_later"}
+		if p, err := a.client.items(f, ""); err == nil {
+			d.readLater = p.Items
+		} else {
+			return fail(err)
+		}
 	case "sources":
 		if s, err := a.client.sources(); err == nil {
 			d.sources = s
+		}
+		if p, err := a.client.sourceProviders(); err == nil {
+			d.providers = p
 		}
 		if s, err := a.client.stats(); err == nil {
 			d.stats = &s
@@ -841,6 +929,7 @@ func (a *App) applyData(view string, d viewData) {
 	}
 	if d.browsers != nil {
 		a.browsers = d.browsers.Browsers
+		a.syncBrowserHealth()
 	}
 	if d.categories != nil {
 		a.aiCategories = d.categories
@@ -850,6 +939,24 @@ func (a *App) applyData(view string, d viewData) {
 	}
 	if d.sources != nil {
 		a.sources = d.sources
+	}
+	if d.providers != nil {
+		a.providers = d.providers
+	}
+	if d.feeds != nil {
+		a.customFeeds = d.feeds
+	}
+	if d.unhealthy != nil {
+		a.unhealthySources = d.unhealthy
+	}
+	if d.readLater != nil {
+		a.readLaterItems = d.readLater
+	}
+	if view == "today" {
+		a.todayDaily = d.todayDaily
+		if d.todayPicks != nil {
+			a.todayPicks = d.todayPicks
+		}
 	}
 	if d.captures != nil {
 		a.captures = d.captures
@@ -1184,6 +1291,8 @@ func (a *App) dialogs(c *ui.Context) {
 		}
 	}
 	a.sourceDialog(c)
+	a.saveFeedDialog(c)
+	a.pluginEditorDialog(c)
 	a.sourceLogsDialog(c)
 	a.readerChatDialog(c)
 	a.consentDialog(c)

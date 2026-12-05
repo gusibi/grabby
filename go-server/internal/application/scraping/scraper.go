@@ -20,6 +20,7 @@ import (
 	"go.uber.org/zap"
 
 	appai "go-server/internal/application/ai"
+	appcur "go-server/internal/application/curation"
 	"go-server/internal/application/render"
 	"go-server/internal/application/transcribe"
 	domainai "go-server/internal/domain/ai"
@@ -28,6 +29,7 @@ import (
 	"go-server/internal/domain/source"
 	"go-server/internal/infrastructure/browserws"
 	"go-server/internal/infrastructure/sqlite"
+	"go-server/internal/ingestion"
 )
 
 // SourceAdapter is the single adapter interface implemented by all subscription
@@ -87,6 +89,7 @@ type Scraper struct {
 	podcast     *PodcastAdapter
 	twitter     *TwitterAdapter
 	adapters    map[string]SourceAdapter
+	registry    *ingestion.Registry
 
 	// Retry policy. Tests set maxRetries=1 / zero backoff to stay fast; the
 	// production defaults keep the historical 3 attempts with 5s/15s waits.
@@ -126,7 +129,43 @@ func NewScraper(db *sqlite.Database, wsManager *browserws.WebSocketManager, task
 		"podcast": s.podcast,
 		"twitter": s.twitter,
 	}
+	s.registry = ingestion.NewRegistry()
+	registerBuiltinProviders(s, s.registry)
 	return s
+}
+
+// Providers returns self-describing metadata for every registered data-source
+// provider in registration order.
+func (s *Scraper) Providers() []ingestion.ProviderDescriptor {
+	if s.registry == nil {
+		return nil
+	}
+	return s.registry.ListDescriptors()
+}
+
+// RegisterProvider registers a new pluggable data-source provider into the
+// Scraper's factory registry without changing any outer protocol.
+func (s *Scraper) RegisterProvider(p ingestion.Provider) error {
+	if s.registry == nil {
+		s.registry = ingestion.NewRegistry()
+	}
+	return s.registry.RegisterProvider(p)
+}
+
+// UnregisterProvider removes a dynamic provider from the factory registry.
+func (s *Scraper) UnregisterProvider(typeName string) {
+	if s.registry != nil {
+		s.registry.Unregister(typeName)
+	}
+}
+
+// ValidateSourceConfig validates a source's JSON config against the registered
+// provider for sourceType.
+func (s *Scraper) ValidateSourceConfig(sourceType, configJSON string) error {
+	if s.registry == nil {
+		return fmt.Errorf("provider registry not initialized")
+	}
+	return s.registry.ValidateConfig(sourceType, json.RawMessage(configJSON))
 }
 
 // Transcriber returns the shared audio/video transcriber instance.
@@ -172,19 +211,7 @@ func (s *Scraper) RunSource(ctx context.Context, src source.Source, trigger stri
 
 	scrapeFunc := func() (int, error) {
 		run.reset()
-		switch src.Type {
-		case "rss":
-			return s.scrapeRSSWithContext(ctx, &src, run)
-		case "api":
-			return s.ScrapeAPIWithRun(ctx, src, run)
-		case "web_scrape":
-			return s.ScrapeWebWithRun(ctx, &src, run)
-		default:
-			if adapter, ok := s.adapters[src.Type]; ok {
-				return s.runAdapter(ctx, adapter, src, run)
-			}
-			return 0, fmt.Errorf("unsupported source type: %s", src.Type)
-		}
+		return s.runProvider(ctx, &src, trigger, run)
 	}
 
 	// Retry wrapper with exponential backoff.
@@ -262,6 +289,7 @@ func (s *Scraper) RunSource(ctx context.Context, src source.Source, trigger stri
 		status = "error"
 	}
 	_ = s.db.UpdateSourceFetchStatus(src.ID, status, src.LastETag, src.LastModified)
+	_ = s.db.UpdateSourceHealth(src.ID, status, errMsg)
 	run.dispatchBrowser(s.taskQueue)
 
 	return count, logID, scrapeErr
@@ -314,6 +342,55 @@ func (r *scrapeRun) summaryText(override, errMsg string) string {
 	return strings.Join(parts, "，")
 }
 
+func (s *Scraper) runProvider(ctx context.Context, src *source.Source, trigger string, run *scrapeRun) (int, error) {
+	if s.registry != nil {
+		if prov, ok := s.registry.Get(src.Type); ok {
+			if legacy, isLegacy := prov.(*legacyRunProvider); isLegacy {
+				return legacy.runFn(ctx, src, run)
+			}
+			res, err := prov.Fetch(ctx, ingestion.FetchRequest{Source: *src, Trigger: trigger})
+			if err != nil {
+				return s.recordProviderError(*src, nil, err, run)
+			}
+			if res == nil {
+				return 0, nil
+			}
+			if res.NotModified {
+				run.notModified = true
+			}
+			if res.OverrideStatus != "" {
+				run.overrideStatus = res.OverrideStatus
+			}
+			if res.HandledPersistence {
+				return res.AddedCount, nil
+			}
+			return s.persistAdapterResults(*src, res.Items, fromIngestionReports(res.Reports), run)
+		}
+	}
+	if adapter, ok := s.adapters[src.Type]; ok {
+		return s.runAdapter(ctx, adapter, *src, run)
+	}
+	return 0, fmt.Errorf("unsupported source type: %s", src.Type)
+}
+
+func (s *Scraper) recordProviderError(src source.Source, reports []ItemReport, err error, run *scrapeRun) (int, error) {
+	if len(reports) == 0 {
+		run.add(ItemReport{Title: src.Name, URL: src.URL, Status: "failed",
+			Reason: "抓取失败: " + err.Error(), ErrorStage: failureStage(err),
+			Texts: []source.FetchTextResult{{Kind: "content", Status: "failed", Source: src.Type,
+				URL: src.URL, Reason: err.Error(), Stage: failureStage(err)}}})
+	} else {
+		for _, rep := range reports {
+			if rep.Status == "" || rep.Status == "stored" {
+				rep.Status = "failed"
+			}
+			run.add(rep)
+		}
+	}
+	run.overrideStatus = "error"
+	return 0, err
+}
+
 func (s *Scraper) runAdapter(ctx context.Context, adapter SourceAdapter, src source.Source, run *scrapeRun) (int, error) {
 	var items []item.ScrapedItem
 	var reports []ItemReport
@@ -324,22 +401,12 @@ func (s *Scraper) runAdapter(ctx context.Context, adapter SourceAdapter, src sou
 		items, err = adapter.Fetch(ctx, src)
 	}
 	if err != nil {
-		if len(reports) == 0 {
-			run.add(ItemReport{Title: src.Name, URL: src.URL, Status: "failed",
-				Reason: "抓取失败: " + err.Error(), ErrorStage: failureStage(err),
-				Texts: []source.FetchTextResult{{Kind: "content", Status: "failed", Source: src.Type,
-					URL: src.URL, Reason: err.Error(), Stage: failureStage(err)}}})
-		} else {
-			for _, rep := range reports {
-				if rep.Status == "" || rep.Status == "stored" {
-					rep.Status = "failed"
-				}
-				run.add(rep)
-			}
-		}
-		run.overrideStatus = "error"
-		return 0, err
+		return s.recordProviderError(src, reports, err, run)
 	}
+	return s.persistAdapterResults(src, items, reports, run)
+}
+
+func (s *Scraper) persistAdapterResults(src source.Source, items []item.ScrapedItem, reports []ItemReport, run *scrapeRun) (int, error) {
 
 	// Reports may include skipped entries that are not returned as items, so
 	// align them by URL instead of by slice index.
@@ -399,8 +466,22 @@ func (s *Scraper) runAdapter(ctx context.Context, adapter SourceAdapter, src sou
 			rep.Status = "kept_existing"
 			rep.Reason = "条目已存在（并发写入），保留已有内容"
 		}
-		if id > 0 && s.aiEngine != nil && (created || utf8.RuneCountInString(it.Content) > 0) {
-			s.aiEngine.Enqueue(id)
+		if id > 0 {
+			muted := false
+			if rules, rErr := s.db.ListCurationRules(); rErr == nil && len(rules) > 0 {
+				eval := appcur.EvaluateRules(rules, it)
+				if len(eval.AddedTags) > 0 {
+					merged := appcur.MergeTags(it.Tags, eval.AddedTags)
+					_ = s.db.UpdateItemTags(id, merged)
+				}
+				if eval.Muted {
+					muted = true
+					_ = s.db.SetItemMuted(id, true)
+				}
+			}
+			if !muted && s.aiEngine != nil && (created || utf8.RuneCountInString(it.Content) > 0) {
+				s.aiEngine.Enqueue(id)
+			}
 		}
 		if !hasRep {
 			status := "updated"

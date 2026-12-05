@@ -35,6 +35,8 @@ func RegisterHandlers(openAPI, api *echo.Group, deps Dependencies) {
 	api.POST("/items/:id/read", h.markItemRead)
 	api.POST("/items/:id/star", h.starItem)
 
+	openAPI.GET("/sources/providers", h.listSourceProviders)
+	api.GET("/sources/providers", h.listSourceProviders)
 	api.GET("/sources", h.listSources)
 	api.POST("/sources", h.createSource)
 	api.PUT("/sources/:id", h.updateSource)
@@ -170,6 +172,13 @@ func (h *contentHandlers) starItem(c echo.Context) error {
 
 // --- sources ---
 
+func (h *contentHandlers) listSourceProviders(c echo.Context) error {
+	if h.deps.Scraper == nil {
+		return c.JSON(http.StatusOK, []any{})
+	}
+	return c.JSON(http.StatusOK, h.deps.Scraper.Providers())
+}
+
 func (h *contentHandlers) listSources(c echo.Context) error {
 	list, err := h.deps.DB.GetSources()
 	if err != nil {
@@ -179,19 +188,41 @@ func (h *contentHandlers) listSources(c echo.Context) error {
 }
 
 // effectiveSourceCategory resolves the content type a source assigns to its
-// items. An explicit default category wins; otherwise podcast/youtube sources
-// imply their own type so the feed filters work without extra configuration.
-func effectiveSourceCategory(src source.Source) string {
+// items. An explicit default category wins; otherwise the registered provider's
+// DefaultCategory is used.
+func (h *contentHandlers) effectiveSourceCategory(src source.Source) string {
 	if c := strings.TrimSpace(src.DefaultCategory); c != "" && c != "auto" {
 		return c
+	}
+	if h.deps.Scraper != nil {
+		for _, d := range h.deps.Scraper.Providers() {
+			if strings.EqualFold(d.Type, src.Type) && d.DefaultCategory != "" && d.DefaultCategory != "auto" {
+				return d.DefaultCategory
+			}
+		}
 	}
 	switch src.Type {
 	case "podcast", "youtube":
 		return src.Type
 	case "twitter":
 		return "tweet"
+	case "reddit":
+		return "discussion"
+	case "xiaohongshu":
+		return "social"
 	}
 	return ""
+}
+
+func (h *contentHandlers) providerRequiresURL(sourceType string) bool {
+	if h.deps.Scraper != nil {
+		for _, d := range h.deps.Scraper.Providers() {
+			if strings.EqualFold(d.Type, sourceType) {
+				return d.URLRequired
+			}
+		}
+	}
+	return true
 }
 
 func (h *contentHandlers) createSource(c echo.Context) error {
@@ -199,8 +230,11 @@ func (h *contentHandlers) createSource(c echo.Context) error {
 	if err := c.Bind(&form); err != nil {
 		return detailErr(c, http.StatusBadRequest, "Invalid body")
 	}
-	if form.ID == "" || form.Name == "" || form.Type == "" || form.URL == "" || form.Schedule == "" {
+	if form.ID == "" || form.Name == "" || form.Type == "" || form.Schedule == "" {
 		return detailErr(c, http.StatusBadRequest, "Missing required fields")
+	}
+	if strings.TrimSpace(form.URL) == "" && h.providerRequiresURL(form.Type) {
+		return detailErr(c, http.StatusBadRequest, "URL is required for this source type")
 	}
 
 	src := source.Source{
@@ -217,8 +251,13 @@ func (h *contentHandlers) createSource(c echo.Context) error {
 	if src.Config == "" {
 		src.Config = "{}"
 	}
+	if h.deps.Scraper != nil {
+		if err := h.deps.Scraper.ValidateSourceConfig(src.Type, src.Config); err != nil {
+			return detailErr(c, http.StatusBadRequest, err.Error())
+		}
+	}
 	if src.DefaultCategory == "" || src.DefaultCategory == "auto" {
-		if auto := effectiveSourceCategory(src); auto != "" {
+		if auto := h.effectiveSourceCategory(src); auto != "" {
 			src.DefaultCategory = auto
 		}
 	}
@@ -246,7 +285,7 @@ func (h *contentHandlers) updateSource(c echo.Context) error {
 		return detailErr(c, http.StatusNotFound, "Source not found")
 	}
 
-	oldCategory := effectiveSourceCategory(*src)
+	oldCategory := h.effectiveSourceCategory(*src)
 	src.Name = form.Name
 	src.Type = form.Type
 	src.URL = form.URL
@@ -257,12 +296,17 @@ func (h *contentHandlers) updateSource(c echo.Context) error {
 	if src.Config == "" {
 		src.Config = "{}"
 	}
+	if h.deps.Scraper != nil {
+		if err := h.deps.Scraper.ValidateSourceConfig(src.Type, src.Config); err != nil {
+			return detailErr(c, http.StatusBadRequest, err.Error())
+		}
+	}
 	if src.DefaultCategory == "" || src.DefaultCategory == "auto" {
-		if auto := effectiveSourceCategory(*src); auto != "" {
+		if auto := h.effectiveSourceCategory(*src); auto != "" {
 			src.DefaultCategory = auto
 		}
 	}
-	newCategory := effectiveSourceCategory(*src)
+	newCategory := h.effectiveSourceCategory(*src)
 
 	if err := h.deps.DB.UpdateSource(*src); err != nil {
 		return detailErr(c, http.StatusInternalServerError, err.Error())

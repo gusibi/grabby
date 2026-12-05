@@ -159,11 +159,11 @@ func (h *browserHandlers) ban(c echo.Context) error {
 	if !ok {
 		return nil
 	}
-	// First, kick/disconnect the browser if it's currently connected.
-	_ = h.deps.WSManager.Kick(connID)
+	// Mark banned before disconnecting so an immediate reconnect attempt is rejected.
 	if err := h.deps.BrowserRegistry.Ban(connID); err != nil {
 		return detailErr(c, http.StatusInternalServerError, err.Error())
 	}
+	_ = h.deps.WSManager.Kick(connID)
 	return c.JSON(http.StatusOK, map[string]any{"success": true})
 }
 

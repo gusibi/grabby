@@ -348,6 +348,109 @@ func (d *Database) migrate() error {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+		version = 8
+	}
+
+	if version < 9 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+
+		for _, column := range []string{
+			"podcast_script TEXT DEFAULT ''",
+			"audio_path TEXT DEFAULT ''",
+			"audio_url TEXT DEFAULT ''",
+			"audio_bytes INTEGER DEFAULT 0",
+			"audio_duration INTEGER DEFAULT 0",
+			"tts_provider TEXT DEFAULT ''",
+			"tts_voice TEXT DEFAULT ''",
+			"r2_report_url TEXT DEFAULT ''",
+			"published_at DATETIME",
+		} {
+			_, _ = tx.Exec("ALTER TABLE ai_daily_reports ADD COLUMN " + column)
+		}
+
+		if _, err := tx.Exec("PRAGMA user_version = 9"); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		version = 9
+	}
+
+	if version < 10 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+
+		if _, err := tx.Exec(`
+			CREATE TABLE IF NOT EXISTS custom_feeds (
+				id TEXT PRIMARY KEY,
+				name TEXT NOT NULL,
+				icon TEXT DEFAULT '',
+				filter_json TEXT NOT NULL DEFAULT '{}',
+				sort_order INTEGER DEFAULT 0,
+				created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			);
+		`); err != nil {
+			return err
+		}
+
+		if _, err := tx.Exec(`
+			CREATE TABLE IF NOT EXISTS curation_rules (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				name TEXT NOT NULL,
+				enabled INTEGER DEFAULT 1,
+				priority INTEGER DEFAULT 0,
+				match_type TEXT NOT NULL,
+				match_value TEXT NOT NULL,
+				action TEXT NOT NULL,
+				action_value TEXT DEFAULT '',
+				created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			);
+		`); err != nil {
+			return err
+		}
+
+		if _, err := tx.Exec(`
+			CREATE TABLE IF NOT EXISTS user_feedback (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				item_id INTEGER NOT NULL,
+				action TEXT NOT NULL,
+				target_value TEXT DEFAULT '',
+				created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+			);
+		`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS idx_feedback_item ON user_feedback(item_id, created_at DESC);"); err != nil {
+			return err
+		}
+
+		for _, stmt := range []string{
+			"ALTER TABLE ai_analyses ADD COLUMN relevance_score INTEGER DEFAULT 0",
+			"ALTER TABLE ai_analyses ADD COLUMN rule_flags TEXT DEFAULT ''",
+			"ALTER TABLE sources ADD COLUMN consecutive_failures INTEGER DEFAULT 0",
+			"ALTER TABLE sources ADD COLUMN health_state TEXT DEFAULT 'ok'",
+			"ALTER TABLE sources ADD COLUMN health_message TEXT DEFAULT ''",
+			"ALTER TABLE scraped_items ADD COLUMN muted INTEGER DEFAULT 0",
+		} {
+			_, _ = tx.Exec(stmt)
+		}
+
+		if _, err := tx.Exec("PRAGMA user_version = 10"); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

@@ -5,17 +5,22 @@ import (
 	"embed"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	aiapp "go-server/internal/application/ai"
+	"go-server/internal/application/podcast"
 	"go-server/internal/application/scheduler"
 	"go-server/internal/application/scraping"
+	"go-server/internal/application/tts"
 	"go-server/internal/config"
+	domainai "go-server/internal/domain/ai"
 	"go-server/internal/infrastructure/browserregistry"
 	"go-server/internal/infrastructure/browserws"
 	"go-server/internal/infrastructure/catalog"
 	"go-server/internal/infrastructure/sqlite"
 	httpiface "go-server/internal/interfaces/http"
+	"go-server/internal/plugin"
 
 	"go.uber.org/zap"
 )
@@ -28,9 +33,11 @@ type App struct {
 	browserRegistry *browserregistry.BrowserRegistry
 	aiEngine        *aiapp.AIEngine
 	dailyManager    *aiapp.AIDailyManager
+	podcastManager  *podcast.Manager
 	catalogService  *catalog.Service
 	taskQueue       *scraping.TaskQueue
 	scraper         *scraping.Scraper
+	pluginManager   *plugin.Manager
 	scheduler       *scheduler.Scheduler
 	staticFS        embed.FS
 }
@@ -63,9 +70,42 @@ func NewApp(settings *config.Settings, logger *zap.Logger, staticFS embed.FS) (*
 	}
 
 	dailyManager := aiapp.NewAIDailyManager(db, aiEngine, logger)
+	podcastDir := filepath.Join(filepath.Dir(dbPath), "podcasts")
+	podcastManager := podcast.NewManager(db, aiEngine, podcastDir, logger)
+	dailyManager.SetOnReportGenerated(func(ctx context.Context, report *domainai.AIDailyReport) {
+		st := aiEngine.Settings()
+		if st.TTSEnabled {
+			if _, err := podcastManager.GenerateForReport(ctx, report); err != nil {
+				logger.Warn("Auto podcast generation after daily report failed",
+					zap.String("date", report.ReportDate),
+					zap.String("type", report.ReportType),
+					zap.Error(err))
+			}
+		} else if st.R2Enabled {
+			if _, err := podcastManager.PublishToR2(ctx, report); err != nil {
+				logger.Warn("Auto R2 publish after daily report failed",
+					zap.String("date", report.ReportDate),
+					zap.String("type", report.ReportType),
+					zap.Error(err))
+			}
+		}
+	})
 	catalogService := catalog.NewService(db, logger)
 	taskQueue := scraping.NewTaskQueue(wsManager, db, logger, 1, aiEngine)
 	scraper := scraping.NewScraper(db, wsManager, taskQueue, logger, aiEngine)
+	pluginsDir := filepath.Join(filepath.Dir(dbPath), "plugins")
+	pluginManager := plugin.NewManager(pluginsDir, plugin.HostDeps{
+		Store:    db,
+		Browser:  wsManager,
+		AI:       aiEngine,
+		ASR:      scraper.Transcriber(),
+		TTS:      tts.NewSynthesizer(),
+		AudioDir: filepath.Join(pluginsDir, ".audio"),
+		Logger:   logger,
+	}, scraper)
+	if _, err := pluginManager.Reload(); err != nil {
+		logger.Warn("Initial JS plugin scan failed", zap.Error(err))
+	}
 	schedulerInstance := scheduler.NewScheduler(db, scraper, dailyManager, logger)
 
 	return &App{
@@ -76,9 +116,11 @@ func NewApp(settings *config.Settings, logger *zap.Logger, staticFS embed.FS) (*
 		browserRegistry: browserRegistry,
 		aiEngine:        aiEngine,
 		dailyManager:    dailyManager,
+		podcastManager:  podcastManager,
 		catalogService:  catalogService,
 		taskQueue:       taskQueue,
 		scraper:         scraper,
+		pluginManager:   pluginManager,
 		scheduler:       schedulerInstance,
 		staticFS:        staticFS,
 	}, nil
@@ -119,9 +161,11 @@ func (a *App) Run(ctx context.Context) error {
 		BrowserRegistry: a.browserRegistry,
 		AIEngine:        a.aiEngine,
 		DailyManager:    a.dailyManager,
+		PodcastManager:  a.podcastManager,
 		Catalog:         a.catalogService,
 		TaskQueue:       a.taskQueue,
 		Scraper:         a.scraper,
+		PluginManager:   a.pluginManager,
 		Scheduler:       a.scheduler,
 		StaticFS:        a.staticFS,
 	})

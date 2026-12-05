@@ -746,10 +746,10 @@ func TestScreenshotsWide(t *testing.T) {
 
 func TestTodayFilters(t *testing.T) {
 	a := fixtureApp()
-	a.view, a.reader.Open = "today", false
+	a.view, a.todayTab, a.reader.Open = "today", 1, false
 	tester := ui.NewTester(a.View, 1280, 840)
 	tester.Frame()
-	// Today carries the same type and source filters as the library.
+	// Today's "All today" tab carries the same type and source filters as the library.
 	if !tester.HasText("类型") || !tester.HasText("全部类型") {
 		t.Fatal("today page is missing the content-type filters")
 	}
@@ -766,7 +766,7 @@ func TestTodayFilters(t *testing.T) {
 
 func TestTodayLayoutSwitch(t *testing.T) {
 	a := fixtureApp()
-	a.view, a.reader.Open = "today", false
+	a.view, a.todayTab, a.reader.Open = "today", 1, false
 	tester := ui.NewTester(a.View, 1280, 840)
 	tester.Frame()
 	if err := tester.Click("列表"); err != nil {
@@ -895,6 +895,42 @@ func TestOfflineBrowserDeleteOpensConfirmation(t *testing.T) {
 	}
 	if len(a.browsers) != 1 {
 		t.Fatal("opening a confirmation removed the device")
+	}
+}
+
+func TestBrowserOnlineCountAndImmediateActionUpdates(t *testing.T) {
+	a := fixtureApp()
+	a.view = "devices"
+	a.browsers = []Browser{
+		{ConnID: "conn-1", Name: "brave 2.0", Online: true, Banned: false},
+		{ConnID: "conn-2", Name: "chrome-online", Online: false, Banned: false},
+	}
+	a.syncBrowserHealth()
+
+	tester := ui.NewTester(a.View, 1280, 840)
+	tester.Frame()
+	if !tester.HasText("1 个浏览器在线") {
+		t.Fatalf("sidebar footer should show 1 online browser, got texts: %q", tester.Texts())
+	}
+	if tester.HasText("2 个浏览器在线") {
+		t.Fatal("sidebar footer counted offline registered browser as online")
+	}
+
+	// Banning the online browser immediately marks it offline + banned and updates the footer.
+	a.applyLocalBrowserAction("ban", "conn-1")
+	tester.Frame()
+	if !tester.HasText("已封禁") || !tester.HasText("解除封禁") {
+		t.Fatalf("banned device did not update badges/buttons: %q", tester.Texts())
+	}
+	if !tester.HasText("扩展未连接") || tester.HasText("1 个浏览器在线") {
+		t.Fatalf("sidebar footer did not update to disconnected after ban: %q", tester.Texts())
+	}
+
+	// Unbanning clears the banned chip and switches action back to Block.
+	a.applyLocalBrowserAction("unban", "conn-1")
+	tester.Frame()
+	if tester.HasText("已封禁") || tester.HasText("解除封禁") {
+		t.Fatalf("unbanned device still shows banned state: %q", tester.Texts())
 	}
 }
 

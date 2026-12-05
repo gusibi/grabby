@@ -109,7 +109,7 @@ func reportFixture(headline, tech, finance, dashboard int) string {
 }
 
 func TestNormalizeDailyReportContentRejectsOverBudget(t *testing.T) {
-	raw := reportFixture(3, 10, 10, 2) // 23 body items, dashboard excluded
+	raw := reportFixture(6, 15, 14, 2) // 35 body items (> 30), dashboard excluded
 
 	_, err := normalizeDailyReportContent(raw, "2026-06-12")
 	if !errors.Is(err, errDailyReportOverBudget) {
@@ -118,7 +118,7 @@ func TestNormalizeDailyReportContentRejectsOverBudget(t *testing.T) {
 }
 
 func TestNormalizeDailyReportContentOverBudgetTrimsLowestScores(t *testing.T) {
-	raw := reportFixture(5, 12, 10, 2) // 27 body items
+	raw := reportFixture(6, 18, 12, 2) // 36 body items
 
 	normalized, err := normalizeDailyReportContentOverBudget(raw, "2026-06-12")
 	if err != nil {
@@ -132,18 +132,18 @@ func TestNormalizeDailyReportContentOverBudgetTrimsLowestScores(t *testing.T) {
 	if got := countDailyReportItems(payload.Sections); got != maxDailyReportItems {
 		t.Fatalf("body items = %d, want %d", got, maxDailyReportItems)
 	}
-	if got := len(payload.Sections["headline"].Items); got != 5 {
-		t.Fatalf("headline items = %d, want 5 (headline is protected)", got)
+	if got := len(payload.Sections["headline"].Items); got != 6 {
+		t.Fatalf("headline items = %d, want 6 (headline is protected)", got)
 	}
 	if got := len(payload.Sections["dashboard"].Items); got != 2 {
 		t.Fatalf("dashboard items = %d, want 2 (never trimmed)", got)
 	}
-	// Only the lowest-scored section is cut: 12 tech + 5 headline + 3 finance.
-	if got := len(payload.Sections["tech_ai"].Items); got != 12 {
-		t.Fatalf("tech_ai items = %d, want 12", got)
+	// Only the lowest-scored section is cut: 18 tech + 6 headline + 6 finance = 30.
+	if got := len(payload.Sections["tech_ai"].Items); got != 18 {
+		t.Fatalf("tech_ai items = %d, want 18", got)
 	}
-	if got := len(payload.Sections["finance"].Items); got != 3 {
-		t.Fatalf("finance items = %d, want 3", got)
+	if got := len(payload.Sections["finance"].Items); got != 6 {
+		t.Fatalf("finance items = %d, want 6", got)
 	}
 }
 

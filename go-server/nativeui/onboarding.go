@@ -178,12 +178,13 @@ func (a *App) onboardingExtension(c *ui.Context) {
 func (a *App) onboardingConnection(c *ui.Context) {
 	hint(c, tr("The extension connects to ws://localhost:%d/ws_browser. If that port is taken, the app picks the next free one and shows it below.", a.port()))
 	t := c.Theme()
-	connected := a.health.BrowserConnected || len(a.browsers) > 0
+	online := a.onlineBrowserCount()
+	connected := a.browserConnected()
 	color, label := t.Danger, tr("Not connected")
 	if connected {
-		color, label = t.Success, trn(len(a.browsers), "Connected to %d browser", "Connected to %d browsers")
-		label = fmt.Sprintf(label, len(a.browsers))
-		if len(a.browsers) == 0 {
+		color, label = t.Success, trn(online, "Connected to %d browser", "Connected to %d browsers")
+		label = fmt.Sprintf(label, online)
+		if online == 0 {
 			label = tr("Extension connected")
 		}
 	}

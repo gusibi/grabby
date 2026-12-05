@@ -18,6 +18,7 @@ import (
 	"github.com/firebase/genkit/go/plugins/ollama"
 	"go.uber.org/zap"
 
+	appcur "go-server/internal/application/curation"
 	domainai "go-server/internal/domain/ai"
 	"go-server/internal/domain/item"
 	"go-server/internal/infrastructure/llm"
@@ -26,12 +27,13 @@ import (
 
 // AIAnalysisResult is the structured output format requested from LLM.
 type AIAnalysisResult struct {
-	Category     string   `json:"category"`
-	Subcategory  string   `json:"subcategory"`
-	QualityScore int      `json:"quality_score"`
-	Summary      string   `json:"summary"`
-	Comment      string   `json:"comment"`
-	Tags         []string `json:"tags"`
+	Category       string   `json:"category"`
+	Subcategory    string   `json:"subcategory"`
+	QualityScore   int      `json:"quality_score"`
+	RelevanceScore int      `json:"relevance_score"`
+	Summary        string   `json:"summary"`
+	Comment        string   `json:"comment"`
+	Tags           []string `json:"tags"`
 }
 
 // profileClient holds an initialized client for a single profile.
@@ -513,6 +515,24 @@ func (e *AIEngine) AnalyzeItem(itemID int64) error {
 		return fmt.Errorf("scraped item not found: %d", itemID)
 	}
 
+	var ruleFlags []string
+	ruleBoost := 0
+	if rules, rErr := e.db.ListCurationRules(); rErr == nil && len(rules) > 0 {
+		eval := appcur.EvaluateRules(rules, *scrapedItem)
+		if len(eval.AddedTags) > 0 {
+			merged := appcur.MergeTags(scrapedItem.Tags, eval.AddedTags)
+			_ = e.db.UpdateItemTags(scrapedItem.ID, merged)
+			scrapedItem.Tags = merged
+		}
+		if eval.Muted {
+			_ = e.db.SetItemMuted(scrapedItem.ID, true)
+			e.logger.Info("Item muted by curation rule, skipping AI analysis", zap.Int64("item_id", scrapedItem.ID))
+			return nil
+		}
+		ruleFlags = eval.Flags
+		ruleBoost = eval.Boost
+	}
+
 	prompt := e.buildPrompt(settings, scrapedItem)
 
 	// Try up to N slots (N = enabled profiles × their models). A time budget
@@ -561,15 +581,31 @@ func (e *AIEngine) AnalyzeItem(itemID int64) error {
 			return fmt.Errorf("failed to parse AI response as JSON (profile: %s, model: %s): %w\nRaw: %s", sel.Profile.Name, sel.Model, err, rawJSON)
 		}
 
+		relScore := result.RelevanceScore
+		if relScore <= 0 {
+			relScore = result.QualityScore
+		}
+		if ruleBoost != 0 {
+			relScore += ruleBoost
+			if relScore > 10 {
+				relScore = 10
+			}
+			if relScore < 1 {
+				relScore = 1
+			}
+		}
+
 		a := domainai.AIAnalysis{
-			ItemID:        scrapedItem.ID,
-			AICategory:    result.Category,
-			AISubcategory: result.Subcategory,
-			QualityScore:  result.QualityScore,
-			AISummary:     result.Summary,
-			AIComment:     result.Comment,
-			AITags:        strings.Join(result.Tags, ","),
-			ModelUsed:     sel.Model,
+			ItemID:         scrapedItem.ID,
+			AICategory:     result.Category,
+			AISubcategory:  result.Subcategory,
+			QualityScore:   result.QualityScore,
+			RelevanceScore: relScore,
+			RuleFlags:      strings.Join(ruleFlags, ","),
+			AISummary:      result.Summary,
+			AIComment:      result.Comment,
+			AITags:         strings.Join(result.Tags, ","),
+			ModelUsed:      sel.Model,
 		}
 
 		if err := e.db.InsertAIAnalysis(a); err != nil {
@@ -789,5 +825,103 @@ func (e *AIEngine) buildPrompt(settings domainai.AISettings, scrapedItem *item.S
 	prompt = strings.ReplaceAll(prompt, "{{.OriginSource}}", scrapedItem.OriginSource)
 	prompt = strings.ReplaceAll(prompt, "{{.Summary}}", summary)
 	prompt = strings.ReplaceAll(prompt, "{{.Content}}", content)
+	if ctxBlock := e.buildPersonalizationContext(); ctxBlock != "" {
+		prompt += "\n\n" + ctxBlock
+	}
 	return prompt
+}
+
+// CompleteForPlugin executes a single LLM prompt on behalf of a sandboxed JS
+// plugin using the configured AI profiles (with failover and usage tracking),
+// never exposing any API keys to the plugin.
+func (e *AIEngine) CompleteForPlugin(ctx context.Context, prompt string, jsonSchema *json.RawMessage) (string, string, error) {
+	e.mu.RLock()
+	settings := e.settings
+	selector := e.selector
+	clients := e.clients
+	e.mu.RUnlock()
+
+	if !settings.Enabled {
+		return "", "", fmt.Errorf("AI engine is disabled")
+	}
+	if selector == nil || selector.EnabledCount() == 0 {
+		return "", "", fmt.Errorf("no enabled AI profiles available")
+	}
+
+	maxAttempts := selector.EnabledCount()
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		sel := selector.Next()
+		if sel == nil {
+			break
+		}
+		pc, ok := clients[sel.Profile.ID]
+		if !ok {
+			selector.MarkUnhealthy(sel.Key())
+			continue
+		}
+		text, err := e.callProfileWithUsage(ctx, pc, sel.Model, prompt, "plugin", jsonSchema)
+		if err != nil {
+			lastErr = err
+			selector.MarkUnhealthy(sel.Key())
+			continue
+		}
+		selector.MarkHealthy(sel.Key())
+		return text, sel.Model, nil
+	}
+	if lastErr != nil {
+		return "", "", lastErr
+	}
+	return "", "", fmt.Errorf("all enabled AI profiles failed")
+}
+
+// buildPersonalizationContext compiles the user's interest profile and recent
+// feedback into a concise editorial brief injected into analysis & daily prompts.
+func (e *AIEngine) buildPersonalizationContext() string {
+	if e.db == nil {
+		return ""
+	}
+	profile, _ := e.db.GetUserInterestProfile()
+	feedbacks, _ := e.db.ListRecentFeedback(12)
+
+	var lines []string
+	if len(profile.FocusTopics) > 0 {
+		lines = append(lines, "- 长期关注领域："+strings.Join(profile.FocusTopics, "、"))
+	}
+	if len(profile.TrackingEvents) > 0 {
+		lines = append(lines, "- 近期重点追踪："+strings.Join(profile.TrackingEvents, "、"))
+	}
+	if len(profile.MutedTopics) > 0 {
+		lines = append(lines, "- 明确不想看/低优先级："+strings.Join(profile.MutedTopics, "、"))
+	}
+	if strings.TrimSpace(profile.DailyPreference) != "" {
+		lines = append(lines, "- 阅读偏好："+strings.TrimSpace(profile.DailyPreference))
+	}
+
+	var liked, disliked []string
+	for _, fb := range feedbacks {
+		label := strings.TrimSpace(fb.ItemTitle)
+		if label == "" {
+			label = strings.TrimSpace(fb.TargetValue)
+		}
+		if label == "" {
+			continue
+		}
+		if fb.Action == "like" && len(liked) < 5 {
+			liked = append(liked, label)
+		} else if (fb.Action == "dislike" || fb.Action == "mute_keyword") && len(disliked) < 5 {
+			disliked = append(disliked, label)
+		}
+	}
+	if len(liked) > 0 {
+		lines = append(lines, "- 近期用户点赞喜欢的内容："+strings.Join(liked, "；"))
+	}
+	if len(disliked) > 0 {
+		lines = append(lines, "- 近期用户踩/不感兴趣的内容："+strings.Join(disliked, "；"))
+	}
+
+	if len(lines) == 0 {
+		return ""
+	}
+	return "【读者个人兴趣画像与偏好（请据此额外输出 relevance_score 1-10 整数，并在 comment 中说明与读者的关系）】：\n" + strings.Join(lines, "\n")
 }

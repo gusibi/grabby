@@ -12,8 +12,10 @@ type AIAnalysis struct {
 	ItemID        int64     `json:"item_id"`
 	AICategory    string    `json:"ai_category"`
 	AISubcategory string    `json:"ai_subcategory"`
-	QualityScore  int       `json:"quality_score"`
-	AISummary     string    `json:"ai_summary"`
+	QualityScore   int       `json:"quality_score"`
+	RelevanceScore int       `json:"relevance_score,omitempty"`
+	RuleFlags      string    `json:"rule_flags,omitempty"`
+	AISummary      string    `json:"ai_summary"`
 	AIComment     string    `json:"ai_comment"`
 	AITags        string    `json:"ai_tags"` // comma-separated tags
 	ModelUsed     string    `json:"model_used"`
@@ -22,16 +24,25 @@ type AIAnalysis struct {
 
 // AIDailyReport represents the generated daily report.
 type AIDailyReport struct {
-	ID                int64     `json:"id"`
-	ReportDate        string    `json:"report_date"` // YYYY-MM-DD
-	ReportType        string    `json:"report_type"` // "morning", "evening", "daily"
-	Title             string    `json:"title"`
-	Content           string    `json:"content"` // Markdown
-	TotalItems        int       `json:"total_items"`
-	QualityItems      int       `json:"quality_items"`
-	CategoriesSummary string    `json:"categories_summary"` // JSON string of category counts
-	ModelUsed         string    `json:"model_used"`
-	GeneratedAt       time.Time `json:"generated_at"`
+	ID                int64      `json:"id"`
+	ReportDate        string     `json:"report_date"` // YYYY-MM-DD
+	ReportType        string     `json:"report_type"` // "morning", "evening", "daily"
+	Title             string     `json:"title"`
+	Content           string     `json:"content"` // Markdown or structured JSON
+	TotalItems        int        `json:"total_items"`
+	QualityItems      int        `json:"quality_items"`
+	CategoriesSummary string     `json:"categories_summary"` // JSON string of category counts
+	ModelUsed         string     `json:"model_used"`
+	GeneratedAt       time.Time  `json:"generated_at"`
+	PodcastScript     string     `json:"podcast_script,omitempty"`
+	AudioPath         string     `json:"audio_path,omitempty"`
+	AudioURL          string     `json:"audio_url,omitempty"`
+	AudioBytes        int64      `json:"audio_bytes,omitempty"`
+	AudioDuration     int        `json:"audio_duration,omitempty"` // seconds
+	TTSProvider       string     `json:"tts_provider,omitempty"`
+	TTSVoice          string     `json:"tts_voice,omitempty"`
+	R2ReportURL       string     `json:"r2_report_url,omitempty"`
+	PublishedAt       *time.Time `json:"published_at,omitempty"`
 }
 
 // AICategoryStat represents statistics for an AI category.
@@ -76,6 +87,29 @@ type AISettings struct {
 	ASRAPIKey       string `json:"asr_api_key"`       // API key for cloud transcription
 	ASRModel        string `json:"asr_model"`         // e.g. whisper-large-v3-turbo
 	ASRLocalCommand string `json:"asr_local_command"` // optional override for local CLI
+
+	// TTS (Text-to-Speech) & Daily Podcast settings
+	TTSEnabled     bool   `json:"tts_enabled"`      // auto-generate podcast audio after daily digest
+	TTSProvider    string `json:"tts_provider"`     // "auto" | "xiaomi" | "edge" | "openai" | "custom"
+	TTSBaseURL     string `json:"tts_base_url"`     // e.g. https://api.xiaomimimo.com/v1
+	TTSAPIKey      string `json:"tts_api_key"`      // API key for xiaomi / openai / custom
+	TTSModel       string `json:"tts_model"`        // e.g. mimo-v2.5-tts
+	TTSVoice       string `json:"tts_voice"`        // e.g. mimo_default or zh-CN-XiaoxiaoNeural
+	TTSStylePrompt string `json:"tts_style_prompt"` // optional natural-language style prompt (Xiaomi MiMo)
+
+	// Cloudflare R2 & Podcast Publishing settings
+	R2Enabled          bool   `json:"r2_enabled"`
+	R2AccountID        string `json:"r2_account_id"`
+	R2AccessKeyID      string `json:"r2_access_key_id"`
+	R2SecretAccessKey  string `json:"r2_secret_access_key"`
+	R2BucketName       string `json:"r2_bucket_name"`
+	R2PublicBaseURL    string `json:"r2_public_base_url"` // e.g. https://assets.yourdomain.com
+	R2Prefix           string `json:"r2_prefix"`          // optional object key prefix
+	PodcastTitle       string `json:"podcast_title"`
+	PodcastDescription string `json:"podcast_description"`
+	PodcastAuthor      string `json:"podcast_author"`
+	PodcastSiteURL     string `json:"podcast_site_url"`
+	PodcastCoverURL    string `json:"podcast_cover_url"`
 }
 
 // AIProviderProfile stores one selectable AI provider connection profile.
@@ -342,6 +376,72 @@ func NormalizeAISettings(settings AISettings) AISettings {
 			settings.ASRModel = "whisper-1"
 		}
 	}
+
+	// TTS normalization: prioritize Xiaomi MiMo when configured, default to Edge API
+	settings.TTSProvider = strings.ToLower(strings.TrimSpace(settings.TTSProvider))
+	switch settings.TTSProvider {
+	case "auto", "xiaomi", "edge", "openai", "custom":
+	default:
+		settings.TTSProvider = "auto"
+	}
+	settings.TTSBaseURL = strings.TrimRight(strings.TrimSpace(settings.TTSBaseURL), "/")
+	settings.TTSAPIKey = strings.TrimSpace(settings.TTSAPIKey)
+	settings.TTSModel = strings.TrimSpace(settings.TTSModel)
+	settings.TTSVoice = strings.TrimSpace(settings.TTSVoice)
+	settings.TTSStylePrompt = strings.TrimSpace(settings.TTSStylePrompt)
+
+	switch settings.TTSProvider {
+	case "auto", "xiaomi":
+		if settings.TTSBaseURL == "" {
+			settings.TTSBaseURL = "https://api.xiaomimimo.com/v1"
+		}
+		if settings.TTSModel == "" {
+			settings.TTSModel = "mimo-v2.5-tts"
+		}
+		if settings.TTSVoice == "" {
+			if settings.TTSProvider == "xiaomi" || settings.TTSAPIKey != "" {
+				settings.TTSVoice = "mimo_default"
+			} else {
+				settings.TTSVoice = "zh-CN-XiaoxiaoNeural"
+			}
+		}
+	case "edge":
+		if settings.TTSVoice == "" {
+			settings.TTSVoice = "zh-CN-XiaoxiaoNeural"
+		}
+	case "openai":
+		if settings.TTSBaseURL == "" {
+			settings.TTSBaseURL = "https://api.openai.com/v1"
+		}
+		if settings.TTSModel == "" {
+			settings.TTSModel = "tts-1"
+		}
+		if settings.TTSVoice == "" {
+			settings.TTSVoice = "alloy"
+		}
+	}
+
+	// Cloudflare R2 & Podcast metadata normalization
+	settings.R2AccountID = strings.TrimSpace(settings.R2AccountID)
+	settings.R2AccessKeyID = strings.TrimSpace(settings.R2AccessKeyID)
+	settings.R2SecretAccessKey = strings.TrimSpace(settings.R2SecretAccessKey)
+	settings.R2BucketName = strings.TrimSpace(settings.R2BucketName)
+	settings.R2PublicBaseURL = strings.TrimRight(strings.TrimSpace(settings.R2PublicBaseURL), "/")
+	settings.R2Prefix = strings.Trim(strings.TrimSpace(settings.R2Prefix), "/")
+	settings.PodcastTitle = strings.TrimSpace(settings.PodcastTitle)
+	if settings.PodcastTitle == "" {
+		settings.PodcastTitle = "Grabby News 每日播客"
+	}
+	settings.PodcastDescription = strings.TrimSpace(settings.PodcastDescription)
+	if settings.PodcastDescription == "" {
+		settings.PodcastDescription = "由 Grabby AI 自动筛选、整理与播报的每日精选资讯日报与音频播客。"
+	}
+	settings.PodcastAuthor = strings.TrimSpace(settings.PodcastAuthor)
+	if settings.PodcastAuthor == "" {
+		settings.PodcastAuthor = "Grabby AI"
+	}
+	settings.PodcastSiteURL = strings.TrimRight(strings.TrimSpace(settings.PodcastSiteURL), "/")
+	settings.PodcastCoverURL = strings.TrimSpace(settings.PodcastCoverURL)
 
 	return settings
 }

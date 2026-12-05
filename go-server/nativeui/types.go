@@ -31,8 +31,10 @@ type Item struct {
 
 	AICategory    string     `json:"ai_category"`
 	AISubcategory string     `json:"ai_subcategory"`
-	QualityScore  int        `json:"quality_score"`
-	AISummary     string     `json:"ai_summary"`
+	QualityScore   int        `json:"quality_score"`
+	RelevanceScore int        `json:"relevance_score"`
+	RuleFlags      string     `json:"rule_flags"`
+	AISummary      string     `json:"ai_summary"`
 	AIComment     string     `json:"ai_comment"`
 	AITags        string     `json:"ai_tags"`
 	AIModelUsed   string     `json:"ai_model_used"`
@@ -117,6 +119,34 @@ type Health struct {
 	Timestamp        time.Time `json:"timestamp"`
 }
 
+type ProviderFieldOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+type ProviderFieldSpec struct {
+	Key         string                `json:"key"`
+	Label       string                `json:"label"`
+	Type        string                `json:"type"` // string, int, bool, select
+	Required    bool                  `json:"required,omitempty"`
+	Default     any                   `json:"default,omitempty"`
+	Options     []ProviderFieldOption `json:"options,omitempty"`
+	Placeholder string                `json:"placeholder,omitempty"`
+	HelpText    string                `json:"help_text,omitempty"`
+	Advanced    bool                  `json:"advanced,omitempty"`
+}
+
+type ProviderDescriptor struct {
+	Type            string              `json:"type"`
+	Name            string              `json:"name"`
+	Description     string              `json:"description,omitempty"`
+	RequiresBrowser bool                `json:"requires_browser"`
+	DefaultCategory string              `json:"default_category,omitempty"`
+	URLRequired     bool                `json:"url_required"`
+	URLPlaceholder  string              `json:"url_placeholder,omitempty"`
+	ConfigSchema    []ProviderFieldSpec `json:"config_schema,omitempty"`
+}
+
 type SourceCount struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
@@ -154,9 +184,12 @@ type Source struct {
 	Enabled         int        `json:"enabled"`
 	DefaultCategory string     `json:"default_category"`
 	Config          string     `json:"config"`
-	LastFetchAt     *time.Time `json:"last_fetch_at"`
-	LastFetchStatus *string    `json:"last_fetch_status"`
-	Category        string     `json:"category"`
+	LastFetchAt         *time.Time `json:"last_fetch_at"`
+	LastFetchStatus     *string    `json:"last_fetch_status"`
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	HealthState         string     `json:"health_state"`
+	HealthMessage       string     `json:"health_message"`
+	Category            string     `json:"category"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 }
@@ -257,6 +290,14 @@ type DailyReport struct {
 	ModelUsed      string `json:"model_used"`
 	GeneratedAt    string `json:"generated_at"`
 	CategoriesJSON string `json:"categories_summary"`
+	PodcastScript  string `json:"podcast_script"`
+	AudioPath      string `json:"audio_path"`
+	AudioURL       string `json:"audio_url"`
+	AudioBytes     int64  `json:"audio_bytes"`
+	AudioDuration  int    `json:"audio_duration"`
+	TTSProvider    string `json:"tts_provider"`
+	TTSVoice       string `json:"tts_voice"`
+	R2ReportURL    string `json:"r2_report_url"`
 }
 
 type ReportListItem struct {
@@ -317,6 +358,27 @@ type AISettings struct {
 	ASRAPIKey       string `json:"asr_api_key"`
 	ASRModel        string `json:"asr_model"`
 	ASRLocalCommand string `json:"asr_local_command"`
+
+	TTSEnabled     bool   `json:"tts_enabled"`
+	TTSProvider    string `json:"tts_provider"`
+	TTSBaseURL     string `json:"tts_base_url"`
+	TTSAPIKey      string `json:"tts_api_key"`
+	TTSModel       string `json:"tts_model"`
+	TTSVoice       string `json:"tts_voice"`
+	TTSStylePrompt string `json:"tts_style_prompt"`
+
+	R2Enabled          bool   `json:"r2_enabled"`
+	R2AccountID        string `json:"r2_account_id"`
+	R2AccessKeyID      string `json:"r2_access_key_id"`
+	R2SecretAccessKey  string `json:"r2_secret_access_key"`
+	R2BucketName       string `json:"r2_bucket_name"`
+	R2PublicBaseURL    string `json:"r2_public_base_url"`
+	R2Prefix           string `json:"r2_prefix"`
+	PodcastTitle       string `json:"podcast_title"`
+	PodcastDescription string `json:"podcast_description"`
+	PodcastAuthor      string `json:"podcast_author"`
+	PodcastSiteURL     string `json:"podcast_site_url"`
+	PodcastCoverURL    string `json:"podcast_cover_url"`
 }
 
 type AISettingsEnvelope struct {
@@ -442,4 +504,81 @@ func (p ProviderProfile) EffectiveModels() []string {
 		return []string{p.Model}
 	}
 	return nil
+}
+
+type CustomFeedFilter struct {
+	Mode           string   `json:"mode,omitempty"`
+	Query          string   `json:"q,omitempty"`
+	SourceID       string   `json:"source_id,omitempty"`
+	SourceCategory string   `json:"source_category,omitempty"`
+	AICategory     string   `json:"ai_category,omitempty"`
+	ContentType    string   `json:"content_type,omitempty"`
+	ScoreMin       int      `json:"score_min,omitempty"`
+	OnlyToday      bool     `json:"only_today,omitempty"`
+	Cluster        bool     `json:"cluster,omitempty"`
+}
+
+type CustomFeed struct {
+	ID        string           `json:"id"`
+	Name      string           `json:"name"`
+	Icon      string           `json:"icon,omitempty"`
+	Filter    CustomFeedFilter `json:"filter"`
+	SortOrder int              `json:"sort_order"`
+}
+
+type CurationRule struct {
+	ID          int64  `json:"id"`
+	Name        string `json:"name"`
+	Enabled     bool   `json:"enabled"`
+	Priority    int    `json:"priority"`
+	MatchType   string `json:"match_type"`
+	MatchValue  string `json:"match_value"`
+	Action      string `json:"action"`
+	ActionValue string `json:"action_value,omitempty"`
+}
+
+type UserInterestProfile struct {
+	FocusTopics     []string `json:"focus_topics"`
+	TrackingEvents  []string `json:"tracking_events"`
+	MutedTopics     []string `json:"muted_topics"`
+	DailyPreference string   `json:"daily_preference"`
+}
+
+type StoryCluster struct {
+	Primary Item   `json:"primary"`
+	Related []Item `json:"related,omitempty"`
+}
+
+type PluginManifest struct {
+	Type            string              `json:"type"`
+	Name            string              `json:"name"`
+	Version         string              `json:"version,omitempty"`
+	Author          string              `json:"author,omitempty"`
+	Description     string              `json:"description,omitempty"`
+	RequiresBrowser bool                `json:"requires_browser"`
+	DefaultCategory string              `json:"default_category,omitempty"`
+	Permissions     []string            `json:"permissions,omitempty"`
+	ConfigSchema    []ProviderFieldSpec `json:"config_schema,omitempty"`
+}
+
+type PluginInfo struct {
+	Type      string         `json:"type"`
+	FileName  string         `json:"file_name"`
+	Enabled   bool           `json:"enabled"`
+	Manifest  PluginManifest `json:"manifest"`
+	LoadError string         `json:"load_error,omitempty"`
+	UpdatedAt time.Time      `json:"updated_at"`
+}
+
+type PluginListResponse struct {
+	Plugins        []PluginInfo `json:"plugins"`
+	PluginsDir     string       `json:"plugins_dir"`
+	SampleTemplate string       `json:"sample_template"`
+}
+
+type PluginDryRunResult struct {
+	Items      []Item   `json:"items"`
+	Logs       []string `json:"logs"`
+	DurationMs int64    `json:"duration_ms"`
+	Error      string   `json:"error,omitempty"`
 }

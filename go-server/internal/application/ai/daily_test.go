@@ -57,8 +57,8 @@ func TestSelectDailyCandidatesCapsPerCategory(t *testing.T) {
 	}
 
 	candidates := selectDailyCandidates(items)
-	if len(candidates) != 20 {
-		t.Fatalf("candidates = %d, want 20; counts=%v", len(candidates), dailyCategoryCounts(candidates))
+	if len(candidates) != dailyCandidatePerCategory+8 {
+		t.Fatalf("candidates = %d, want %d; counts=%v", len(candidates), dailyCandidatePerCategory+8, dailyCategoryCounts(candidates))
 	}
 	counts := dailyCategoryCounts(candidates)
 	if counts["科技"] != dailyCandidatePerCategory {
@@ -76,7 +76,7 @@ func TestDefaultDailyPromptMatchesStoredDefault(t *testing.T) {
 	if strings.Contains(DefaultDailyPrompt, "12 条到 20 条") {
 		t.Fatal("default daily prompt still carries the old padding rule")
 	}
-	if !strings.Contains(DefaultDailyPrompt, "不能错过") || !strings.Contains(DefaultDailyPrompt, "上限 20 条") {
+	if !strings.Contains(DefaultDailyPrompt, "不能错过") || !strings.Contains(DefaultDailyPrompt, "上限 30 条") {
 		t.Fatal("default daily prompt is missing the curation and hard-cap instructions")
 	}
 }

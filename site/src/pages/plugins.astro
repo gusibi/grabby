@@ -1,0 +1,338 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+
+const quickStartCode = `export const manifest = {
+  type: "v2ex_hot",
+  name: "V2EX 热门主题",
+  version: "1.0.0",
+  author: "Grabby",
+  description: "抓取 V2EX 热门主题，支持按回复数过滤",
+  requires_browser: false,
+  default_category: "discussion",
+  url_required: false,
+  permissions: ["domain:www.v2ex.com"],
+  config_schema: [
+    { key: "min_replies", label: "最少回复数", type: "int", default: 10, placeholder: "10" }
+  ]
+};
+
+export function fetch(ctx) {
+  const minReplies = Number(ctx.config.min_replies || 0);
+  const res = grabby.http.get("https://www.v2ex.com/api/topics/hot.json");
+  if (!res.ok) throw new Error("HTTP " + res.status);
+
+  const topics = JSON.parse(res.body);
+  const items = [];
+  for (const t of topics) {
+    if ((t.replies || 0) < minReplies) continue;
+    if (grabby.store.hasItem(t.url)) continue;
+    items.push({
+      title: t.title,
+      url: t.url,
+      origin_source: "V2EX · " + (t.node?.title || "热门"),
+      summary: (t.content || "").slice(0, 220),
+      content: t.content || t.title,
+      published_at: t.created
+    });
+  }
+  return { items };
+}`;
+
+const browserAICode = `export const manifest = {
+  type: "member_digest_demo",
+  name: "登录态页面 + AI/ASR 示例",
+  version: "1.0.0",
+  description: "使用真实浏览器登录态抓网页，结合 AI 提取结构化内容与语音转写",
+  requires_browser: true,
+  default_category: "article",
+  url_required: true,
+  url_placeholder: "https://example.com/member-feed",
+  permissions: [
+    "domain:example.com",
+    "browser:extract",
+    "ai",
+    "asr",
+    "tts"
+  ]
+};
+
+export function fetch(ctx) {
+  if (!grabby.browser.isConnected()) {
+    return { items: [], health: { state: "error", message: "请先连接 Chrome 扩展" } };
+  }
+
+  // 1. 通过真实浏览器带登录态提取正文
+  const page = grabby.browser.extract(ctx.source.url);
+
+  // 2. 调用宿主 AI 提炼结构化 JSON（插件不接触任何 API Key）
+  const parsed = grabby.ai.extractJSON(
+    "从以下页面内容提取 1-5 条重要动态，返回 JSON 数组 [{title, summary}]:\\n" + page.markdown
+  );
+
+  // 3. 可选：如果页面有音视频链接且配置了 ASR，可转写为文字
+  // const tr = grabby.asr.isAvailable() ? grabby.asr.transcribe(audioUrl) : null;
+
+  // 4. 可选：合成语音简报（返回受管 audio_url）
+  // const audio = grabby.tts.synthesize("今日要点：" + parsed[0].summary);
+
+  return {
+    items: (Array.isArray(parsed) ? parsed : []).map((row, idx) => ({
+      title: row.title,
+      url: ctx.source.url + "#item-" + idx,
+      summary: row.summary,
+      content: row.summary
+    }))
+  };
+}`;
+
+const manifestReturnCode = `return {
+  items: [
+    {
+      title: "条目标题（必填）",
+      url: "https://example.com/post/1",     // 必填，用作全局去重键
+      origin_source: "来源名称",              // 可选，默认使用订阅源名称
+      summary: "简短摘要",                   // 可选，留空自动截取正文
+      content: "完整 Markdown 正文",          // 可选，进入沉浸阅读与 AI 分析
+      category: "article",                   // 可选，默认使用 manifest.default_category
+      published_at: "2026-12-05T08:00:00Z",  // 可选，支持 RFC3339 或 Unix 秒/毫秒
+      metadata: { author: "alice", score: 42 }
+    }
+  ],
+  // 可选：向「今天」页上报健康状态（如登录态过期）
+  health: {
+    state: "auth_expired", // "ok" | "warning" | "auth_expired" | "error"
+    message: "请在 Chrome 中重新登录目标网站"
+  }
+};`;
+---
+
+<BaseLayout
+  page="plugins"
+  title="Grabby 插件开发文档 — 自定义 JS 数据源 SDK"
+  description="使用 Grabby 内置 JS 引擎编写单文件数据源插件：调用真实浏览器登录态、HTTP、HTML/RSS 解析、AI、语音转文字（ASR）与文字转语音（TTS）。"
+>
+  <main class="pt-32 pb-24">
+    <div class="max-w-3xl mx-auto px-8">
+      <!-- Header -->
+      <div class="mb-14 fade-in">
+        <span class="inline-block font-mono text-xs uppercase tracking-[0.15em] text-accent mb-4 px-3 py-1.5 bg-accent/10 rounded">Plugin SDK</span>
+        <h1 class="font-mono font-semibold text-4xl sm:text-5xl mb-4">JS 数据源插件开发</h1>
+        <p class="text-lg text-mute dark:text-[#888]">
+          无需重新编译 Grabby，只需编写一个单文件 <code class="font-mono text-accent">.js</code> 插件，即可接入任意网站、API 或登录态平台，并复用内置浏览器扩展、AI、ASR 与 TTS 能力。
+        </p>
+      </div>
+
+      <!-- TOC -->
+      <nav class="mb-14 p-5 rounded-xl border border-bord-light dark:border-[#222] bg-surf-light/50 dark:bg-[#141414]">
+        <div class="font-mono text-xs uppercase tracking-wider text-mute dark:text-[#888] mb-3">目录</div>
+        <ul class="grid sm:grid-cols-2 gap-2 font-mono text-sm">
+          <li><a href="#quickstart" class="hover:text-accent transition-colors">1. 快速开始与安装</a></li>
+          <li><a href="#manifest" class="hover:text-accent transition-colors">2. Manifest 与动态表单</a></li>
+          <li><a href="#permissions" class="hover:text-accent transition-colors">3. 权限与安全配额</a></li>
+          <li><a href="#sdk-browser" class="hover:text-accent transition-colors">4. grabby.browser 浏览器能力</a></li>
+          <li><a href="#sdk-http-parse" class="hover:text-accent transition-colors">5. HTTP / 解析 / 状态存储</a></li>
+          <li><a href="#sdk-ai-media" class="hover:text-accent transition-colors">6. AI / ASR / TTS 能力</a></li>
+          <li><a href="#return-format" class="hover:text-accent transition-colors">7. 返回值与健康上报</a></li>
+          <li><a href="#advanced-example" class="hover:text-accent transition-colors">8. 综合示例（登录态 + AI）</a></li>
+        </ul>
+      </nav>
+
+      <!-- 1. Quickstart -->
+      <section id="quickstart" class="mb-16">
+        <h2 class="font-mono text-2xl font-semibold mb-4">1. 快速开始与安装</h2>
+        <p class="text-mute dark:text-[#999] mb-4 leading-relaxed">
+          Grabby 内置了纯 Go 的沙箱 JavaScript 引擎（<code class="font-mono">goja</code>），不依赖 Node.js 或 Python。每个插件都是一个独立的 <code class="font-mono">.js</code> 文件，只需导出 <code class="font-mono">manifest</code> 和 <code class="font-mono">fetch(ctx)</code>。
+        </p>
+        <ol class="list-decimal list-inside space-y-2 text-sm text-mute dark:text-[#aaa] mb-6">
+          <li>打开桌面端 <strong>设置 → 数据源插件</strong>，点击「新建 JS 插件」粘贴代码，或直接将 <code class="font-mono">.js</code> 文件放入插件目录后点击「重新扫描目录」。</li>
+          <li>点击「试运行」可立即在沙箱中预览返回的条目与日志（不会写入正式内容库）。</li>
+          <li>启用插件后，该插件会自动出现在 <strong>RSS 源 → 添加数据源</strong> 的类型下拉框中，并根据 <code class="font-mono">config_schema</code> 自动渲染配置表单。</li>
+        </ol>
+        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{quickStartCode}</code></pre>
+      </section>
+
+      <!-- 2. Manifest -->
+      <section id="manifest" class="mb-16">
+        <h2 class="font-mono text-2xl font-semibold mb-4">2. Manifest 与动态表单（config_schema）</h2>
+        <p class="text-mute dark:text-[#999] mb-4">
+          <code class="font-mono">manifest</code> 用于向 Grabby 声明插件元信息、所需权限与订阅源配置项：
+        </p>
+        <div class="overflow-x-auto rounded-xl border border-bord-light dark:border-[#222] mb-6">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-surf-light dark:bg-[#161616] font-mono text-xs text-mute dark:text-[#888]">
+              <tr>
+                <th class="p-3">字段</th>
+                <th class="p-3">类型</th>
+                <th class="p-3">说明</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-bord-light dark:divide-[#222] text-mute dark:text-[#aaa]">
+              <tr><td class="p-3 font-mono text-accent">type</td><td class="p-3 font-mono">string</td><td class="p-3">必填，全局唯一标识符（小写字母/下划线），如 <code>v2ex_hot</code></td></tr>
+              <tr><td class="p-3 font-mono text-accent">name</td><td class="p-3 font-mono">string</td><td class="p-3">显示在桌面端类型下拉框和筛选栏的名称</td></tr>
+              <tr><td class="p-3 font-mono text-accent">version</td><td class="p-3 font-mono">string</td><td class="p-3">插件版本号，如 <code>1.0.0</code></td></tr>
+              <tr><td class="p-3 font-mono text-accent">requires_browser</td><td class="p-3 font-mono">boolean</td><td class="p-3">是否依赖已连接的 Chrome 扩展</td></tr>
+              <tr><td class="p-3 font-mono text-accent">url_required</td><td class="p-3 font-mono">boolean</td><td class="p-3">添加订阅源时 URL 是否必填</td></tr>
+              <tr><td class="p-3 font-mono text-accent">default_category</td><td class="p-3 font-mono">string</td><td class="p-3">默认内容类型（如 <code>article</code>、<code>discussion</code>、<code>video</code>、<code>release</code>）</td></tr>
+              <tr><td class="p-3 font-mono text-accent">permissions</td><td class="p-3 font-mono">string[]</td><td class="p-3">声明所需权限（未声明的能力调用将被运行时拒绝）</td></tr>
+              <tr><td class="p-3 font-mono text-accent">config_schema</td><td class="p-3 font-mono">FieldSpec[]</td><td class="p-3">动态表单字段，支持 <code>string</code> / <code>int</code> / <code>bool</code> / <code>select</code>，值通过 <code>ctx.config</code> 读取</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 3. Permissions -->
+      <section id="permissions" class="mb-16">
+        <h2 class="font-mono text-2xl font-semibold mb-4">3. 权限与安全配额</h2>
+        <p class="text-mute dark:text-[#999] mb-4 leading-relaxed">
+          插件运行在隔离沙箱内，<strong>无法访问本地文件系统、系统命令、环境变量、SQLite 数据库或用户的任何 API Key</strong>。所有外部能力均需在 <code class="font-mono">manifest.permissions</code> 中显式声明：
+        </p>
+        <div class="overflow-x-auto rounded-xl border border-bord-light dark:border-[#222]">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-surf-light dark:bg-[#161616] font-mono text-xs text-mute dark:text-[#888]">
+              <tr>
+                <th class="p-3">权限标识</th>
+                <th class="p-3">允许调用的 API</th>
+                <th class="p-3">单次运行默认配额</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-bord-light dark:divide-[#222] text-mute dark:text-[#aaa]">
+              <tr><td class="p-3 font-mono text-accent">domain:example.com</td><td class="p-3">允许向该域名及子域名发起 HTTP 或浏览器访问（支持 <code>domain:*</code>）</td><td class="p-3">响应上限 4 MiB</td></tr>
+              <tr><td class="p-3 font-mono text-accent">browser:extract</td><td class="p-3"><code>grabby.browser.extract</code></td><td class="p-3" rowspan="4">浏览器调用合计上限 10 次 / 次抓取</td></tr>
+              <tr><td class="p-3 font-mono text-accent">browser:fetchInPage</td><td class="p-3"><code>grabby.browser.fetchInPage</code></td></tr>
+              <tr><td class="p-3 font-mono text-accent">browser:intercept</td><td class="p-3"><code>grabby.browser.intercept</code></td></tr>
+              <tr><td class="p-3 font-mono text-accent">browser:readPage</td><td class="p-3"><code>grabby.browser.readPage</code>（也可统一声明 <code>browser:*</code>）</td></tr>
+              <tr><td class="p-3 font-mono text-accent">ai</td><td class="p-3"><code>grabby.ai.complete</code> / <code>grabby.ai.extractJSON</code></td><td class="p-3">上限 10 次 / 次抓取</td></tr>
+              <tr><td class="p-3 font-mono text-accent">asr</td><td class="p-3"><code>grabby.asr.transcribe</code></td><td class="p-3">上限 3 个音视频 / 次抓取</td></tr>
+              <tr><td class="p-3 font-mono text-accent">tts</td><td class="p-3"><code>grabby.tts.synthesize</code></td><td class="p-3">上限 3 次、单次 ≤ 5000 字</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. Browser SDK -->
+      <section id="sdk-browser" class="mb-16">
+        <h2 class="font-mono text-2xl font-semibold mb-4">4. grabby.browser — 真实浏览器能力</h2>
+        <p class="text-mute dark:text-[#999] mb-4">
+          复用已连接的 Grabby Chrome 扩展，在真实登录态浏览器中执行只读抓取：
+        </p>
+        <ul class="space-y-4 text-sm text-mute dark:text-[#aaa]">
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.browser.isConnected(browserName?) → boolean</div>
+            <div>检查默认浏览器或指定名称的浏览器是否在线。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.browser.extract(url, opts?) → &#123; url, title, description, markdown, html, author, published, site, image &#125;</div>
+            <div>打开页面并用 Defuddle 提取干净 Markdown 与元数据。<code>opts</code> 支持 <code>browser</code>、<code>visible</code>、<code>timeoutMs</code>。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.browser.fetchInPage(pageURL, apiURL, opts?) → &#123; text, json &#125;</div>
+            <div>先打开 <code>pageURL</code> 建立真实 Cookie/Origin 上下文，再在页面内请求 <code>apiURL</code>（适合绕过服务端 IP 403 的站内 JSON 接口）。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.browser.intercept(url, &#123; urlPatterns, scrollRounds, visible, timeoutMs &#125;) → &#123; url, items &#125;</div>
+            <div>打开 SPA 页面并可选滚动，拦截匹配 <code>urlPatterns</code> 的 XHR/Fetch 响应体。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.browser.readPage(url, &#123; script &#125;) → &#123; url, title, json, text &#125;</div>
+            <div>执行扩展内置白名单只读脚本（如 <code>page.readMeta</code>、<code>page.extractJsonLd</code>、<code>bilibili.initialState</code>、<code>youtube.initialPlayerResponse</code>）。</div>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 5. HTTP, Parse, Store -->
+      <section id="sdk-http-parse" class="mb-16">
+        <h2 class="font-mono text-2xl font-semibold mb-4">5. HTTP、解析与增量存储</h2>
+        <ul class="space-y-4 text-sm text-mute dark:text-[#aaa]">
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.http.get(url, opts?) / post(url, opts?) / request(opts) → &#123; status, ok, body, headers &#125;</div>
+            <div>直接由 Go 宿主发起 HTTP 请求。<code>opts</code> 支持 <code>headers</code>、<code>params</code>、<code>body</code>。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.parse.html(htmlStr) → Node（支持 .select(css) / .first(css) / .text() / .html() / .attr(name)）</div>
+            <div>基于 Go 端 <code>goquery</code> 的 CSS 选择器解析器，弥补纯 JS 沙箱无 DOM 的短板。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.parse.rss(xmlStr) → &#123; title, description, link, items &#125;</div>
+            <div>一键解析任意 RSS / Atom XML。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.store.hasItem(url) / get(key) / set(key, value)</div>
+            <div><code>hasItem</code> 查询 URL 是否已在内容库中（避免重复抓取详情）；<code>get/set</code> 提供按订阅源隔离的持久化 KV，用于保存增量游标 <code>cursor</code> 或 <code>etag</code>。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.log.info(msg) / warn(msg) / error(msg)</div>
+            <div>记录插件日志（同时支持 <code>console.log/warn/error</code>），在试运行面板与服务端日志中可见。</div>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 6. AI, ASR, TTS -->
+      <section id="sdk-ai-media" class="mb-16">
+        <h2 class="font-mono text-2xl font-semibold mb-4">6. AI、语音转文字（ASR）与文字转语音（TTS）</h2>
+        <p class="text-mute dark:text-[#999] mb-4">
+          全部走 Grabby 宿主统一代理，自动使用用户在设置页配置的多模型策略与故障转移，<strong>插件全程不接触 API Key</strong>，调用量自动计入统计：
+        </p>
+        <ul class="space-y-4 text-sm text-mute dark:text-[#aaa]">
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.ai.complete(prompt) → &#123; text, model &#125;</div>
+            <div>调用配置的 LLM 生成文本、摘要或翻译。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.ai.extractJSON(prompt, jsonSchema?) → any</div>
+            <div>要求 LLM 按可选 JSON Schema 返回结构化对象，并自动解析为 JS 对象/数组，最适合清洗非结构化网页。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.asr.isAvailable() / grabby.asr.transcribe(mediaURL, &#123; isPageURL?: boolean &#125;) → &#123; text &#125;</div>
+            <div>将音频直链（<code>isPageURL: false</code>）或视频页 URL（<code>isPageURL: true</code>，自动通过 <code>yt-dlp</code> 提取音频）转写为文字稿。</div>
+          </li>
+          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+            <div class="font-mono text-accent mb-1">grabby.tts.synthesize(text, &#123; voice?, stylePrompt? &#125;) → &#123; audio_url, duration_sec, bytes, provider, voice &#125;</div>
+            <div>将文本合成为 MP3 音频并由 Grabby 托管保存，返回可供阅读器直接播放的 <code>audio_url</code>。</div>
+          </li>
+        </ul>
+      </section>
+
+      <!-- 7. Return Format -->
+      <section id="return-format" class="mb-16">
+        <h2 class="font-mono text-2xl font-semibold mb-4">7. 返回值与源健康上报</h2>
+        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{manifestReturnCode}</code></pre>
+      </section>
+
+      <!-- 8. Advanced Example -->
+      <section id="advanced-example" class="mb-16">
+        <h2 class="font-mono text-2xl font-semibold mb-4">8. 综合示例（登录态浏览器 + AI + ASR/TTS）</h2>
+        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{browserAICode}</code></pre>
+      </section>
+
+      <!-- 9. Official Demo Plugins -->
+      <section id="demo-plugins" class="mb-8">
+        <h2 class="font-mono text-2xl font-semibold mb-4">9. 官方示例插件目录</h2>
+        <p class="text-mute dark:text-[#999] mb-4 leading-relaxed">
+          你可以直接参考或下载仓库里的官方示例插件，复制到 Grabby 插件目录即可使用：
+        </p>
+        <div class="p-5 rounded-xl border border-bord-light dark:border-[#222] bg-surf-light/50 dark:bg-[#141414] space-y-3 text-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="font-mono font-semibold text-accent">plugins/github_issues.js</div>
+              <div class="text-mute dark:text-[#aaa]">监控一个或多个 GitHub 仓库的 Issue 更新（支持状态/标签筛选、过滤 PR、可选 GitHub Token）。</div>
+            </div>
+            <a
+              href="https://github.com/gusibi/grabby/blob/main/plugins/github_issues.js"
+              target="_blank"
+              rel="noopener"
+              class="font-mono text-xs px-3 py-1.5 rounded-lg border border-bord-light dark:border-[#2a2a2a] hover:border-accent hover:text-accent transition-colors"
+            >查看源码 →</a>
+          </div>
+          <div class="pt-2 border-t border-bord-light dark:border-[#222]">
+            <a
+              href="https://github.com/gusibi/grabby/tree/main/plugins"
+              target="_blank"
+              rel="noopener"
+              class="font-mono text-xs text-accent hover:underline"
+            >浏览全部示例插件目录（github.com/gusibi/grabby/tree/main/plugins） →</a>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+</BaseLayout>

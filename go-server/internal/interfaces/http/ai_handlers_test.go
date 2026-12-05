@@ -36,7 +36,7 @@ func TestHandleDailyReturnsStructuredContentWithoutReportWrapper(t *testing.T) {
 		t.Fatalf("InsertAIDailyReport returned error: %v", err)
 	}
 
-	handler := NewAIHandlers(db, nil, nil, nil, zap.NewNop())
+	handler := NewAIHandlers(db, nil, nil, nil, nil, zap.NewNop())
 	req := httptest.NewRequest(http.MethodGet, "/open/api/ai/daily?date=2026-06-13&type=morning", nil)
 	rec := httptest.NewRecorder()
 	c := echo.New().NewContext(req, rec)
@@ -101,7 +101,7 @@ func TestHandleDailyReturnsMarkdownReports(t *testing.T) {
 		t.Fatalf("InsertAIDailyReport returned error: %v", err)
 	}
 
-	handler := NewAIHandlers(db, nil, nil, nil, zap.NewNop())
+	handler := NewAIHandlers(db, nil, nil, nil, nil, zap.NewNop())
 	req := httptest.NewRequest(http.MethodGet, "/open/api/ai/daily?date=2026-11-04&type=morning", nil)
 	rec := httptest.NewRecorder()
 	c := echo.New().NewContext(req, rec)

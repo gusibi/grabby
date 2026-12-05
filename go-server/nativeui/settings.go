@@ -15,6 +15,8 @@ import (
 // particular deserves the whole pane.
 var settingsTabs = []struct{ ID, Label string }{
 	{"general", "General"},
+	{"interests", "Interests & Rules"},
+	{"plugins", "Data Plugins"},
 	{"models", "AI Models"},
 	{"reading", "Reading & Speech"},
 	{"prompts", "Prompts & Digest"},
@@ -51,6 +53,12 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 				a.errorBanner(c)
 
 				switch a.settingsTab {
+				case "interests":
+					a.interestsSettingsTab(c)
+
+				case "plugins":
+					a.pluginsSettingsTab(c)
+
 				case "models":
 					a.settingsSection(c, tr("AI Models"), tr("Set up providers, models and rotation. Changes take effect as soon as you save. Usage and analysis results live on the AI Analysis page."), func() {
 						a.aiSettingsBody(c)
@@ -60,6 +68,7 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 					a.settingsSection(c, tr("Reading enhancements"), tr("Full-text translation and the AI chat in the reader can use a separate model. Leave it unset to follow the main configuration."), func() {
 						a.readerModelsBody(c)
 					})
+					a.ttsSection(c, d)
 					a.asrSection(c, d)
 
 				case "prompts":
@@ -92,6 +101,7 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 							ui.TextInput(c, &d.EveningReportTime).Width(90).Font("monospace")
 						})
 					})
+					a.r2PublishSection(c, d)
 
 				case "security":
 					a.settingsSection(c, tr("API & security"), tr("By default Grabby only listens on this machine and never asks for a token. Set one only when you expose the API to other devices."), func() {
@@ -262,6 +272,112 @@ func (a *App) asrSection(c *ui.Context, d *AISettings) {
 		ui.Row(c).Gap(8).Children(func() {
 			quietButton(c, tr("Install local transcription tools")).FontSize(12).OnClick(func() {
 				a.runAsync(tr("Installing local transcription tools"), a.client.installASR)
+			})
+		})
+	})
+}
+
+// ttsSection draws the text-to-speech & daily podcast synthesis configuration card.
+func (a *App) ttsSection(c *ui.Context, d *AISettings) {
+	a.settingsSection(c, tr("Text-to-speech & Podcast (TTS)"), tr("Turns each daily digest into an MP3 podcast episode automatically. Prioritizes Xiaomi MiMo-V2.5-TTS (free API) when an API key is configured, and falls back to Edge TTS by default."), func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			enabled := d.TTSEnabled
+			if ui.Switch(c, &enabled).Changed() {
+				d.TTSEnabled = enabled
+				a.saveAIDraft()
+			}
+			ui.Text(c, tr("Auto-generate podcast audio after daily digest")).FontSize(12.5)
+		})
+		ui.Form(c, func() {
+			ui.Field(c, tr("TTS Provider"), func() {
+				labels := []string{tr("Auto (Xiaomi MiMo → Edge)"), tr("Xiaomi MiMo TTS (Free)"), tr("Edge TTS (Free, no key)"), tr("OpenAI TTS"), tr("Custom OpenAI-compatible")}
+				ids := []string{"auto", "xiaomi", "edge", "openai", "custom"}
+				cur := labels[0]
+				for i, id := range ids {
+					if d.TTSProvider == id {
+						cur = labels[i]
+					}
+				}
+				if ui.Select(c, &cur, labels).MaxWidth(280).Changed() {
+					for i, label := range labels {
+						if label == cur {
+							d.TTSProvider = ids[i]
+							switch d.TTSProvider {
+							case "auto", "xiaomi":
+								if d.TTSBaseURL == "" {
+									d.TTSBaseURL = "https://api.xiaomimimo.com/v1"
+								}
+								if d.TTSModel == "" {
+									d.TTSModel = "mimo-v2.5-tts"
+								}
+								if d.TTSVoice == "" || d.TTSVoice == "alloy" {
+									d.TTSVoice = "mimo_default"
+								}
+							case "edge":
+								d.TTSVoice = "zh-CN-XiaoxiaoNeural"
+							case "openai":
+								d.TTSBaseURL = "https://api.openai.com/v1"
+								d.TTSModel = "tts-1"
+								d.TTSVoice = "alloy"
+							}
+						}
+					}
+				}
+			})
+			ui.Field(c, "Base URL", func() {
+				ui.TextInput(c, &d.TTSBaseURL).Font("monospace").Placeholder("https://api.xiaomimimo.com/v1").MaxWidth(420)
+			})
+			ui.Field(c, "API Key", func() {
+				ui.TextInput(c, &d.TTSAPIKey).Password().Placeholder(tr("Required for Xiaomi MiMo / OpenAI; leave blank for Edge TTS")).MaxWidth(420)
+			})
+			ui.Field(c, tr("Model"), func() {
+				ui.TextInput(c, &d.TTSModel).Font("monospace").Placeholder("mimo-v2.5-tts").MaxWidth(420)
+			})
+			ui.Field(c, tr("Voice"), func() {
+				ui.TextInput(c, &d.TTSVoice).Placeholder("mimo_default / 冰糖 / 茉莉 / zh-CN-XiaoxiaoNeural").MaxWidth(420)
+			})
+			ui.Field(c, tr("Style Prompt"), func() {
+				ui.TextInput(c, &d.TTSStylePrompt).Placeholder(tr("Optional tone/style instruction for Xiaomi MiMo TTS")).MaxWidth(420)
+			})
+		})
+		ui.Row(c).Gap(8).Children(func() {
+			primaryButton(c, tr("Save TTS settings"), false).OnClick(func() { a.saveAIDraft() })
+			quietButton(c, tr("Test TTS")).FontSize(12).OnClick(func() {
+				a.runAsync(tr("Testing TTS synthesis"), func() error {
+					return a.client.testTTS(d)
+				})
+			})
+		})
+	})
+}
+
+// r2PublishSection configures Cloudflare R2 storage and Podcast RSS publishing.
+func (a *App) r2PublishSection(c *ui.Context, d *AISettings) {
+	a.settingsSection(c, tr("Cloudflare R2 & Podcast Publishing"), tr("Uploads daily digests (JSON + Markdown), podcast MP3 audio, site index (index.json), and Apple Podcasts RSS (podcast.xml) to Cloudflare R2."), func() {
+		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+			enabled := d.R2Enabled
+			if ui.Switch(c, &enabled).Changed() {
+				d.R2Enabled = enabled
+				a.saveAIDraft()
+			}
+			ui.Text(c, tr("Auto-publish digest & podcast to Cloudflare R2")).FontSize(12.5)
+		})
+		ui.Form(c, func() {
+			ui.Field(c, "R2 Account ID", func() { ui.TextInput(c, &d.R2AccountID).Font("monospace").MaxWidth(420) })
+			ui.Field(c, "R2 Bucket", func() { ui.TextInput(c, &d.R2BucketName).Font("monospace").Placeholder("grabby-daily").MaxWidth(420) })
+			ui.Field(c, "Access Key ID", func() { ui.TextInput(c, &d.R2AccessKeyID).Font("monospace").MaxWidth(420) })
+			ui.Field(c, "Secret Access Key", func() { ui.TextInput(c, &d.R2SecretAccessKey).Password().MaxWidth(420) })
+			ui.Field(c, tr("R2 Public URL"), func() { ui.TextInput(c, &d.R2PublicBaseURL).Font("monospace").Placeholder("https://assets.yourdomain.com").MaxWidth(420) })
+			ui.Field(c, tr("Podcast Site URL"), func() { ui.TextInput(c, &d.PodcastSiteURL).Font("monospace").Placeholder("https://daily.yourdomain.com").MaxWidth(420) })
+			ui.Field(c, tr("Podcast Title"), func() { ui.TextInput(c, &d.PodcastTitle).Placeholder("Grabby News 每日播客").MaxWidth(420) })
+			ui.Field(c, tr("Podcast Author"), func() { ui.TextInput(c, &d.PodcastAuthor).Placeholder("Grabby AI").MaxWidth(420) })
+		})
+		ui.Row(c).Gap(8).Children(func() {
+			primaryButton(c, tr("Save R2 settings"), false).OnClick(func() { a.saveAIDraft() })
+			quietButton(c, tr("Test R2 connection")).FontSize(12).OnClick(func() {
+				a.runAsync(tr("Testing Cloudflare R2"), func() error {
+					return a.client.testR2(d)
+				})
 			})
 		})
 	})

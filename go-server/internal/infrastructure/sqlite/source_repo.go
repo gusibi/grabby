@@ -13,7 +13,9 @@ import (
 func (d *Database) GetSources() ([]Source, error) {
 	rows, err := d.db.Query(`
 		SELECT id, name, type, url, schedule, enabled, default_category, config,
-		       last_etag, last_modified, last_fetch_at, last_fetch_status, category, created_at, updated_at
+		       last_etag, last_modified, last_fetch_at, last_fetch_status,
+		       COALESCE(consecutive_failures, 0), COALESCE(health_state, 'ok'), COALESCE(health_message, ''),
+		       category, created_at, updated_at
 		FROM sources
 		WHERE id != '__realtime__'
 		ORDER BY created_at DESC
@@ -29,7 +31,9 @@ func (d *Database) GetSources() ([]Source, error) {
 		var lastFetchAt sql.NullTime
 		err := rows.Scan(
 			&src.ID, &src.Name, &src.Type, &src.URL, &src.Schedule, &src.Enabled, &src.DefaultCategory, &src.Config,
-			&src.LastETag, &src.LastModified, &lastFetchAt, &src.LastFetchStatus, &src.Category, &src.CreatedAt, &src.UpdatedAt,
+			&src.LastETag, &src.LastModified, &lastFetchAt, &src.LastFetchStatus,
+			&src.ConsecutiveFailures, &src.HealthState, &src.HealthMessage,
+			&src.Category, &src.CreatedAt, &src.UpdatedAt,
 		)
 		if err != nil {
 			return nil, err

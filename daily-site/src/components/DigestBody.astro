@@ -1,0 +1,61 @@
+---
+import { orderedSections } from '../lib/r2';
+import type { PublishedReportDocument } from '../lib/types';
+
+interface Props {
+  report: PublishedReportDocument;
+}
+
+const { report } = Astro.props;
+const sections = orderedSections(report.structured?.sections);
+---
+
+<div>
+  {sections.length > 0 ? (
+    sections.map(([key, sec]) => (
+      <section class="digest-section" aria-labelledby={`sec-${key}`}>
+        <h2 id={`sec-${key}`} class="section-heading">
+          {sec.title.replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '').trim()}
+        </h2>
+        <ol class="story-list">
+          {sec.items.map((item) => (
+            <li class="story-item">
+              <h3 class="story-title">
+                {item.link ? (
+                  <a href={item.link} target="_blank" rel="noopener noreferrer">
+                    {item.title}
+                  </a>
+                ) : (
+                  item.title
+                )}
+              </h3>
+              {item.summary && <p class="story-summary">{item.summary}</p>}
+              {item.comment && <p class="story-comment">{item.comment}</p>}
+              <div class="story-meta tabular">
+                {item.source && <span>来源：{item.source}</span>}
+                {item.score && <span>评分：{item.score}</span>}
+                {item.link && (
+                  <a href={item.link} target="_blank" rel="noopener noreferrer" class="text-link">
+                    阅读原文
+                  </a>
+                )}
+              </div>
+            </li>
+          ))}
+        </ol>
+      </section>
+    ))
+  ) : (
+    <section class="digest-section">
+      <h2 class="section-heading">日报正文</h2>
+      <div class="transcript-body">{report.markdown}</div>
+    </section>
+  )}
+
+  {report.podcast_script && (
+    <details class="transcript-details">
+      <summary class="transcript-summary">展开本期播客逐字稿</summary>
+      <div class="transcript-body">{report.podcast_script}</div>
+    </details>
+  )}
+</div>

@@ -11,6 +11,7 @@ type dailyReportPayload struct {
 	Title    string                        `json:"title"`
 	Date     string                        `json:"date"`
 	Editor   string                        `json:"editor,omitempty"`
+	Overview string                        `json:"overview,omitempty"`
 	Sections map[string]dailyReportSection `json:"sections"`
 }
 
@@ -32,6 +33,7 @@ type rawDailyReportPayload struct {
 	Title    string          `json:"title"`
 	Date     string          `json:"date"`
 	Editor   string          `json:"editor"`
+	Overview string          `json:"overview"`
 	Sections json.RawMessage `json:"sections"`
 }
 
@@ -175,9 +177,10 @@ func parseReportScore(raw string) int {
 
 func normalizeDailyReportPayload(rawPayload rawDailyReportPayload, dateStr string) (dailyReportPayload, error) {
 	payload := dailyReportPayload{
-		Title:  strings.TrimSpace(rawPayload.Title),
-		Date:   strings.TrimSpace(rawPayload.Date),
-		Editor: strings.TrimSpace(rawPayload.Editor),
+		Title:    strings.TrimSpace(rawPayload.Title),
+		Date:     strings.TrimSpace(rawPayload.Date),
+		Editor:   strings.TrimSpace(rawPayload.Editor),
+		Overview: strings.TrimSpace(rawPayload.Overview),
 	}
 	if payload.Date == "" {
 		payload.Date = dateStr

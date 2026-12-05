@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "grabby-news",
+  "main": "./dist/_worker.js/index.js",
+  "compatibility_date": "2026-01-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "binding": "ASSETS",
+    "directory": "./dist"
+  },
+  "vars": {
+    "R2_PUBLIC_URL": "",
+    "R2_PREFIX": ""
+  },
+  "r2_buckets": [
+    {
+      "binding": "DIGEST_BUCKET",
+      "bucket_name": "grabby-news"
+    }
+  ]
+}

@@ -6,3 +6,7 @@ window.__defuddleExtract = function(options) {
     const instance = new Defuddle(document, options);
     return instance.parse();
 };
+window.__defuddleExtractAsync = async function(options) {
+    const instance = new Defuddle(document, options);
+    return await instance.parseAsync();
+};

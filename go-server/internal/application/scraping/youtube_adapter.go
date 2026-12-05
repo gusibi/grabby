@@ -1,6 +1,7 @@
 package scraping
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -42,6 +43,7 @@ type YouTubeAdapter struct {
 	// path runs without the public network.
 	feedURLOverride      string
 	videoPageURLResolver func(string) string
+	innertubeURLOverride string
 }
 
 // NewYouTubeAdapter creates a YouTubeAdapter bound to the parent Scraper.
@@ -155,9 +157,14 @@ func (a *YouTubeAdapter) FetchWithReports(ctx context.Context, src source.Source
 		maxItems = 10
 	}
 
-	var items []item.ScrapedItem
-	var reports []ItemReport
-	attempts := 0
+	type feedCandidate struct {
+		entry           *gofeed.Item
+		canonical       string
+		feedDescription string
+		existing        *item.ScrapedItem
+		need            bool
+	}
+	candidates := make([]feedCandidate, 0, len(feed.Items))
 	for _, entry := range feed.Items {
 		videoURL := resolveArticleURL(feedURL, strings.TrimSpace(entry.Link))
 		if videoURL == "" {
@@ -168,56 +175,82 @@ func (a *YouTubeAdapter) FetchWithReports(ctx context.Context, src source.Source
 		if videoID != "" {
 			canonical = "https://www.youtube.com/watch?v=" + videoID
 		}
-		feedDescription := youtubeFeedDescription(entry)
-
 		existing := a.findExistingYouTube(videoID, canonical, videoURL)
-		need := existing == nil || youtubeNeedsBackfill(existing)
+		candidates = append(candidates, feedCandidate{
+			entry:           entry,
+			canonical:       canonical,
+			feedDescription: youtubeFeedDescription(entry),
+			existing:        existing,
+			need:            existing == nil || youtubeNeedsBackfill(existing),
+		})
+	}
 
-		if !need {
-			reports = append(reports, reportForExistingYouTube(existing, "已有简介与字幕，跳过"))
-			continue
+	// Prioritize new videos (existing == nil) before backfilling old ones so
+	// repeated caption failures on existing items never starve un-ingested videos.
+	order := make([]int, 0, len(candidates))
+	for i, c := range candidates {
+		if c.need && c.existing == nil {
+			order = append(order, i)
 		}
+	}
+	for i, c := range candidates {
+		if c.need && c.existing != nil {
+			order = append(order, i)
+		}
+	}
+
+	reportsByIdx := make([]ItemReport, len(candidates))
+	for i, c := range candidates {
+		if !c.need {
+			reportsByIdx[i] = reportForExistingYouTube(c.existing, "已有简介与字幕，跳过")
+		}
+	}
+
+	var items []item.ScrapedItem
+	attempts := 0
+	for _, idx := range order {
+		c := candidates[idx]
 		if attempts >= maxItems {
-			if existing != nil {
-				reports = append(reports, reportForExistingYouTube(existing, "达到本轮处理上限，稍后补抓"))
+			if c.existing != nil {
+				reportsByIdx[idx] = reportForExistingYouTube(c.existing, "达到本轮处理上限，稍后补抓")
 			} else {
-				reports = append(reports, ItemReport{Title: firstNonEmpty(entry.Title, canonical), URL: canonical,
-					Category: "youtube", Status: "skipped", Reason: "达到本轮视频处理上限，稍后补抓"})
+				reportsByIdx[idx] = ItemReport{Title: firstNonEmpty(c.entry.Title, c.canonical), URL: c.canonical,
+					Category: "youtube", Status: "skipped", Reason: "达到本轮视频处理上限，稍后补抓"}
 			}
 			continue
 		}
 		attempts++
 
-		incoming, rep, ferr := a.fetchYouTubeVideo(ctx, canonical, src.ID, allowASR, feed.Title, entry.PublishedParsed, feedDescription)
+		incoming, rep, ferr := a.fetchYouTubeVideo(ctx, c.canonical, src.ID, allowASR, feed.Title, c.entry.PublishedParsed, c.feedDescription)
 		if ferr != nil {
-			a.logger().Warn("Failed to extract YouTube video", zap.String("url", canonical), zap.Error(ferr))
+			a.logger().Warn("Failed to extract YouTube video", zap.String("url", c.canonical), zap.Error(ferr))
 			// Keep the Atom entry: it carries the original description even
 			// when the watch page is temporarily blocked.
-			fallback := youtubeFallbackFromEntry(src.ID, canonical, feed.Title, entry, feedDescription, ferr)
-			incoming, rep = fallback, youtubeFallbackReport(canonical, entry.Title, feedTitleOr(feed.Title, "YouTube"), ferr, feedDescription)
+			fallback := youtubeFallbackFromEntry(src.ID, c.canonical, feed.Title, c.entry, c.feedDescription, ferr)
+			incoming, rep = fallback, youtubeFallbackReport(c.canonical, c.entry.Title, feedTitleOr(feed.Title, "YouTube"), ferr, c.feedDescription)
 		}
 		// The channel Atom entry is authoritative for title/description. A
 		// bot-blocked watch page can return "- YouTube" and a generic site
 		// blurb through OpenGraph; never let that replace the feed.
-		if strings.TrimSpace(entry.Title) != "" {
-			incoming.Title = entry.Title
-			rep.Title = entry.Title
+		if strings.TrimSpace(c.entry.Title) != "" {
+			incoming.Title = c.entry.Title
+			rep.Title = c.entry.Title
 		}
-		it, finalRep, perr := a.persistYouTubeItem(incoming, rep, existing)
+		it, finalRep, perr := a.persistYouTubeItem(incoming, rep, c.existing)
 		if perr != nil {
 			finalRep.Status = "failed"
 			finalRep.Reason = "写入内容库失败: " + perr.Error()
 			finalRep.ErrorStage = "persist"
-			reports = append(reports, finalRep)
+			reportsByIdx[idx] = finalRep
 			continue
 		}
 		if it.Title == "" {
-			it.Title = entry.Title
+			it.Title = c.entry.Title
 		}
 		items = append(items, it)
-		reports = append(reports, finalRep)
+		reportsByIdx[idx] = finalRep
 	}
-	return items, reports, nil
+	return items, reportsByIdx, nil
 }
 
 func (a *YouTubeAdapter) logger() *zap.Logger {
@@ -1044,24 +1077,126 @@ func (a *YouTubeAdapter) extractVideoViaExtension(ctx context.Context, videoURL 
 }
 
 func (a *YouTubeAdapter) extractVideoViaHTTP(ctx context.Context, videoURL string) (ytVideoPayload, error) {
+	vid := ExtractYouTubeVideoID(videoURL)
 	htmlStr, err := a.fetchPageHTML(ctx, videoURL)
+	var payload ytVideoPayload
+	var pageErr error
 	if err != nil {
-		return ytVideoPayload{}, err
-	}
-	payload, parseErr := parseYouTubePlayerResponseFromHTML(ctx, a.httpClient, htmlStr)
-	if parseErr != nil {
-		// Bot checks and consent screens hide ytInitialPlayerResponse behind a
-		// login. OpenGraph metadata still exposes title/description, so keep
-		// those and mark captions as unverified rather than "no captions".
-		if fallback, ok := parseYouTubeMetaFallback(htmlStr); ok {
-			fallback.CaptionStatus = "unverified"
-			fallback.CaptionError = sanitizeText(parseErr.Error())
-			fallback.TranscriptSource = "none"
-			return fallback, nil
+		pageErr = err
+	} else {
+		parsed, parseErr := parseYouTubePlayerResponseFromHTML(ctx, a.httpClient, htmlStr)
+		if parseErr != nil {
+			// Bot checks and consent screens hide ytInitialPlayerResponse behind a
+			// login. OpenGraph metadata still exposes title/description, so keep
+			// those and mark captions as unverified rather than "no captions".
+			if fallback, ok := parseYouTubeMetaFallback(htmlStr); ok {
+				fallback.CaptionStatus = "unverified"
+				fallback.CaptionError = sanitizeText(parseErr.Error())
+				fallback.TranscriptSource = "none"
+				payload = fallback
+			} else {
+				pageErr = parseErr
+			}
+		} else {
+			payload = parsed
 		}
-		return payload, parseErr
+	}
+
+	// Web ytInitialPlayerResponse caption URLs often return empty bodies without
+	// a player POT token. When no transcript landed (and captions aren't confirmed
+	// unavailable), query YouTube InnerTube with mobile clients (iOS / Android)
+	// which return directly fetchable caption track URLs.
+	canUseInnerTube := vid != "" && (a.innertubeURLOverride != "" || a.videoPageURLResolver == nil)
+	if canUseInnerTube && payload.Transcript == "" && payload.CaptionStatus != "unavailable" {
+		if itPayload, itErr := a.fetchVideoViaInnerTube(ctx, vid); itErr == nil {
+			payload = mergeYouTubePayload(payload, itPayload)
+			pageErr = nil
+		}
+	}
+
+	if pageErr != nil && payload.Title == "" {
+		return payload, pageErr
 	}
 	return payload, nil
+}
+
+const (
+	ytInnerTubePlayerURL      = "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
+	ytInnerTubeAndroidVersion = "20.10.38"
+	ytInnerTubeIOSVersion     = "20.10.3"
+)
+
+func (a *YouTubeAdapter) fetchVideoViaInnerTube(ctx context.Context, videoID string) (ytVideoPayload, error) {
+	if a.httpClient == nil || strings.TrimSpace(videoID) == "" {
+		return ytVideoPayload{}, errors.New("innertube unavailable")
+	}
+	endpoint := ytInnerTubePlayerURL
+	if a.innertubeURLOverride != "" {
+		endpoint = a.innertubeURLOverride
+	}
+
+	clients := []struct {
+		name      string
+		version   string
+		userAgent string
+	}{
+		{name: "IOS", version: ytInnerTubeIOSVersion, userAgent: "com.google.ios.youtube/" + ytInnerTubeIOSVersion + " (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"},
+		{name: "ANDROID", version: ytInnerTubeAndroidVersion, userAgent: "com.google.android.youtube/" + ytInnerTubeAndroidVersion + " (Linux; U; Android 14)"},
+	}
+
+	var lastErr error
+	var best ytVideoPayload
+	for _, cl := range clients {
+		bodyBytes, _ := json.Marshal(map[string]any{
+			"context": map[string]any{
+				"client": map[string]any{
+					"clientName":    cl.name,
+					"clientVersion": cl.version,
+				},
+			},
+			"videoId": videoID,
+		})
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", cl.userAgent)
+		resp, err := a.httpClient.Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+		resp.Body.Close()
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		if resp.StatusCode != http.StatusOK {
+			lastErr = fmt.Errorf("innertube %s HTTP %d", cl.name, resp.StatusCode)
+			continue
+		}
+		p, parseErr := parseYouTubePlayerResponseJSON(ctx, a.httpClient, raw)
+		if parseErr != nil {
+			lastErr = parseErr
+			continue
+		}
+		if p.Transcript != "" {
+			return p, nil
+		}
+		if best.Title == "" || captionRank(p.CaptionStatus) > captionRank(best.CaptionStatus) {
+			best = p
+		}
+	}
+	if best.Title != "" || best.VideoID != "" {
+		return best, nil
+	}
+	if lastErr == nil {
+		lastErr = errors.New("innertube returned no caption tracks")
+	}
+	return ytVideoPayload{}, lastErr
 }
 
 func parseYouTubePlayerResponseFromHTML(ctx context.Context, client *http.Client, htmlStr string) (ytVideoPayload, error) {
@@ -1069,7 +1204,10 @@ func parseYouTubePlayerResponseFromHTML(ctx context.Context, client *http.Client
 	if jsonText == "" {
 		return ytVideoPayload{}, errors.New("ytInitialPlayerResponse not found in YouTube HTML")
 	}
+	return parseYouTubePlayerResponseJSON(ctx, client, []byte(jsonText))
+}
 
+func parseYouTubePlayerResponseJSON(ctx context.Context, client *http.Client, jsonBytes []byte) (ytVideoPayload, error) {
 	var pr struct {
 		PlayabilityStatus struct {
 			Status string `json:"status"`
@@ -1089,7 +1227,7 @@ func parseYouTubePlayerResponseFromHTML(ctx context.Context, client *http.Client
 			} `json:"playerCaptionsTracklistRenderer"`
 		} `json:"captions"`
 	}
-	if err := json.Unmarshal([]byte(jsonText), &pr); err != nil {
+	if err := json.Unmarshal(jsonBytes, &pr); err != nil {
 		return ytVideoPayload{}, fmt.Errorf("parse ytInitialPlayerResponse: %w", err)
 	}
 	if pr.VideoDetails.VideoID == "" && pr.VideoDetails.Title == "" {
@@ -1203,8 +1341,10 @@ func fetchCaptionTrack(ctx context.Context, client *http.Client, baseURL string)
 	jsonURL := baseURL
 	if strings.Contains(jsonURL, "fmt=") {
 		jsonURL = regexp.MustCompile(`fmt=[^&]+`).ReplaceAllString(jsonURL, "fmt=json3")
-	} else {
+	} else if strings.Contains(jsonURL, "?") {
 		jsonURL += "&fmt=json3"
+	} else {
+		jsonURL += "?fmt=json3"
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, jsonURL, nil)
@@ -1283,6 +1423,15 @@ func parseYouTubeXMLCaptions(raw []byte) string {
 			Start string `xml:"start,attr"`
 			Text  string `xml:",chardata"`
 		} `xml:"text"`
+		Body struct {
+			Paragraphs []struct {
+				StartMs string `xml:"t,attr"`
+				Segs    []struct {
+					Text string `xml:",chardata"`
+				} `xml:"s"`
+				Text string `xml:",chardata"`
+			} `xml:"p"`
+		} `xml:"body"`
 	}
 	if err := xml.Unmarshal(raw, &transcriptXML); err != nil {
 		return ""
@@ -1293,6 +1442,23 @@ func parseYouTubeXMLCaptions(raw []byte) string {
 		txt := strings.TrimSpace(multiSpaceRegex.ReplaceAllString(stdhtml.UnescapeString(t.Text), " "))
 		if txt != "" {
 			cues = append(cues, captionCue{startMs: int64(sec * 1000), text: txt})
+		}
+	}
+	if len(cues) == 0 {
+		for _, p := range transcriptXML.Body.Paragraphs {
+			ms, _ := strconv.ParseInt(p.StartMs, 10, 64)
+			var sb strings.Builder
+			if len(p.Segs) > 0 {
+				for _, s := range p.Segs {
+					sb.WriteString(s.Text)
+				}
+			} else {
+				sb.WriteString(p.Text)
+			}
+			txt := strings.TrimSpace(multiSpaceRegex.ReplaceAllString(strings.ReplaceAll(stdhtml.UnescapeString(sb.String()), "\n", " "), " "))
+			if txt != "" {
+				cues = append(cues, captionCue{startMs: ms, text: txt})
+			}
 		}
 	}
 	return groupCaptionCues(cues)

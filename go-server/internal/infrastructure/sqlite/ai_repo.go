@@ -10,18 +10,20 @@ import (
 
 func (d *Database) InsertAIAnalysis(a AIAnalysis) error {
 	_, err := d.db.Exec(`
-		INSERT INTO ai_analyses (item_id, ai_category, ai_subcategory, quality_score, ai_summary, ai_comment, ai_tags, model_used, processed_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+		INSERT INTO ai_analyses (item_id, ai_category, ai_subcategory, quality_score, relevance_score, rule_flags, ai_summary, ai_comment, ai_tags, model_used, processed_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
 		ON CONFLICT(item_id) DO UPDATE SET
 			ai_category = excluded.ai_category,
 			ai_subcategory = excluded.ai_subcategory,
 			quality_score = excluded.quality_score,
+			relevance_score = excluded.relevance_score,
+			rule_flags = excluded.rule_flags,
 			ai_summary = excluded.ai_summary,
 			ai_comment = excluded.ai_comment,
 			ai_tags = excluded.ai_tags,
 			model_used = excluded.model_used,
 			processed_at = CURRENT_TIMESTAMP
-	`, a.ItemID, a.AICategory, a.AISubcategory, a.QualityScore, a.AISummary, a.AIComment, a.AITags, a.ModelUsed)
+	`, a.ItemID, a.AICategory, a.AISubcategory, a.QualityScore, a.RelevanceScore, a.RuleFlags, a.AISummary, a.AIComment, a.AITags, a.ModelUsed)
 	return err
 }
 
@@ -29,10 +31,10 @@ func (d *Database) GetAIAnalysis(itemID int64) (*AIAnalysis, error) {
 	var a AIAnalysis
 	var processedAt time.Time
 	err := d.db.QueryRow(`
-		SELECT id, item_id, ai_category, ai_subcategory, quality_score, ai_summary, ai_comment, ai_tags, model_used, processed_at
+		SELECT id, item_id, ai_category, ai_subcategory, quality_score, COALESCE(relevance_score, 0), COALESCE(rule_flags, ''), ai_summary, ai_comment, ai_tags, model_used, processed_at
 		FROM ai_analyses
 		WHERE item_id = ?
-	`, itemID).Scan(&a.ID, &a.ItemID, &a.AICategory, &a.AISubcategory, &a.QualityScore, &a.AISummary, &a.AIComment, &a.AITags, &a.ModelUsed, &processedAt)
+	`, itemID).Scan(&a.ID, &a.ItemID, &a.AICategory, &a.AISubcategory, &a.QualityScore, &a.RelevanceScore, &a.RuleFlags, &a.AISummary, &a.AIComment, &a.AITags, &a.ModelUsed, &processedAt)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -52,7 +54,7 @@ func (d *Database) GetUnanalyzedItems(limit int) ([]ScrapedItem, error) {
 		FROM scraped_items i
 		JOIN sources s ON i.source_id = s.id
 		LEFT JOIN ai_analyses a ON i.id = a.item_id
-		WHERE a.item_id IS NULL
+		WHERE a.item_id IS NULL AND COALESCE(i.muted, 0) = 0
 		ORDER BY i.fetched_at DESC
 		LIMIT ?
 	`, limit)
@@ -87,11 +89,11 @@ func (d *Database) GetScrapedItemsWithAI(f AIItemsFilter) ([]ScrapedItemWithAI, 
 
 	query := `
 		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}'),
-		       a.ai_category, a.ai_subcategory, a.quality_score, a.ai_summary, a.ai_comment, a.ai_tags, a.model_used, a.processed_at
+		       a.ai_category, a.ai_subcategory, a.quality_score, COALESCE(a.relevance_score, 0), COALESCE(a.rule_flags, ''), a.ai_summary, a.ai_comment, a.ai_tags, a.model_used, a.processed_at
 		FROM scraped_items i
 		JOIN sources s ON i.source_id = s.id
 		JOIN ai_analyses a ON i.id = a.item_id
-		WHERE 1=1
+		WHERE COALESCE(i.muted, 0) = 0
 	`
 	var args []any
 
@@ -156,7 +158,7 @@ func (d *Database) GetScrapedItemsWithAI(f AIItemsFilter) ([]ScrapedItemWithAI, 
 		err := rows.Scan(
 			&item.ID, &item.SourceID, &item.OriginSource, &item.Title, &item.URL, &item.Summary, &item.Content,
 			&item.Category, &item.SourceCategory, &pubAt, &item.FetchedAt, &item.ReadStatus, &item.Starred, &item.Tags, &item.Metadata,
-			&item.AICategory, &item.AISubcategory, &item.QualityScore, &item.AISummary, &item.AIComment, &item.AITags, &item.AIModelUsed, &processedAt,
+			&item.AICategory, &item.AISubcategory, &item.QualityScore, &item.RelevanceScore, &item.RuleFlags, &item.AISummary, &item.AIComment, &item.AITags, &item.AIModelUsed, &processedAt,
 		)
 		if err != nil {
 			return nil, "", err
@@ -255,11 +257,18 @@ func (d *Database) GetAIDailyReport(date string, reportType string) (*AIDailyRep
 	reportType = normalizeReportType(reportType)
 	var r AIDailyReport
 	var generatedAt time.Time
+	var publishedAt sql.NullTime
 	err := d.db.QueryRow(`
-		SELECT id, report_date, report_type, title, content, total_items, quality_items, categories_summary, model_used, generated_at
+		SELECT id, report_date, report_type, title, content, total_items, quality_items, categories_summary, model_used, generated_at,
+		       COALESCE(podcast_script, ''), COALESCE(audio_path, ''), COALESCE(audio_url, ''),
+		       COALESCE(audio_bytes, 0), COALESCE(audio_duration, 0), COALESCE(tts_provider, ''),
+		       COALESCE(tts_voice, ''), COALESCE(r2_report_url, ''), published_at
 		FROM ai_daily_reports
 		WHERE report_date = ? AND (report_type = ? OR (? = 'daily' AND report_type = ''))
-	`, date, reportType, reportType).Scan(&r.ID, &r.ReportDate, &r.ReportType, &r.Title, &r.Content, &r.TotalItems, &r.QualityItems, &r.CategoriesSummary, &r.ModelUsed, &generatedAt)
+	`, date, reportType, reportType).Scan(
+		&r.ID, &r.ReportDate, &r.ReportType, &r.Title, &r.Content, &r.TotalItems, &r.QualityItems, &r.CategoriesSummary, &r.ModelUsed, &generatedAt,
+		&r.PodcastScript, &r.AudioPath, &r.AudioURL, &r.AudioBytes, &r.AudioDuration, &r.TTSProvider, &r.TTSVoice, &r.R2ReportURL, &publishedAt,
+	)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -268,18 +277,48 @@ func (d *Database) GetAIDailyReport(date string, reportType string) (*AIDailyRep
 	}
 	r.ReportType = normalizeReportType(r.ReportType)
 	r.GeneratedAt = generatedAt
+	if publishedAt.Valid {
+		t := publishedAt.Time
+		r.PublishedAt = &t
+	}
 	return &r, nil
+}
+
+func (d *Database) UpdateAIDailyReportPodcast(r AIDailyReport) error {
+	r.ReportType = normalizeReportType(r.ReportType)
+	var pub any
+	if r.PublishedAt != nil {
+		pub = r.PublishedAt.UTC()
+	}
+	_, err := d.db.Exec(`
+		UPDATE ai_daily_reports
+		SET podcast_script = ?,
+		    audio_path = ?,
+		    audio_url = ?,
+		    audio_bytes = ?,
+		    audio_duration = ?,
+		    tts_provider = ?,
+		    tts_voice = ?,
+		    r2_report_url = ?,
+		    published_at = COALESCE(?, published_at)
+		WHERE report_date = ? AND (report_type = ? OR (? = 'daily' AND report_type = ''))
+	`, r.PodcastScript, r.AudioPath, r.AudioURL, r.AudioBytes, r.AudioDuration, r.TTSProvider, r.TTSVoice, r.R2ReportURL, pub, r.ReportDate, r.ReportType, r.ReportType)
+	return err
 }
 
 func (d *Database) GetAIDailyReports(limit int, reportType string) ([]AIDailyReport, error) {
 	if limit <= 0 {
 		limit = 10
 	}
+	const cols = `id, report_date, report_type, title, content, total_items, quality_items, categories_summary, model_used, generated_at,
+		COALESCE(podcast_script, ''), COALESCE(audio_path, ''), COALESCE(audio_url, ''),
+		COALESCE(audio_bytes, 0), COALESCE(audio_duration, 0), COALESCE(tts_provider, ''),
+		COALESCE(tts_voice, ''), COALESCE(r2_report_url, ''), published_at`
 	var rows *sql.Rows
 	var err error
 	if reportType != "" {
 		rows, err = d.db.Query(`
-			SELECT id, report_date, report_type, title, content, total_items, quality_items, categories_summary, model_used, generated_at
+			SELECT `+cols+`
 			FROM ai_daily_reports
 			WHERE report_type = ?
 			ORDER BY report_date DESC, generated_at DESC
@@ -287,7 +326,7 @@ func (d *Database) GetAIDailyReports(limit int, reportType string) ([]AIDailyRep
 		`, reportType, limit)
 	} else {
 		rows, err = d.db.Query(`
-			SELECT id, report_date, report_type, title, content, total_items, quality_items, categories_summary, model_used, generated_at
+			SELECT `+cols+`
 			FROM ai_daily_reports
 			ORDER BY report_date DESC, generated_at DESC
 			LIMIT ?
@@ -302,12 +341,20 @@ func (d *Database) GetAIDailyReports(limit int, reportType string) ([]AIDailyRep
 	for rows.Next() {
 		var r AIDailyReport
 		var generatedAt time.Time
-		err := rows.Scan(&r.ID, &r.ReportDate, &r.ReportType, &r.Title, &r.Content, &r.TotalItems, &r.QualityItems, &r.CategoriesSummary, &r.ModelUsed, &generatedAt)
+		var publishedAt sql.NullTime
+		err := rows.Scan(
+			&r.ID, &r.ReportDate, &r.ReportType, &r.Title, &r.Content, &r.TotalItems, &r.QualityItems, &r.CategoriesSummary, &r.ModelUsed, &generatedAt,
+			&r.PodcastScript, &r.AudioPath, &r.AudioURL, &r.AudioBytes, &r.AudioDuration, &r.TTSProvider, &r.TTSVoice, &r.R2ReportURL, &publishedAt,
+		)
 		if err != nil {
 			return nil, err
 		}
 		r.ReportType = normalizeReportType(r.ReportType)
 		r.GeneratedAt = generatedAt
+		if publishedAt.Valid {
+			t := publishedAt.Time
+			r.PublishedAt = &t
+		}
 		list = append(list, r)
 	}
 	return list, nil
@@ -356,12 +403,15 @@ func (d *Database) GetTotalItemsCountForDate(date string) (int, error) {
 func (d *Database) GetQualityItemsForTimeRange(start, end time.Time, scoreMin int) ([]ScrapedItemWithAI, error) {
 	rows, err := d.db.Query(`
 		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}'),
-		       a.ai_category, a.ai_subcategory, a.quality_score, a.ai_summary, a.ai_comment, a.ai_tags, a.model_used, a.processed_at
+		       a.ai_category, a.ai_subcategory, a.quality_score, COALESCE(a.relevance_score, 0), COALESCE(a.rule_flags, ''), a.ai_summary, a.ai_comment, a.ai_tags, a.model_used, a.processed_at
 		FROM scraped_items i
 		JOIN sources s ON i.source_id = s.id
 		JOIN ai_analyses a ON i.id = a.item_id
-		WHERE datetime(a.processed_at) >= datetime(?) AND datetime(a.processed_at) < datetime(?) AND a.quality_score >= ?
-		ORDER BY a.quality_score DESC, i.id DESC
+		WHERE COALESCE(i.muted, 0) = 0
+		  AND datetime(a.processed_at) >= datetime(?) AND datetime(a.processed_at) < datetime(?)
+		  AND (a.quality_score >= ? OR COALESCE(a.rule_flags, '') LIKE '%vip%')
+		ORDER BY CASE WHEN COALESCE(a.rule_flags, '') LIKE '%vip%' THEN 1 ELSE 0 END DESC,
+		         (a.quality_score + COALESCE(a.relevance_score, 0)) DESC, i.id DESC
 	`, start, end, scoreMin)
 	if err != nil {
 		return nil, err
@@ -376,7 +426,7 @@ func (d *Database) GetQualityItemsForTimeRange(start, end time.Time, scoreMin in
 		err := rows.Scan(
 			&item.ID, &item.SourceID, &item.OriginSource, &item.Title, &item.URL, &item.Summary, &item.Content,
 			&item.Category, &item.SourceCategory, &pubAt, &item.FetchedAt, &item.ReadStatus, &item.Starred, &item.Tags, &item.Metadata,
-			&item.AICategory, &item.AISubcategory, &item.QualityScore, &item.AISummary, &item.AIComment, &item.AITags, &item.AIModelUsed, &processedAt,
+			&item.AICategory, &item.AISubcategory, &item.QualityScore, &item.RelevanceScore, &item.RuleFlags, &item.AISummary, &item.AIComment, &item.AITags, &item.AIModelUsed, &processedAt,
 		)
 		if err != nil {
 			return nil, err

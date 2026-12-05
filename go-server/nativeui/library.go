@@ -2,6 +2,7 @@ package nativeui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -11,8 +12,8 @@ import (
 // sits above the results rather than inside them.
 func (a *App) libraryStats(c *ui.Context) {
 	connected := "—"
-	if a.health.BrowserConnected || len(a.browsers) > 0 {
-		connected = fmt.Sprint(len(a.browsers))
+	if n := a.onlineBrowserCount(); n > 0 {
+		connected = fmt.Sprint(n)
 	}
 	statsBar(c,
 		statItem{Value: formatCount(a.stats.TotalCount), Label: tr("Archived")},
@@ -29,6 +30,17 @@ func (a *App) library(c *ui.Context) ui.Element {
 			a.searchBar(c, "library")
 			a.filter(c, "library")
 			a.contentTypeRow(c, "library")
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				if quietButton(c, map[bool]string{true: tr("Grouped"), false: tr("Group stories")}[a.clusterStories]).FontSize(11.5).Clicked() {
+					a.clusterStories = !a.clusterStories
+				}
+				if quietButton(c, tr("Save channel")).FontSize(11.5).Clicked() {
+					a.openSaveFeedDialog("library")
+				}
+				if quietButton(c, tr("Mark all read")).FontSize(11.5).Clicked() {
+					a.markAllRead("library")
+				}
+			})
 		})
 		ui.Scroll(c).Grow(1).Children(func() {
 			ui.Column(c).Padding(0, 30, 32, 30).Gap(16).Children(func() {
@@ -173,6 +185,48 @@ func (a *App) feedGrid(c *ui.Context, items []Item, cols int) {
 // cut. The Transition keeps the fade but drops the drift when the desktop
 // asks for less motion.
 func (a *App) feedPanel(c *ui.Context, items []Item) {
+	if a.clusterStories {
+		clusters := clusterFeedItems(items)
+		flatPanel(c, func() {
+			for i, cl := range clusters {
+				cluster := cl
+				if i > 0 {
+					ui.Divider(c)
+				}
+				a.itemRow(c, cluster.Primary)
+				if len(cluster.Related) > 0 {
+					if a.expandedClusters == nil {
+						a.expandedClusters = map[int64]bool{}
+					}
+					expanded := a.expandedClusters[cluster.Primary.ID]
+					ui.Row(c).Padding(4, 16, 8, 66).Gap(8).AlignItems(ui.Center).Children(func() {
+						label := fmt.Sprintf(trn(len(cluster.Related), "+%d related perspective", "+%d related perspectives"), len(cluster.Related))
+						if expanded {
+							label = tr("Hide related")
+						}
+						if quietButton(c, label).FontSize(11).Clicked() {
+							a.expandedClusters[cluster.Primary.ID] = !expanded
+						}
+					})
+					if expanded {
+						for _, rel := range cluster.Related {
+							r := rel
+							ui.Row(c).Padding(6, 16, 6, 66).Gap(8).AlignItems(ui.Center).Children(func() {
+								softChip(c, shortSourceLabel(r))
+								btn := ui.ButtonBase(c).Grow(1).MinWidth(0).Padding(0).Cursor(ui.CursorPointer).Children(func() {
+									ui.Text(c, orDefault(r.Title, tr("Untitled"))).FontSize(12).TextColor(textSoft(c)).MaxLines(1)
+								})
+								if btn.Clicked() {
+									a.openReader(r)
+								}
+							})
+						}
+					}
+				}
+			}
+		})
+		return
+	}
 	ui.Column(c).Key(a.layout).Transition(ui.ElementTransition{
 		Duration:     200 * time.Millisecond,
 		Ease:         ui.EaseOut,
@@ -213,6 +267,10 @@ func (a *App) itemCard(c *ui.Context, it Item) {
 	if card.Hovered() {
 		card.BorderColor(t.Text.Alpha(0.16))
 	}
+	if a.isSelectedItem(it.ID) {
+		card.BorderColor(t.Accent)
+	}
+	actionClicked := false
 	card.Children(func() {
 		// Grow keeps the text flush left; MinWidth(0) lets the column shrink to
 		// the card, so a long unbroken run such as a URL wraps instead of
@@ -238,6 +296,7 @@ func (a *App) itemCard(c *ui.Context, it Item) {
 					star.TextColor(ui.Hex("#e5a83b"))
 				}
 				if star.Clicked() {
+					actionClicked = true
 					a.toggleStar(it)
 				}
 			})
@@ -246,6 +305,9 @@ func (a *App) itemCard(c *ui.Context, it Item) {
 				ui.Text(c, truncate(s, 150)).FontSize(12.5).TextColor(textSoft(c)).MaxLines(2).LineHeight(1.6)
 			}
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				if strings.Contains(it.RuleFlags, "vip") {
+					accentChip(c, "VIP")
+				}
 				if it.AICategory != "" {
 					accentChip(c, categoryDisplay(it.AICategory))
 				} else if it.Category != "" && it.Category != "article" {
@@ -258,13 +320,16 @@ func (a *App) itemCard(c *ui.Context, it Item) {
 					softChip(c, "PDF")
 				}
 				ui.Spacer(c).Grow(1)
+				if a.itemQuickActions(c, it) {
+					actionClicked = true
+				}
 				if it.QualityScore > 0 {
 					scoreMark(c, it.QualityScore)
 				}
 			})
 		})
 	})
-	if card.Clicked() {
+	if card.Clicked() && !actionClicked {
 		a.openReader(it)
 	}
 }
@@ -280,6 +345,10 @@ func (a *App) itemRow(c *ui.Context, it Item) {
 	if row.Hovered() {
 		row.Background(t.SurfaceHover)
 	}
+	if a.isSelectedItem(it.ID) {
+		row.Background(t.Accent.Alpha(0.08))
+	}
+	actionClicked := false
 	row.Children(func() {
 		// Grow keeps the content flush left: a button centers its children, so
 		// without it rows sized by their text are indented differently.
@@ -307,9 +376,14 @@ func (a *App) itemRow(c *ui.Context, it Item) {
 			})
 			ui.Column(c).Gap(4).AlignItems(ui.End).Shrink(0).Children(func() {
 				ui.Text(c, formatDate(itemTime(it))).FontSize(10.5).TextColor(textFaint(c))
-				if it.QualityScore > 0 {
-					scoreMark(c, it.QualityScore)
-				}
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					if a.itemQuickActions(c, it) {
+						actionClicked = true
+					}
+					if it.QualityScore > 0 {
+						scoreMark(c, it.QualityScore)
+					}
+				})
 			})
 			star := ui.ButtonBase(c).Children(func() {
 				ui.Icon(c, starIcon(c, it.Starred == 1)).Size(13, 13)
@@ -321,11 +395,12 @@ func (a *App) itemRow(c *ui.Context, it Item) {
 				star.TextColor(ui.Hex("#e5a83b"))
 			}
 			if star.Clicked() {
+				actionClicked = true
 				a.toggleStar(it)
 			}
 		})
 	})
-	if row.Clicked() {
+	if row.Clicked() && !actionClicked {
 		a.openReader(it)
 	}
 }

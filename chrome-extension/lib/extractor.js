@@ -279,7 +279,7 @@
             const isInjected = await new Promise((resolve) => {
                 chrome.scripting.executeScript({
                     target: { tabId },
-                    func: () => typeof window.__defuddleExtract === 'function'
+                    func: () => typeof window.__defuddleExtractAsync === 'function'
                 }, (results) => {
                     resolve(results && results[0] && results[0].result === true);
                 });
@@ -314,9 +314,10 @@
             const extracted = await new Promise((resolve, reject) => {
                 chrome.scripting.executeScript({
                     target: { tabId },
-                    func: (opts) => {
-                        // 调用 defuddle 进行提取，直接返回 Markdown
-                        const result = window.__defuddleExtract({
+                    func: async (opts) => {
+                        // 调用 defuddle 异步提取（兼容需要异步拉取数据的站内提取器），直接返回 Markdown
+                        const extractFn = window.__defuddleExtractAsync || window.__defuddleExtract;
+                        const result = await extractFn({
                             markdown: true,
                             url: window.location.href,
                             standardize: true,

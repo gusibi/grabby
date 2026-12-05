@@ -226,6 +226,40 @@ func (a *App) dailyBody(c *ui.Context) {
 			})
 			ui.Text(c, title).FontSize(24).FontWeight(700).LineHeight(1.34).LetterSpacing(-0.4)
 
+			// Podcast audio & R2 publishing bar
+			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+				if d.AudioPath != "" || d.AudioURL != "" {
+					dur := fmt.Sprintf("%02d:%02d", d.AudioDuration/60, d.AudioDuration%60)
+					accentChip(c, fmt.Sprintf(tr("Podcast ready · %s · %s"), dur, orDefault(d.TTSProvider, "tts")))
+				} else {
+					softChip(c, tr("No podcast audio yet"))
+				}
+				if d.R2ReportURL != "" {
+					softChip(c, tr("Published to R2"))
+				}
+				ui.Spacer(c).Grow(1)
+				quietButton(c, tr("Generate podcast")).FontSize(12).OnClick(func() {
+					date, typ := d.ReportDate, d.ReportType
+					a.runAsync(tr("Generating podcast audio"), func() error {
+						if err := a.client.generateDailyPodcast(date, typ); err != nil {
+							return err
+						}
+						a.reloadView("daily")
+						return nil
+					})
+				})
+				quietButton(c, tr("Publish to R2")).FontSize(12).OnClick(func() {
+					date, typ := d.ReportDate, d.ReportType
+					a.runAsync(tr("Publishing to Cloudflare R2"), func() error {
+						if err := a.client.publishDailyPodcast(date, typ); err != nil {
+							return err
+						}
+						a.reloadView("daily")
+						return nil
+					})
+				})
+			})
+
 			switch d.Format {
 			case "json":
 				// Stored as JSON, shown as a document: sections of the day's
@@ -366,6 +400,7 @@ type dailyDoc struct {
 	Title    string                     `json:"title"`
 	Date     string                     `json:"date"`
 	Editor   string                     `json:"editor"`
+	Overview string                     `json:"overview"`
 	Sections map[string]dailyDocSection `json:"sections"`
 }
 

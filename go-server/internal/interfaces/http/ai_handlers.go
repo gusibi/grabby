@@ -16,6 +16,7 @@ import (
 	"go.uber.org/zap"
 
 	appai "go-server/internal/application/ai"
+	"go-server/internal/application/podcast"
 	"go-server/internal/application/render"
 	"go-server/internal/domain/ai"
 	"go-server/internal/domain/item"
@@ -28,21 +29,23 @@ import (
 
 // AIHandlers encapsulates all AI HTTP handlers.
 type AIHandlers struct {
-	db           *sqlite.Database
-	aiEngine     *appai.AIEngine
-	dailyManager *appai.AIDailyManager
-	catalog      *catalog.Service
-	logger       *zap.Logger
+	db             *sqlite.Database
+	aiEngine       *appai.AIEngine
+	dailyManager   *appai.AIDailyManager
+	podcastManager *podcast.Manager
+	catalog        *catalog.Service
+	logger         *zap.Logger
 }
 
 // NewAIHandlers creates a new AIHandlers instance.
-func NewAIHandlers(db *sqlite.Database, aiEngine *appai.AIEngine, dailyManager *appai.AIDailyManager, catalogSvc *catalog.Service, logger *zap.Logger) *AIHandlers {
+func NewAIHandlers(db *sqlite.Database, aiEngine *appai.AIEngine, dailyManager *appai.AIDailyManager, podcastManager *podcast.Manager, catalogSvc *catalog.Service, logger *zap.Logger) *AIHandlers {
 	return &AIHandlers{
-		db:           db,
-		aiEngine:     aiEngine,
-		dailyManager: dailyManager,
-		catalog:      catalogSvc,
-		logger:       logger,
+		db:             db,
+		aiEngine:       aiEngine,
+		dailyManager:   dailyManager,
+		podcastManager: podcastManager,
+		catalog:        catalogSvc,
+		logger:         logger,
 	}
 }
 
@@ -222,6 +225,17 @@ func (h *AIHandlers) HandleDaily(c echo.Context) error {
 	content["categories_summary"] = report.CategoriesSummary
 	content["model_used"] = report.ModelUsed
 	content["generated_at"] = report.GeneratedAt
+	content["podcast_script"] = report.PodcastScript
+	content["audio_path"] = report.AudioPath
+	content["audio_url"] = report.AudioURL
+	content["audio_bytes"] = report.AudioBytes
+	content["audio_duration"] = report.AudioDuration
+	content["tts_provider"] = report.TTSProvider
+	content["tts_voice"] = report.TTSVoice
+	content["r2_report_url"] = report.R2ReportURL
+	if report.PublishedAt != nil {
+		content["published_at"] = report.PublishedAt
+	}
 
 	return c.JSON(http.StatusOK, content)
 }
@@ -946,9 +960,235 @@ func sanitizeID(value string) string {
 	return b.String()
 }
 
+// HandleDailyAudio streams the locally generated podcast MP3 for a report.
+func (h *AIHandlers) HandleDailyAudio(c echo.Context) error {
+	dateStr := c.QueryParam("date")
+	if dateStr == "" {
+		dateStr = time.Now().Format("2006-01-02")
+	}
+	reportType := c.QueryParam("type")
+	if reportType == "" {
+		reportType = "daily"
+	}
+	report, err := h.db.GetAIDailyReport(dateStr, reportType)
+	if err != nil {
+		return c.String(http.StatusInternalServerError, err.Error())
+	}
+	if report == nil || report.AudioPath == "" {
+		return aiErr(c, http.StatusNotFound, "Podcast audio not found for this report")
+	}
+	c.Response().Header().Set("Content-Type", "audio/mpeg")
+	return c.File(report.AudioPath)
+}
+
+// HandlePodcastRSS serves an Apple Podcasts / RSS 2.0 + iTunes XML feed for generated daily podcasts.
+func (h *AIHandlers) HandlePodcastRSS(c echo.Context) error {
+	limit := 50
+	if l, err := strconv.Atoi(c.QueryParam("limit")); err == nil && l > 0 {
+		limit = l
+	}
+	reports, err := h.db.GetAIDailyReports(limit, "")
+	if err != nil {
+		return c.String(http.StatusInternalServerError, err.Error())
+	}
+
+	r := c.Request()
+	baseURL := "http"
+	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
+		baseURL += "s"
+	}
+	baseURL += "://" + r.Host
+
+	st := ai.NormalizeAISettings(h.aiEngine.Settings())
+	meta := podcast.PodcastMeta{
+		Title:       st.PodcastTitle,
+		Description: st.PodcastDescription,
+		Author:      st.PodcastAuthor,
+		SiteURL:     st.PodcastSiteURL,
+		FeedURL:     baseURL + "/open/api/ai/podcast/rss",
+		CoverURL:    st.PodcastCoverURL,
+		Language:    "zh-cn",
+	}
+	if meta.SiteURL == "" {
+		meta.SiteURL = baseURL
+	}
+
+	rssXML := podcast.BuildPodcastRSS(meta, reports, func(rep ai.AIDailyReport) string {
+		if rep.AudioURL != "" {
+			return rep.AudioURL
+		}
+		if rep.AudioPath != "" {
+			return fmt.Sprintf("%s/open/api/ai/daily/audio?date=%s&type=%s", baseURL, rep.ReportDate, rep.ReportType)
+		}
+		return ""
+	})
+
+	c.Response().Header().Set("Content-Type", "application/rss+xml; charset=utf-8")
+	return c.String(http.StatusOK, rssXML)
+}
+
+// HandlePodcastGenerate generates podcast audio for an existing daily report (and publishes to R2 if enabled).
+func (h *AIHandlers) HandlePodcastGenerate(c echo.Context) error {
+	if h.podcastManager == nil {
+		return aiErr(c, http.StatusServiceUnavailable, "Podcast manager is not initialized")
+	}
+	var req struct {
+		Date       string `json:"date"`
+		ReportType string `json:"report_type"`
+	}
+	_ = c.Bind(&req)
+	if req.Date == "" {
+		req.Date = c.QueryParam("date")
+	}
+	if req.Date == "" {
+		req.Date = time.Now().Format("2006-01-02")
+	}
+	if req.ReportType == "" {
+		req.ReportType = "daily"
+	}
+
+	report, err := h.db.GetAIDailyReport(req.Date, req.ReportType)
+	if err != nil {
+		return aiErr(c, http.StatusInternalServerError, err.Error())
+	}
+	if report == nil {
+		return aiErr(c, http.StatusNotFound, "Daily report not found; generate the daily digest first")
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request().Context(), 5*time.Minute)
+	defer cancel()
+
+	updated, err := h.podcastManager.GenerateForReport(ctx, report)
+	if err != nil && (updated == nil || updated.AudioPath == "") {
+		return aiErr(c, http.StatusInternalServerError, err.Error())
+	}
+
+	resp := map[string]any{
+		"success":        true,
+		"report_date":    updated.ReportDate,
+		"report_type":    updated.ReportType,
+		"audio_path":     updated.AudioPath,
+		"audio_url":      updated.AudioURL,
+		"audio_bytes":    updated.AudioBytes,
+		"audio_duration": updated.AudioDuration,
+		"tts_provider":   updated.TTSProvider,
+		"tts_voice":      updated.TTSVoice,
+		"r2_report_url":  updated.R2ReportURL,
+	}
+	if err != nil {
+		resp["warning"] = err.Error()
+	}
+	return c.JSON(http.StatusOK, resp)
+}
+
+// HandlePodcastPublish uploads a daily report, its audio, updated index.json, and podcast.xml to Cloudflare R2.
+func (h *AIHandlers) HandlePodcastPublish(c echo.Context) error {
+	if h.podcastManager == nil {
+		return aiErr(c, http.StatusServiceUnavailable, "Podcast manager is not initialized")
+	}
+	var req struct {
+		Date       string `json:"date"`
+		ReportType string `json:"report_type"`
+	}
+	_ = c.Bind(&req)
+	if req.Date == "" {
+		req.Date = c.QueryParam("date")
+	}
+	if req.Date == "" {
+		req.Date = time.Now().Format("2006-01-02")
+	}
+	if req.ReportType == "" {
+		req.ReportType = "daily"
+	}
+
+	report, err := h.db.GetAIDailyReport(req.Date, req.ReportType)
+	if err != nil {
+		return aiErr(c, http.StatusInternalServerError, err.Error())
+	}
+	if report == nil {
+		return aiErr(c, http.StatusNotFound, "Daily report not found")
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request().Context(), 3*time.Minute)
+	defer cancel()
+
+	index, err := h.podcastManager.PublishToR2(ctx, report)
+	if err != nil {
+		return aiErr(c, http.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"success":        true,
+		"indexed_count":  len(index.Episodes),
+		"feed_url":       index.Podcast.FeedURL,
+		"site_url":       index.Podcast.SiteURL,
+		"r2_report_url":  report.R2ReportURL,
+		"audio_url":      report.AudioURL,
+	})
+}
+
+// HandleTestTTS tests the configured (or submitted) TTS provider by synthesizing a short sample.
+func (h *AIHandlers) HandleTestTTS(c echo.Context) error {
+	if h.podcastManager == nil {
+		return aiErr(c, http.StatusServiceUnavailable, "Podcast manager is not initialized")
+	}
+	st := h.aiEngine.Settings()
+	var req ai.AISettings
+	if err := c.Bind(&req); err == nil && (req.TTSProvider != "" || req.TTSAPIKey != "" || req.TTSVoice != "") {
+		st.TTSProvider = req.TTSProvider
+		st.TTSBaseURL = req.TTSBaseURL
+		st.TTSAPIKey = req.TTSAPIKey
+		st.TTSModel = req.TTSModel
+		st.TTSVoice = req.TTSVoice
+		st.TTSStylePrompt = req.TTSStylePrompt
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request().Context(), 45*time.Second)
+	defer cancel()
+
+	res, err := h.podcastManager.TestTTS(ctx, st)
+	if err != nil {
+		return aiErr(c, http.StatusBadRequest, err.Error())
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"success":          true,
+		"provider":         res.Provider,
+		"voice":            res.Voice,
+		"audio_bytes":      len(res.Audio),
+		"duration_seconds": res.DurationSeconds,
+	})
+}
+
+// HandleTestR2 verifies Cloudflare R2 credentials and bucket reachability.
+func (h *AIHandlers) HandleTestR2(c echo.Context) error {
+	if h.podcastManager == nil {
+		return aiErr(c, http.StatusServiceUnavailable, "Podcast manager is not initialized")
+	}
+	st := h.aiEngine.Settings()
+	var req ai.AISettings
+	if err := c.Bind(&req); err == nil && (req.R2AccountID != "" || req.R2BucketName != "") {
+		st.R2AccountID = req.R2AccountID
+		st.R2AccessKeyID = req.R2AccessKeyID
+		st.R2SecretAccessKey = req.R2SecretAccessKey
+		st.R2BucketName = req.R2BucketName
+		st.R2PublicBaseURL = req.R2PublicBaseURL
+		st.R2Prefix = req.R2Prefix
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request().Context(), 20*time.Second)
+	defer cancel()
+
+	if err := h.podcastManager.TestR2(ctx, st); err != nil {
+		return aiErr(c, http.StatusBadRequest, err.Error())
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"success": true,
+		"message": "Cloudflare R2 bucket connection verified",
+	})
+}
+
 // RegisterAIHandlers wires the AI read/generate/settings endpoints.
 func RegisterAIHandlers(openAPI, api *echo.Group, deps Dependencies) {
-	h := NewAIHandlers(deps.DB, deps.AIEngine, deps.DailyManager, deps.Catalog, deps.Logger)
+	h := NewAIHandlers(deps.DB, deps.AIEngine, deps.DailyManager, deps.PodcastManager, deps.Catalog, deps.Logger)
 	openAPI.GET("/ai/quality", h.HandleQuality)
 	openAPI.GET("/ai/categories", h.HandleCategories)
 	openAPI.GET("/ai/items", h.HandleItems)
@@ -956,6 +1196,8 @@ func RegisterAIHandlers(openAPI, api *echo.Group, deps Dependencies) {
 	openAPI.GET("/ai/daily", h.HandleDaily)
 	openAPI.GET("/ai/daily/list", h.HandleDailyList)
 	openAPI.GET("/ai/daily/rss", h.HandleDailyRSS)
+	openAPI.GET("/ai/daily/audio", h.HandleDailyAudio)
+	openAPI.GET("/ai/podcast/rss", h.HandlePodcastRSS)
 	openAPI.GET("/ai/stats", h.HandleStats)
 
 	api.GET("/ai/catalog", h.HandleCatalog)
@@ -963,6 +1205,10 @@ func RegisterAIHandlers(openAPI, api *echo.Group, deps Dependencies) {
 	api.POST("/ai/import", h.HandleImportConfig)
 	api.GET("/ai/usage", h.HandleUsage)
 	api.POST("/ai/daily/generate", h.HandleDailyGenerate)
+	api.POST("/ai/daily/podcast/generate", h.HandlePodcastGenerate)
+	api.POST("/ai/daily/podcast/publish", h.HandlePodcastPublish)
+	api.POST("/ai/tts/test", h.HandleTestTTS)
+	api.POST("/ai/r2/test", h.HandleTestR2)
 	api.POST("/ai/reanalyze/:id", h.HandleReanalyze)
 	api.POST("/ai/translate", h.HandleTranslate)
 	api.POST("/ai/interpret", h.HandleInterpret)

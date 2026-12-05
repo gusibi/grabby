@@ -17,16 +17,13 @@ import (
 
 const (
 	// dailyCandidateLimit bounds how many qualified items reach the editor
-	// model. A day routinely has 200+ items above the score threshold; feeding
-	// all of them makes the model treat the digest as a list of high scores
-	// instead of a selection of must-reads.
-	dailyCandidateLimit = 40
-	// dailyCandidatePerCategory keeps one busy category (usually tech/AI) from
-	// crowding every other category out of the candidate pool.
-	dailyCandidatePerCategory = 12
+	// model so the digest covers tech, AI, news, and user focus areas richly.
+	dailyCandidateLimit = 60
+	// dailyCandidatePerCategory keeps one busy category from crowding out others.
+	dailyCandidatePerCategory = 18
 	// maxDailyReportItems is the hard ceiling for a report body, dashboard
 	// excluded. Enforced after generation, not just asked for in the prompt.
-	maxDailyReportItems = 20
+	maxDailyReportItems = 30
 	// dailyDashboardSection is a stats panel, not editorial content, and does
 	// not count against the body budget.
 	dailyDashboardSection = "dashboard"
@@ -38,9 +35,10 @@ var errDailyReportOverBudget = errors.New("daily report exceeds item budget")
 
 // AIDailyManager handles generating and retrieving AI daily reports.
 type AIDailyManager struct {
-	db       *sqlite.Database
-	aiEngine *AIEngine
-	logger   *zap.Logger
+	db                *sqlite.Database
+	aiEngine          *AIEngine
+	logger            *zap.Logger
+	onReportGenerated func(context.Context, *domainai.AIDailyReport)
 }
 
 // NewAIDailyManager creates a new Daily Report manager.
@@ -50,6 +48,11 @@ func NewAIDailyManager(db *sqlite.Database, aiEngine *AIEngine, logger *zap.Logg
 		aiEngine: aiEngine,
 		logger:   logger,
 	}
+}
+
+// SetOnReportGenerated registers a post-generation hook (e.g., podcast TTS & R2 publishing).
+func (adm *AIDailyManager) SetOnReportGenerated(fn func(context.Context, *domainai.AIDailyReport)) {
+	adm.onReportGenerated = fn
 }
 
 // GenerateDailyReport compiles high quality items for a specific date (YYYY-MM-DD) and generates a markdown report.
@@ -128,6 +131,9 @@ func (adm *AIDailyManager) GenerateDailyReport(ctx context.Context, dateStr stri
 	prompt = strings.ReplaceAll(prompt, "{{.TotalItems}}", fmt.Sprintf("%d", totalItems))
 	prompt = strings.ReplaceAll(prompt, "{{.QualityItems}}", fmt.Sprintf("%d", len(items)))
 	prompt = strings.ReplaceAll(prompt, "{{.Date}}", dateStr)
+	if ctxBlock := adm.aiEngine.buildPersonalizationContext(); ctxBlock != "" {
+		prompt += "\n\n" + ctxBlock + "\n请优先收录与读者个人兴趣画像高度相关的内容以及标记为 VIP 的必读源。"
+	}
 
 	// Generate structured JSON via selector (with failover across profile+model slots)
 	var content string
@@ -189,6 +195,9 @@ func (adm *AIDailyManager) GenerateDailyReport(ctx context.Context, dateStr stri
 	}
 
 	adm.logger.Info("Successfully generated daily report", zap.String("date", dateStr), zap.Int("items_included", len(items)))
+	if adm.onReportGenerated != nil {
+		adm.onReportGenerated(ctx, &report)
+	}
 	return &report, nil
 }
 
@@ -279,6 +288,9 @@ func (adm *AIDailyManager) GenerateRangedReport(ctx context.Context, dateStr str
 	prompt = strings.ReplaceAll(prompt, "{{.TotalItems}}", fmt.Sprintf("%d", totalItems))
 	prompt = strings.ReplaceAll(prompt, "{{.QualityItems}}", fmt.Sprintf("%d", len(items)))
 	prompt = strings.ReplaceAll(prompt, "{{.Date}}", dateStr)
+	if ctxBlock := adm.aiEngine.buildPersonalizationContext(); ctxBlock != "" {
+		prompt += "\n\n" + ctxBlock + "\n请优先收录与读者个人兴趣画像高度相关的内容以及标记为 VIP 的必读源。"
+	}
 
 	var content string
 	usedModel := ""
@@ -340,6 +352,9 @@ func (adm *AIDailyManager) GenerateRangedReport(ctx context.Context, dateStr str
 		zap.String("date", dateStr),
 		zap.String("type", reportType),
 		zap.Int("items_included", len(items)))
+	if adm.onReportGenerated != nil {
+		adm.onReportGenerated(ctx, &report)
+	}
 	return &report, nil
 }
 

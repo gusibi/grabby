@@ -1,0 +1,159 @@
+---
+import { formatDuration } from '../lib/r2';
+
+interface Props {
+  audioUrl?: string;
+  durationSeconds?: number;
+  title: string;
+  provider?: string;
+  voice?: string;
+}
+
+const {
+  audioUrl = '',
+  durationSeconds = 0,
+  title,
+  provider = '',
+  voice = '',
+} = Astro.props;
+
+const totalLabel = formatDuration(durationSeconds);
+const hasAudio = Boolean(audioUrl);
+const playerId = `player-${Math.random().toString(36).slice(2, 8)}`;
+---
+
+<div class="player-bar" data-player={playerId} data-audio-url={audioUrl}>
+  {hasAudio && <audio preload="metadata" src={audioUrl} data-audio-el></audio>}
+
+  <div class="player-controls">
+    <button type="button" class="play-btn" data-play-btn disabled={!hasAudio} aria-label={`播放 ${title}`}>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-icon-play>
+        <path d="M3 2.5v11l10-5.5L3 2.5z" />
+      </svg>
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" data-icon-pause style="display:none">
+        <rect x="3" y="2.5" width="3.5" height="11" rx="1" />
+        <rect x="9.5" y="2.5" width="3.5" height="11" rx="1" />
+      </svg>
+      <span data-play-label>{hasAudio ? '收听本期播客' : '音频待发布至 R2'}</span>
+    </button>
+
+    <button type="button" class="skip-btn tabular" data-skip="-15" disabled={!hasAudio}>-15s</button>
+    <button type="button" class="skip-btn tabular" data-skip="30" disabled={!hasAudio}>+30s</button>
+
+    <div class="speed-group" role="group" aria-label="播放倍速">
+      {[1, 1.25, 1.5, 2].map((rate) => (
+        <button
+          type="button"
+          class="speed-btn tabular"
+          data-speed={rate}
+          aria-pressed={rate === 1 ? 'true' : 'false'}
+          disabled={!hasAudio}
+        >
+          {rate}x
+        </button>
+      ))}
+    </div>
+
+    <div class="player-actions-right">
+      {provider && (
+        <span>
+          语音引擎：{provider === 'xiaomi' ? '小米 MiMo' : provider === 'edge' ? 'Edge TTS' : provider}
+          {voice ? ` (${voice})` : ''}
+        </span>
+      )}
+      {hasAudio && (
+        <a href={audioUrl} download class="text-link">下载 MP3</a>
+      )}
+    </div>
+  </div>
+
+  <div class="progress-row tabular">
+    <span data-time-cur>00:00</span>
+    <input
+      type="range"
+      class="progress-range"
+      min="0"
+      max={durationSeconds || 100}
+      value="0"
+      step="1"
+      disabled={!hasAudio}
+      aria-label="播放进度"
+      data-progress
+    />
+    <span data-time-total>{totalLabel}</span>
+  </div>
+</div>
+
+<script>
+  function fmtTime(sec: number): string {
+    if (!Number.isFinite(sec) || sec < 0) return '00:00';
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-player]').forEach((root) => {
+    const audio = root.querySelector<HTMLAudioElement>('[data-audio-el]');
+    const playBtn = root.querySelector<HTMLButtonElement>('[data-play-btn]');
+    const playLabel = root.querySelector<HTMLElement>('[data-play-label]');
+    const iconPlay = root.querySelector<SVGElement>('[data-icon-play]');
+    const iconPause = root.querySelector<SVGElement>('[data-icon-pause]');
+    const progress = root.querySelector<HTMLInputElement>('[data-progress]');
+    const curEl = root.querySelector<HTMLElement>('[data-time-cur]');
+    const totalEl = root.querySelector<HTMLElement>('[data-time-total]');
+
+    if (!audio || !playBtn || !progress) return;
+
+    const syncPlayUI = () => {
+      const playing = !audio.paused;
+      if (iconPlay) iconPlay.style.display = playing ? 'none' : 'block';
+      if (iconPause) iconPause.style.display = playing ? 'block' : 'none';
+      if (playLabel) playLabel.textContent = playing ? '暂停播放' : '收听本期播客';
+    };
+
+    playBtn.addEventListener('click', () => {
+      if (audio.paused) {
+        audio.play().catch(() => {});
+      } else {
+        audio.pause();
+      }
+    });
+
+    audio.addEventListener('play', syncPlayUI);
+    audio.addEventListener('pause', syncPlayUI);
+    audio.addEventListener('ended', syncPlayUI);
+
+    audio.addEventListener('loadedmetadata', () => {
+      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+        progress.max = String(Math.floor(audio.duration));
+        if (totalEl) totalEl.textContent = fmtTime(audio.duration);
+      }
+    });
+
+    audio.addEventListener('timeupdate', () => {
+      progress.value = String(Math.floor(audio.currentTime));
+      if (curEl) curEl.textContent = fmtTime(audio.currentTime);
+    });
+
+    progress.addEventListener('input', () => {
+      audio.currentTime = Number(progress.value);
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-skip]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const delta = Number(btn.dataset.skip || '0');
+        audio.currentTime = Math.max(0, Math.min(audio.duration || Infinity, audio.currentTime + delta));
+      });
+    });
+
+    root.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rate = Number(btn.dataset.speed || '1');
+        audio.playbackRate = rate;
+        root.querySelectorAll<HTMLButtonElement>('[data-speed]').forEach((other) => {
+          other.setAttribute('aria-pressed', other === btn ? 'true' : 'false');
+        });
+      });
+    });
+  });
+</script>

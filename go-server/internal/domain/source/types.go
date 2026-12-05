@@ -14,9 +14,12 @@ type Source struct {
 	Config          string     `json:"config"`
 	LastETag        *string    `json:"last_etag"`
 	LastModified    *string    `json:"last_modified"`
-	LastFetchAt     *time.Time `json:"last_fetch_at"`
-	LastFetchStatus *string    `json:"last_fetch_status"`
-	Category        string     `json:"category"` // topic category: e.g. "AI", "科技新闻"
+	LastFetchAt         *time.Time `json:"last_fetch_at"`
+	LastFetchStatus     *string    `json:"last_fetch_status"`
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	HealthState         string     `json:"health_state,omitempty"`
+	HealthMessage       string     `json:"health_message,omitempty"`
+	Category            string     `json:"category"` // topic category: e.g. "AI", "科技新闻"
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 }

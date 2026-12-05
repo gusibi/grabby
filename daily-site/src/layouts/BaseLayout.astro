@@ -1,0 +1,68 @@
+---
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+  description?: string;
+  activeNav?: 'daily' | 'podcast';
+  feedUrl?: string;
+  isDemo?: boolean;
+}
+
+const {
+  title,
+  description = '由 Grabby AI 自动筛选与播报的每日精选资讯日报与音频播客。',
+  activeNav = 'daily',
+  feedUrl = '/podcast.xml',
+  isDemo = false,
+} = Astro.props;
+---
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="alternate" type="application/rss+xml" title="Grabby News 每日播客" href={feedUrl} />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,600;6..72,700&family=Noto+Sans+SC:wght@400;500;600;700&family=Noto+Serif+SC:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class="container site-header-inner">
+        <a href="/" class="brand-wordmark">
+          <span class="brand-mark" aria-hidden="true"></span>
+          <span>Grabby News</span>
+        </a>
+        <nav class="site-nav" aria-label="主导航">
+          <a href="/" aria-current={activeNav === 'daily' ? 'page' : undefined}>每日日报</a>
+          <a href="/podcast" aria-current={activeNav === 'podcast' ? 'page' : undefined}>播客节目</a>
+          <a href={feedUrl}>RSS 订阅</a>
+        </nav>
+      </div>
+    </header>
+
+    {isDemo && (
+      <div class="demo-banner">
+        <div class="container">
+          当前展示示例预览数据。在 Grabby 设置中配置 Cloudflare R2 并发布后，页面会自动同步你的最新日报与播客索引。
+        </div>
+      </div>
+    )}
+
+    <slot />
+
+    <footer class="site-footer">
+      <div class="container site-footer-inner">
+        <span>Grabby News · 基于 Astro 与 Cloudflare R2 构建</span>
+        <a href={feedUrl} class="text-link">Podcast RSS 2.0 订阅源</a>
+      </div>
+    </footer>
+  </body>
+</html>

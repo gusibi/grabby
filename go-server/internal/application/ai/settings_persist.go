@@ -72,6 +72,34 @@ func PersistSettings(store SettingsStore, reloader SettingsReloader, req domaina
 	_ = store.SaveSetting("asr_model", req.ASRModel)
 	_ = store.SaveSetting("asr_local_command", req.ASRLocalCommand)
 
+	ttsEnabledStr := "false"
+	if req.TTSEnabled {
+		ttsEnabledStr = "true"
+	}
+	r2EnabledStr := "false"
+	if req.R2Enabled {
+		r2EnabledStr = "true"
+	}
+	_ = store.SaveSetting("tts_enabled", ttsEnabledStr)
+	_ = store.SaveSetting("tts_provider", req.TTSProvider)
+	_ = store.SaveSetting("tts_base_url", req.TTSBaseURL)
+	_ = store.SaveSetting("tts_api_key", req.TTSAPIKey)
+	_ = store.SaveSetting("tts_model", req.TTSModel)
+	_ = store.SaveSetting("tts_voice", req.TTSVoice)
+	_ = store.SaveSetting("tts_style_prompt", req.TTSStylePrompt)
+	_ = store.SaveSetting("r2_enabled", r2EnabledStr)
+	_ = store.SaveSetting("r2_account_id", req.R2AccountID)
+	_ = store.SaveSetting("r2_access_key_id", req.R2AccessKeyID)
+	_ = store.SaveSetting("r2_secret_access_key", req.R2SecretAccessKey)
+	_ = store.SaveSetting("r2_bucket_name", req.R2BucketName)
+	_ = store.SaveSetting("r2_public_base_url", req.R2PublicBaseURL)
+	_ = store.SaveSetting("r2_prefix", req.R2Prefix)
+	_ = store.SaveSetting("podcast_title", req.PodcastTitle)
+	_ = store.SaveSetting("podcast_description", req.PodcastDescription)
+	_ = store.SaveSetting("podcast_author", req.PodcastAuthor)
+	_ = store.SaveSetting("podcast_site_url", req.PodcastSiteURL)
+	_ = store.SaveSetting("podcast_cover_url", req.PodcastCoverURL)
+
 	// 1b. Normalized tables (connections / models / route) are authoritative
 	// for the engine and the usage dashboard.
 	if err := store.ReplaceAIConnections(req.Profiles); err != nil {

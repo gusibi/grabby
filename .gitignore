@@ -38,6 +38,7 @@ go-cli/grabby.exe
 
 # Astro / Site
 .astro/
+.wrangler/
 site/dist/
 
 # Chrome Extension

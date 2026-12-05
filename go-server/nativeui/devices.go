@@ -7,6 +7,98 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func (a *App) onlineBrowserCount() int {
+	if len(a.browsers) == 0 {
+		return a.health.BrowserCount
+	}
+	online := 0
+	for _, b := range a.browsers {
+		if b.Online {
+			online++
+		}
+	}
+	return online
+}
+
+func (a *App) browserConnected() bool {
+	if len(a.browsers) > 0 {
+		return a.onlineBrowserCount() > 0
+	}
+	return a.health.BrowserConnected || a.health.BrowserCount > 0
+}
+
+func (a *App) syncBrowserHealth() {
+	online := a.onlineBrowserCount()
+	a.health.BrowserCount = online
+	a.health.BrowserConnected = online > 0
+}
+
+func (a *App) applyLocalBrowserAction(action, connID string) {
+	switch action {
+	case "kick":
+		for i := range a.browsers {
+			if a.browsers[i].ConnID == connID {
+				a.browsers[i].Online = false
+			}
+		}
+	case "ban":
+		for i := range a.browsers {
+			if a.browsers[i].ConnID == connID {
+				a.browsers[i].Online = false
+				a.browsers[i].Banned = true
+			}
+		}
+	case "unban":
+		for i := range a.browsers {
+			if a.browsers[i].ConnID == connID {
+				a.browsers[i].Banned = false
+			}
+		}
+	case "delete":
+		a.browsers = slices.DeleteFunc(a.browsers, func(device Browser) bool {
+			return device.ConnID == connID
+		})
+	}
+	a.syncBrowserHealth()
+}
+
+func (a *App) refreshBrowserState() {
+	if a.win == nil || a.client == nil {
+		return
+	}
+	go func() {
+		h, herr := a.client.health()
+		b, berr := a.client.browsers()
+		a.win.Update(func() {
+			if herr == nil {
+				a.health = h
+			}
+			if berr == nil {
+				a.browsers = b.Browsers
+				a.syncBrowserHealth()
+			}
+		})
+	}()
+}
+
+func (a *App) performBrowserAction(action, connID, toastText string) error {
+	if err := a.client.browserAction(action, connID); err != nil {
+		return err
+	}
+	if a.win != nil {
+		a.win.Update(func() {
+			a.applyLocalBrowserAction(action, connID)
+			if toastText != "" {
+				a.toasts = append(a.toasts, toastMsg{Text: toastText})
+			}
+		})
+	} else {
+		a.applyLocalBrowserAction(action, connID)
+	}
+	a.refreshBrowserState()
+	return nil
+}
+
 func (a *App) devicesView(c *ui.Context) ui.Element {
 	return ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Padding(24, 30).Gap(16).Children(func() {
@@ -14,20 +106,16 @@ func (a *App) devicesView(c *ui.Context) ui.Element {
 			t := c.Theme()
 
 			ui.Row(c).Padding(15, 17).Background(t.Surface).Border(1, t.Border).Radius(14).Gap(12).AlignItems(ui.Center).Children(func() {
-				online := 0
-				for _, b := range a.browsers {
-					if b.Online {
-						online++
-					}
-				}
+				online := a.onlineBrowserCount()
+				connected := a.browserConnected()
 				dot := t.Danger
-				if a.health.BrowserConnected {
+				if connected {
 					dot = t.Success
 				}
 				ui.Box(c).Size(9, 9).Radius(5).Background(dot)
 				ui.Column(c).Gap(1).Grow(1).Children(func() {
 					label := tr("No extension connected")
-					if a.health.BrowserConnected {
+					if connected {
 						label = tr("Extension connected")
 					}
 					ui.Text(c, label).FontSize(14).FontWeight(650)
@@ -88,17 +176,17 @@ func (a *App) deviceRow(c *ui.Context, b Browser) {
 		})
 		if b.Online {
 			quietButton(c, tr("Disconnect")).FontSize(11).OnClick(func() {
-				a.runAsync(tr("Disconnected"), func() error { return a.client.browserAction("kick", b.ConnID) })
+				a.runAsync("", func() error { return a.performBrowserAction("kick", b.ConnID, tr("Disconnected")) })
 			})
 		}
 		if b.Banned {
 			quietButton(c, tr("Unblock")).FontSize(11).OnClick(func() {
-				a.runAsync(tr("Unblocked"), func() error { return a.client.browserAction("unban", b.ConnID) })
+				a.runAsync("", func() error { return a.performBrowserAction("unban", b.ConnID, tr("Unblocked")) })
 			})
 		} else {
 			quietButton(c, tr("Block")).FontSize(11).TextColor(t.Danger).OnClick(func() {
 				a.ask(tr("Block browser"), tr("“%s” will not be able to register again until you unblock it.", orDefault(b.Name, b.ConnID)), tr("Block"), func() error {
-					return a.client.browserAction("ban", b.ConnID)
+					return a.performBrowserAction("ban", b.ConnID, tr("Blocked"))
 				})
 			})
 		}
@@ -106,22 +194,7 @@ func (a *App) deviceRow(c *ui.Context, b Browser) {
 			quietButton(c, tr("Delete")).FontSize(11).TextColor(t.Danger).OnClick(func() {
 				name := orDefault(b.Name, b.ConnID)
 				a.ask(tr("Delete browser"), tr("This removes the registration and any block for “%s”. The extension shows up again the next time it connects.", name), tr("Delete"), func() error {
-					if err := a.client.browserAction("delete", b.ConnID); err != nil {
-						return err
-					}
-					a.win.Update(func() {
-						a.browsers = slices.DeleteFunc(a.browsers, func(device Browser) bool {
-							return device.ConnID == b.ConnID
-						})
-						switch a.loading {
-						case "devices", "today", "library", "apihub":
-							a.seq++
-							a.loading = ""
-							a.ensureData()
-						}
-						a.toasts = append(a.toasts, toastMsg{Text: tr("Browser deleted")})
-					})
-					return nil
+					return a.performBrowserAction("delete", b.ConnID, tr("Browser deleted"))
 				})
 			})
 		}

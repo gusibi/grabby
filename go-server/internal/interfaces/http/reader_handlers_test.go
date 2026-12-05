@@ -11,7 +11,7 @@ import (
 )
 
 func TestHandleTranslateRejectsEmptyDocument(t *testing.T) {
-	h := NewAIHandlers(nil, nil, nil, nil, zap.NewNop())
+	h := NewAIHandlers(nil, nil, nil, nil, nil, zap.NewNop())
 	req := httptest.NewRequest(http.MethodPost, "/api/ai/translate", strings.NewReader(`{"item_id":1}`))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
@@ -26,7 +26,7 @@ func TestHandleTranslateRejectsEmptyDocument(t *testing.T) {
 }
 
 func TestHandleInterpretRequiresItemID(t *testing.T) {
-	h := NewAIHandlers(nil, nil, nil, nil, zap.NewNop())
+	h := NewAIHandlers(nil, nil, nil, nil, nil, zap.NewNop())
 	req := httptest.NewRequest(http.MethodPost, "/api/ai/interpret", strings.NewReader(`{}`))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
@@ -41,7 +41,7 @@ func TestHandleInterpretRequiresItemID(t *testing.T) {
 }
 
 func TestHandleChatRequiresItemID(t *testing.T) {
-	h := NewAIHandlers(nil, nil, nil, nil, zap.NewNop())
+	h := NewAIHandlers(nil, nil, nil, nil, nil, zap.NewNop())
 	req := httptest.NewRequest(http.MethodPost, "/api/ai/chat", strings.NewReader(`{}`))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
