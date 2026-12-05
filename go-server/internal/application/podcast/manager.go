@@ -55,8 +55,12 @@ func (m *Manager) GenerateForReport(ctx context.Context, report *domainai.AIDail
 	if report == nil {
 		return nil, fmt.Errorf("report is nil")
 	}
+	started := time.Now()
+	slug := EpisodeSlug(report.ReportDate, report.ReportType)
+	ttsLogID, _ := m.db.StartTaskLog("tts_podcast", slug, "auto")
+
 	settings := domainai.NormalizeAISettings(m.settingsProvider.Settings())
-	script := BuildScript(*report)
+	script := BuildScriptWithTemplate(*report, settings.PodcastScriptPrompt)
 
 	m.logger.Info("Generating podcast audio for daily report",
 		zap.String("date", report.ReportDate),
@@ -65,15 +69,17 @@ func (m *Manager) GenerateForReport(ctx context.Context, report *domainai.AIDail
 
 	res, err := m.synthesizer.Synthesize(ctx, settings, script)
 	if err != nil {
+		_ = m.db.FinishTaskLog(ttsLogID, "failed", "", err.Error(), time.Since(started).Milliseconds())
 		return nil, fmt.Errorf("synthesize podcast audio: %w", err)
 	}
 
 	if err := os.MkdirAll(m.audioDir, 0755); err != nil {
+		_ = m.db.FinishTaskLog(ttsLogID, "failed", "", err.Error(), time.Since(started).Milliseconds())
 		return nil, fmt.Errorf("create podcast audio dir: %w", err)
 	}
-	slug := EpisodeSlug(report.ReportDate, report.ReportType)
 	audioPath := filepath.Join(m.audioDir, slug+".mp3")
 	if err := os.WriteFile(audioPath, res.Audio, 0644); err != nil {
+		_ = m.db.FinishTaskLog(ttsLogID, "failed", "", err.Error(), time.Since(started).Milliseconds())
 		return nil, fmt.Errorf("write podcast audio file: %w", err)
 	}
 
@@ -85,8 +91,17 @@ func (m *Manager) GenerateForReport(ctx context.Context, report *domainai.AIDail
 	report.TTSVoice = res.Voice
 
 	if err := m.db.UpdateAIDailyReportPodcast(*report); err != nil {
+		_ = m.db.FinishTaskLog(ttsLogID, "failed", "", err.Error(), time.Since(started).Milliseconds())
 		return nil, fmt.Errorf("save podcast metadata to db: %w", err)
 	}
+
+	_ = m.db.FinishTaskLog(
+		ttsLogID,
+		"success",
+		fmt.Sprintf("%s (%s) · 时长 %s · %.1f KB", res.Provider, res.Voice, FormatITunesDuration(res.DurationSeconds), float64(len(res.Audio))/1024.0),
+		"",
+		time.Since(started).Milliseconds(),
+	)
 
 	m.logger.Info("Podcast audio generated",
 		zap.String("slug", slug),
@@ -109,11 +124,24 @@ func (m *Manager) GenerateForReport(ctx context.Context, report *domainai.AIDail
 
 // PublishToR2 uploads the daily report (JSON + Markdown), podcast MP3 (if present),
 // updated site index (`index.json`), and Podcast RSS feed (`podcast.xml`) to Cloudflare R2.
-func (m *Manager) PublishToR2(ctx context.Context, report *domainai.AIDailyReport) (*SiteIndex, error) {
+func (m *Manager) PublishToR2(ctx context.Context, report *domainai.AIDailyReport) (resIndex *SiteIndex, retErr error) {
 	if report == nil {
 		return nil, fmt.Errorf("report is nil")
 	}
+	started := time.Now()
+	slug := EpisodeSlug(report.ReportDate, report.ReportType)
+	r2LogID, _ := m.db.StartTaskLog("r2_publish", slug, "auto")
 	settings := domainai.NormalizeAISettings(m.settingsProvider.Settings())
+	defer func() {
+		dur := time.Since(started).Milliseconds()
+		if retErr != nil {
+			_ = m.db.FinishTaskLog(r2LogID, "failed", "", retErr.Error(), dur)
+		} else if resIndex != nil {
+			summary := fmt.Sprintf("Bucket %s · 已索引 %d 期 · JSON/MD/MP3/RSS 已更新", settings.R2BucketName, len(resIndex.Episodes))
+			_ = m.db.FinishTaskLog(r2LogID, "success", summary, "", dur)
+		}
+	}()
+
 	r2Cfg := R2Config{
 		AccountID:       settings.R2AccountID,
 		AccessKeyID:     settings.R2AccessKeyID,
@@ -127,7 +155,6 @@ func (m *Manager) PublishToR2(ctx context.Context, report *domainai.AIDailyRepor
 	}
 
 	client := NewR2Client(r2Cfg)
-	slug := EpisodeSlug(report.ReportDate, report.ReportType)
 
 	// 1. Upload audio MP3 if available on disk
 	audioRel := fmt.Sprintf("audio/%s.mp3", slug)

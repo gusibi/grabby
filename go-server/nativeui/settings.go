@@ -78,6 +78,9 @@ func (a *App) settingsView(c *ui.Context) ui.Element {
 							ui.TextArea(c, &a.promptSystem).Height(120).Font("monospace").Placeholder(tr("Use the built-in prompt")).MaxWidth(640)
 							ui.Text(c, tr("AI Digest")).FontSize(12).TextColor(textSoft(c))
 							ui.TextArea(c, &a.promptDaily).Height(120).Font("monospace").Placeholder(tr("Use the built-in prompt")).MaxWidth(640)
+							ui.Text(c, tr("Podcast script template")).FontSize(12).TextColor(textSoft(c))
+							ui.TextArea(c, &a.promptPodcast).Height(120).Font("monospace").Placeholder("{{.Date}} {{.Time}}，欢迎收听 Grabby News {{.TypeLabel}}。\n\n{{.NewsBody}}\n\n以上就是本期全部内容，感谢收听。").MaxWidth(640)
+							hint(c, tr("Variables: {{.Date}}, {{.Time}}, {{.Weekday}}, {{.TypeLabel}}, {{.Title}}, {{.NewsBody}}"))
 						})
 					})
 					a.settingsSection(c, tr("Digest schedule"), tr("Generates the morning and evening digests automatically. Timing changes apply after restarting the app."), func() {
@@ -334,19 +337,117 @@ func (a *App) ttsSection(c *ui.Context, d *AISettings) {
 				ui.TextInput(c, &d.TTSModel).Font("monospace").Placeholder("mimo-v2.5-tts").MaxWidth(420)
 			})
 			ui.Field(c, tr("Voice"), func() {
-				ui.TextInput(c, &d.TTSVoice).Placeholder("mimo_default / 冰糖 / 茉莉 / zh-CN-XiaoxiaoNeural").MaxWidth(420)
+				switch d.TTSProvider {
+				case "auto", "xiaomi", "":
+					voices := []struct{ ID, Label string }{
+						{"mimo_default", "MiMo-默认 (mimo_default)"},
+						{"冰糖", "冰糖 · 中文 / 女性"},
+						{"茉莉", "茉莉 · 中文 / 女性"},
+						{"苏打", "苏打 · 中文 / 男性"},
+						{"白桦", "白桦 · 中文 / 男性"},
+						{"Mia", "Mia · 英文 / 女性"},
+						{"Chloe", "Chloe · 英文 / 女性"},
+						{"Milo", "Milo · 英文 / 男性"},
+						{"Dean", "Dean · 英文 / 男性"},
+					}
+					labels := make([]string, len(voices))
+					cur := voices[0].Label
+					for i, v := range voices {
+						labels[i] = v.Label
+						if d.TTSVoice == v.ID {
+							cur = v.Label
+						}
+					}
+					if ui.Select(c, &cur, labels).MaxWidth(280).Changed() {
+						for _, v := range voices {
+							if v.Label == cur {
+								d.TTSVoice = v.ID
+								break
+							}
+						}
+					}
+				case "edge":
+					voices := []struct{ ID, Label string }{
+						{"zh-CN-XiaoxiaoNeural", "晓晓 · 中文 / 女性 (Xiaoxiao)"},
+						{"zh-CN-YunxiNeural", "云希 · 中文 / 男性 (Yunxi)"},
+						{"zh-CN-YunjianNeural", "云健 · 中文 / 男性播音 (Yunjian)"},
+						{"zh-CN-XiaoyiNeural", "晓伊 · 中文 / 女性 (Xiaoyi)"},
+						{"en-US-AriaNeural", "Aria · 英文 / 女性"},
+						{"en-US-GuyNeural", "Guy · 英文 / 男性"},
+					}
+					labels := make([]string, len(voices))
+					cur := voices[0].Label
+					for i, v := range voices {
+						labels[i] = v.Label
+						if d.TTSVoice == v.ID {
+							cur = v.Label
+						}
+					}
+					if ui.Select(c, &cur, labels).MaxWidth(280).Changed() {
+						for _, v := range voices {
+							if v.Label == cur {
+								d.TTSVoice = v.ID
+								break
+							}
+						}
+					}
+				case "openai":
+					voices := []string{"alloy", "echo", "fable", "onyx", "nova", "shimmer"}
+					cur := voices[0]
+					for _, v := range voices {
+						if d.TTSVoice == v {
+							cur = v
+						}
+					}
+					if ui.Select(c, &cur, voices).MaxWidth(220).Changed() {
+						d.TTSVoice = cur
+					}
+				default:
+					ui.TextInput(c, &d.TTSVoice).Placeholder("mimo_default / alloy").MaxWidth(420)
+				}
 			})
 			ui.Field(c, tr("Style Prompt"), func() {
 				ui.TextInput(c, &d.TTSStylePrompt).Placeholder(tr("Optional tone/style instruction for Xiaomi MiMo TTS")).MaxWidth(420)
 			})
 		})
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			primaryButton(c, tr("Save TTS settings"), false).OnClick(func() { a.saveAIDraft() })
-			quietButton(c, tr("Test TTS")).FontSize(12).OnClick(func() {
-				a.runAsync(tr("Testing TTS synthesis"), func() error {
-					return a.client.testTTS(d)
-				})
+			if a.ttsTesting {
+				ui.Spinner(c)
+			}
+			label := tr("Test TTS")
+			if a.ttsTesting {
+				label = tr("Testing…")
+			}
+			quietButtonDisabled(c, label, a.ttsTesting).FontSize(12).OnClick(func() {
+				snapshot := *d
+				a.ttsTesting = true
+				a.ttsTestMsg = ""
+				a.ttsTestErr = false
+				go func() {
+					res, err := a.client.testTTS(&snapshot)
+					a.win.Update(func() {
+						a.ttsTesting = false
+						if err != nil {
+							a.ttsTestErr = true
+							a.ttsTestMsg = err.Error()
+							a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
+							return
+						}
+						msg := tr("TTS test succeeded · %s (%s) · %ds", res.Provider, res.Voice, res.DurationSeconds)
+						a.ttsTestErr = false
+						a.ttsTestMsg = msg
+						a.toasts = append(a.toasts, toastMsg{Text: msg})
+					})
+				}()
 			})
+			if a.ttsTestMsg != "" {
+				if a.ttsTestErr {
+					dangerChip(c, a.ttsTestMsg)
+				} else {
+					accentChip(c, a.ttsTestMsg)
+				}
+			}
 		})
 	})
 }
@@ -372,13 +473,44 @@ func (a *App) r2PublishSection(c *ui.Context, d *AISettings) {
 			ui.Field(c, tr("Podcast Title"), func() { ui.TextInput(c, &d.PodcastTitle).Placeholder("Grabby News 每日播客").MaxWidth(420) })
 			ui.Field(c, tr("Podcast Author"), func() { ui.TextInput(c, &d.PodcastAuthor).Placeholder("Grabby AI").MaxWidth(420) })
 		})
-		ui.Row(c).Gap(8).Children(func() {
+		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
 			primaryButton(c, tr("Save R2 settings"), false).OnClick(func() { a.saveAIDraft() })
-			quietButton(c, tr("Test R2 connection")).FontSize(12).OnClick(func() {
-				a.runAsync(tr("Testing Cloudflare R2"), func() error {
-					return a.client.testR2(d)
-				})
+			if a.r2Testing {
+				ui.Spinner(c)
+			}
+			label := tr("Test R2 connection")
+			if a.r2Testing {
+				label = tr("Testing…")
+			}
+			quietButtonDisabled(c, label, a.r2Testing).FontSize(12).OnClick(func() {
+				snapshot := *d
+				a.r2Testing = true
+				a.r2TestMsg = ""
+				a.r2TestErr = false
+				go func() {
+					err := a.client.testR2(&snapshot)
+					a.win.Update(func() {
+						a.r2Testing = false
+						if err != nil {
+							a.r2TestErr = true
+							a.r2TestMsg = err.Error()
+							a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
+							return
+						}
+						msg := tr("Cloudflare R2 connected")
+						a.r2TestErr = false
+						a.r2TestMsg = msg
+						a.toasts = append(a.toasts, toastMsg{Text: msg})
+					})
+				}()
 			})
+			if a.r2TestMsg != "" {
+				if a.r2TestErr {
+					dangerChip(c, a.r2TestMsg)
+				} else {
+					accentChip(c, a.r2TestMsg)
+				}
+			}
 		})
 	})
 }

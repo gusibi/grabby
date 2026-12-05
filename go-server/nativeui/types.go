@@ -315,6 +315,23 @@ type ReportList struct {
 	Reports []ReportListItem `json:"reports"`
 }
 
+type TaskLog struct {
+	ID           int64      `json:"id"`
+	TaskType     string     `json:"task_type"`
+	Target       string     `json:"target"`
+	TriggerType  string     `json:"trigger_type"`
+	Status       string     `json:"status"`
+	Summary      string     `json:"summary"`
+	ErrorMessage string     `json:"error_message"`
+	DurationMS   int64      `json:"duration_ms"`
+	StartedAt    time.Time  `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+}
+
+type TaskLogsEnvelope struct {
+	Logs []TaskLog `json:"logs"`
+}
+
 type ProviderProfile struct {
 	ID                string   `json:"id"`
 	Name              string   `json:"name"`
@@ -377,8 +394,9 @@ type AISettings struct {
 	PodcastTitle       string `json:"podcast_title"`
 	PodcastDescription string `json:"podcast_description"`
 	PodcastAuthor      string `json:"podcast_author"`
-	PodcastSiteURL     string `json:"podcast_site_url"`
-	PodcastCoverURL    string `json:"podcast_cover_url"`
+	PodcastSiteURL      string `json:"podcast_site_url"`
+	PodcastCoverURL     string `json:"podcast_cover_url"`
+	PodcastScriptPrompt string `json:"podcast_script_prompt"`
 }
 
 type AISettingsEnvelope struct {

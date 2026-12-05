@@ -106,6 +106,7 @@ type viewData struct {
 	desktop    *DesktopSettings
 	asrEnv     *ASREnv
 	daily      *DailyReport
+	taskLogs   []TaskLog
 	todayDaily *DailyReport
 	todayPicks []Item
 	err        error
@@ -198,6 +199,17 @@ type App struct {
 	// while and must not be started twice.
 	dataBusy bool
 
+	// TTS / R2 test & podcast action state
+	ttsTesting  bool
+	ttsTestMsg  string
+	ttsTestErr  bool
+	r2Testing   bool
+	r2TestMsg     string
+	r2TestErr     bool
+	podcastBusy   bool
+	taskLogs      []TaskLog
+	taskLogFilter string
+
 	reader     Reader
 	readerWV   *mygo.WebView
 	readerDocs *readerServer
@@ -276,6 +288,7 @@ type App struct {
 	tokenReveal   bool
 	promptSystem  string
 	promptDaily   string
+	promptPodcast string
 	settingsBusy  bool
 	update        updateState
 
@@ -883,6 +896,9 @@ func (a *App) fetch(view string) viewData {
 		if l, err := a.client.dailyList(30); err == nil {
 			d.dailyList = l
 		}
+		if logs, err := a.client.taskLogs(a.taskLogFilter, 40); err == nil {
+			d.taskLogs = logs
+		}
 	case "devices":
 		if b, err := a.client.browsers(); err == nil {
 			d.browsers = &b
@@ -986,6 +1002,9 @@ func (a *App) applyData(view string, d viewData) {
 	adopt := view == "daily" && a.adoptNewestDaily(d)
 	if d.daily != nil && !adopt {
 		a.daily = d.daily
+	}
+	if view == "daily" && d.taskLogs != nil {
+		a.taskLogs = d.taskLogs
 	}
 	if adopt {
 		// The pane keeps loading rather than flashing "none" for the day and

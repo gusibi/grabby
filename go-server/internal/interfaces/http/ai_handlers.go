@@ -1186,6 +1186,24 @@ func (h *AIHandlers) HandleTestR2(c echo.Context) error {
 	})
 }
 
+// HandleTaskLogs returns persisted execution logs for daily reports, TTS podcast generation,
+// Cloudflare R2 publishing, and ASR audio transcription.
+func (h *AIHandlers) HandleTaskLogs(c echo.Context) error {
+	taskType := c.QueryParam("type")
+	limit := 50
+	if l, err := strconv.Atoi(c.QueryParam("limit")); err == nil && l > 0 {
+		limit = l
+	}
+	logs, err := h.db.GetTaskLogs(taskType, limit)
+	if err != nil {
+		return aiErr(c, http.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"success": true,
+		"logs":    logs,
+	})
+}
+
 // RegisterAIHandlers wires the AI read/generate/settings endpoints.
 func RegisterAIHandlers(openAPI, api *echo.Group, deps Dependencies) {
 	h := NewAIHandlers(deps.DB, deps.AIEngine, deps.DailyManager, deps.PodcastManager, deps.Catalog, deps.Logger)
@@ -1198,7 +1216,10 @@ func RegisterAIHandlers(openAPI, api *echo.Group, deps Dependencies) {
 	openAPI.GET("/ai/daily/rss", h.HandleDailyRSS)
 	openAPI.GET("/ai/daily/audio", h.HandleDailyAudio)
 	openAPI.GET("/ai/podcast/rss", h.HandlePodcastRSS)
+	openAPI.GET("/ai/task-logs", h.HandleTaskLogs)
 	openAPI.GET("/ai/stats", h.HandleStats)
+
+	api.GET("/ai/task-logs", h.HandleTaskLogs)
 
 	api.GET("/ai/catalog", h.HandleCatalog)
 	api.POST("/ai/models/discover", h.HandleDiscoverModels)

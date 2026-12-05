@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	domainai "go-server/internal/domain/ai"
 )
@@ -91,30 +92,62 @@ func orderedSectionKeys(sections map[string]ReportSection) []string {
 	return keys
 }
 
-// BuildScript converts a daily report into a clean, natural Chinese broadcast script for TTS.
+// DefaultPodcastScriptTemplate is the concise evening-news style broadcast format:
+// states today's date and time directly, then reads the news with zero meta-filler.
+const DefaultPodcastScriptTemplate = `{{.Date}} {{.Time}}，欢迎收听 Grabby News {{.TypeLabel}}。
+
+{{.NewsBody}}
+
+以上就是本期全部内容，感谢收听。`
+
+// BuildScript converts a daily report into a clean, news-broadcast Chinese script using the default template.
 func BuildScript(report domainai.AIDailyReport) string {
-	typeLabel := "每日精选日报"
+	return BuildScriptWithTemplate(report, "")
+}
+
+// BuildScriptWithTemplate converts a daily report into a spoken broadcast script using
+// an optional custom template from Settings. Supported placeholders:
+// {{.Date}}, {{.Time}}, {{.Weekday}}, {{.TypeLabel}}, {{.Title}}, {{.NewsBody}}.
+func BuildScriptWithTemplate(report domainai.AIDailyReport, customTemplate string) string {
+	typeLabel := "日报"
 	switch report.ReportType {
 	case "morning":
-		typeLabel = "早间科技简报"
+		typeLabel = "早报"
 	case "evening":
-		typeLabel = "晚间资讯回顾"
+		typeLabel = "晚报"
 	}
 
+	newsBody := buildNewsBody(report)
+	dateLabel, timeLabel, weekdayLabel := formatSpokenDateTime(report)
+
+	tmpl := strings.TrimSpace(customTemplate)
+	if tmpl == "" {
+		tmpl = DefaultPodcastScriptTemplate
+	}
+
+	hasNewsPlaceholder := strings.Contains(tmpl, "{{.NewsBody}}")
+	replacer := strings.NewReplacer(
+		"{{.Date}}", dateLabel,
+		"{{.Time}}", timeLabel,
+		"{{.Weekday}}", weekdayLabel,
+		"{{.TypeLabel}}", typeLabel,
+		"{{.Title}}", cleanSpokenText(report.Title),
+		"{{.NewsBody}}", newsBody,
+	)
+	out := strings.TrimSpace(replacer.Replace(tmpl))
+	if !hasNewsPlaceholder && newsBody != "" {
+		out = out + "\n\n" + newsBody
+	}
+	return strings.TrimSpace(out)
+}
+
+func buildNewsBody(report domainai.AIDailyReport) string {
 	parsed := ParseReportContent(report.Content)
 	if parsed == nil {
-		// Legacy Markdown report fallback
-		cleaned := cleanMarkdownForSpeech(report.Content)
-		return fmt.Sprintf("大家好，欢迎收听 %s 的 Grabby %s。\n\n%s\n\n以上就是本期 Grabby 每日播客的全部内容，感谢收听，我们下期再见。", report.ReportDate, typeLabel, cleaned)
+		return cleanMarkdownForSpeech(report.Content)
 	}
 
 	var b strings.Builder
-	fmt.Fprintf(&b, "大家好，欢迎收听 %s 的 Grabby %s。", report.ReportDate, typeLabel)
-	if report.TotalItems > 0 {
-		fmt.Fprintf(&b, "今天共抓取了 %d 条资讯，从中为您精选出 %d 条高价值动态。", report.TotalItems, report.QualityItems)
-	}
-	b.WriteString("\n\n")
-
 	keys := orderedSectionKeys(parsed.Sections)
 	for _, key := range keys {
 		if strings.EqualFold(key, "dashboard") {
@@ -126,19 +159,20 @@ func BuildScript(report domainai.AIDailyReport) string {
 		}
 		secTitle := cleanSpokenText(sec.Title)
 		if secTitle != "" {
-			fmt.Fprintf(&b, "接下来是%s板块。\n", secTitle)
+			fmt.Fprintf(&b, "%s。\n", secTitle)
 		}
-		for idx, item := range sec.Items {
+		for _, item := range sec.Items {
 			title := cleanSpokenText(item.Title)
 			summary := cleanSpokenText(item.Summary)
 			comment := cleanSpokenText(item.Comment)
 			if title == "" && summary == "" {
 				continue
 			}
-			if idx == 0 {
-				fmt.Fprintf(&b, "首先来看：%s。", title)
-			} else {
-				fmt.Fprintf(&b, "下一条：%s。", title)
+			if title != "" {
+				b.WriteString(title)
+				if !endsWithSentencePunctuation(title) {
+					b.WriteString("。")
+				}
 			}
 			if summary != "" {
 				b.WriteString(summary)
@@ -147,7 +181,7 @@ func BuildScript(report domainai.AIDailyReport) string {
 				}
 			}
 			if comment != "" {
-				fmt.Fprintf(&b, "编辑点评：%s", comment)
+				b.WriteString(comment)
 				if !endsWithSentencePunctuation(comment) {
 					b.WriteString("。")
 				}
@@ -155,9 +189,45 @@ func BuildScript(report domainai.AIDailyReport) string {
 			b.WriteString("\n\n")
 		}
 	}
-
-	b.WriteString("以上就是今天 Grabby 每日播客的全部内容，感谢收听，祝你今天一切顺利，我们明天见。")
 	return strings.TrimSpace(b.String())
+}
+
+var chineseWeekdays = [7]string{"星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"}
+
+func formatSpokenDateTime(report domainai.AIDailyReport) (dateStr, timeStr, weekdayStr string) {
+	now := report.GeneratedAt
+	if now.IsZero() {
+		now = time.Now()
+	}
+	now = now.Local()
+
+	if parsedDate, err := time.ParseInLocation("2006-01-02", strings.TrimSpace(report.ReportDate), time.Local); err == nil {
+		dateStr = fmt.Sprintf("%d年%d月%d日", parsedDate.Year(), int(parsedDate.Month()), parsedDate.Day())
+		weekdayStr = chineseWeekdays[parsedDate.Weekday()]
+	} else {
+		dateStr = fmt.Sprintf("%d年%d月%d日", now.Year(), int(now.Month()), now.Day())
+		weekdayStr = chineseWeekdays[now.Weekday()]
+	}
+
+	hour := now.Hour()
+	min := now.Minute()
+	period := "晚上"
+	switch {
+	case hour < 6:
+		period = "凌晨"
+	case hour < 12:
+		period = "上午"
+	case hour < 14:
+		period = "中午"
+	case hour < 18:
+		period = "下午"
+	}
+	if min == 0 {
+		timeStr = fmt.Sprintf("%s%d点", period, hour)
+	} else {
+		timeStr = fmt.Sprintf("%s%d点%02d分", period, hour, min)
+	}
+	return dateStr, timeStr, weekdayStr
 }
 
 // BuildEpisodeSummary returns a concise 1-2 sentence summary for index.json and RSS <itunes:summary>.

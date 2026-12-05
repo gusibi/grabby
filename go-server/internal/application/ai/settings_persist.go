@@ -99,6 +99,7 @@ func PersistSettings(store SettingsStore, reloader SettingsReloader, req domaina
 	_ = store.SaveSetting("podcast_author", req.PodcastAuthor)
 	_ = store.SaveSetting("podcast_site_url", req.PodcastSiteURL)
 	_ = store.SaveSetting("podcast_cover_url", req.PodcastCoverURL)
+	_ = store.SaveSetting("podcast_script_prompt", req.PodcastScriptPrompt)
 
 	// 1b. Normalized tables (connections / models / route) are authoritative
 	// for the engine and the usage dashboard.

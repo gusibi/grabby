@@ -102,3 +102,6 @@ go-server/testdata/raw/
 
 # Generated Windows resources (created per build/tag by go-winres)
 go-server/rsrc_windows_*.syso
+
+# Locally generated podcast audio files
+go-server/podcasts/

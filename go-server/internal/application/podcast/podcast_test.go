@@ -50,11 +50,19 @@ func TestBuildScriptAndMarkdown(t *testing.T) {
 	}
 
 	script := BuildScript(report)
-	if !strings.Contains(script, "2026-12-05") || !strings.Contains(script, "小米开源 MiMo-V2.5-TTS") {
+	if !strings.Contains(script, "2026年12月5日") || !strings.Contains(script, "小米开源 MiMo-V2.5-TTS") {
 		t.Fatalf("script missing expected content: %s", script)
+	}
+	if strings.Contains(script, "抓取") || strings.Contains(script, "精选出") {
+		t.Errorf("script should not contain capture/selection count filler: %s", script)
 	}
 	if strings.Contains(script, "📰") || strings.Contains(script, "数据看板") {
 		t.Errorf("script should strip emoji and skip dashboard: %s", script)
+	}
+
+	custom := BuildScriptWithTemplate(report, "现在是{{.Date}} {{.Weekday}} {{.Time}}，开始播报：\n{{.NewsBody}}")
+	if !strings.Contains(custom, "现在是2026年12月5日 星期六") || !strings.Contains(custom, "小米开源 MiMo-V2.5-TTS") {
+		t.Errorf("custom template failed: %s", custom)
 	}
 
 	md := RenderMarkdown(report)

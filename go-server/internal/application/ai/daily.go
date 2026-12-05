@@ -56,7 +56,19 @@ func (adm *AIDailyManager) SetOnReportGenerated(fn func(context.Context, *domain
 }
 
 // GenerateDailyReport compiles high quality items for a specific date (YYYY-MM-DD) and generates a markdown report.
-func (adm *AIDailyManager) GenerateDailyReport(ctx context.Context, dateStr string) (*domainai.AIDailyReport, error) {
+func (adm *AIDailyManager) GenerateDailyReport(ctx context.Context, dateStr string) (res *domainai.AIDailyReport, retErr error) {
+	started := time.Now()
+	logID, _ := adm.db.StartTaskLog("daily_report", fmt.Sprintf("%s · daily", dateStr), "manual")
+	defer func() {
+		dur := time.Since(started).Milliseconds()
+		if retErr != nil {
+			_ = adm.db.FinishTaskLog(logID, "failed", "", retErr.Error(), dur)
+		} else if res != nil {
+			summary := fmt.Sprintf("抓取 %d 条 · 精选 %d 条 · 模型 %s", res.TotalItems, res.QualityItems, res.ModelUsed)
+			_ = adm.db.FinishTaskLog(logID, "success", summary, "", dur)
+		}
+	}()
+
 	adm.aiEngine.mu.RLock()
 	enabled := adm.aiEngine.settings.Enabled
 	threshold := adm.aiEngine.settings.QualityThreshold
@@ -202,7 +214,19 @@ func (adm *AIDailyManager) GenerateDailyReport(ctx context.Context, dateStr stri
 }
 
 // GenerateRangedReport generates a report for a specific time range (used by scheduled morning/evening reports).
-func (adm *AIDailyManager) GenerateRangedReport(ctx context.Context, dateStr string, reportType string, start, end time.Time) (*domainai.AIDailyReport, error) {
+func (adm *AIDailyManager) GenerateRangedReport(ctx context.Context, dateStr string, reportType string, start, end time.Time) (res *domainai.AIDailyReport, retErr error) {
+	started := time.Now()
+	logID, _ := adm.db.StartTaskLog("daily_report", fmt.Sprintf("%s · %s", dateStr, reportType), "scheduled")
+	defer func() {
+		dur := time.Since(started).Milliseconds()
+		if retErr != nil {
+			_ = adm.db.FinishTaskLog(logID, "failed", "", retErr.Error(), dur)
+		} else if res != nil {
+			summary := fmt.Sprintf("抓取 %d 条 · 精选 %d 条 · 模型 %s", res.TotalItems, res.QualityItems, res.ModelUsed)
+			_ = adm.db.FinishTaskLog(logID, "success", summary, "", dur)
+		}
+	}()
+
 	adm.aiEngine.mu.RLock()
 	enabled := adm.aiEngine.settings.Enabled
 	threshold := adm.aiEngine.settings.QualityThreshold

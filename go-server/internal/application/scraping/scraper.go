@@ -108,6 +108,7 @@ func NewScraper(db *sqlite.Database, wsManager *browserws.WebSocketManager, task
 		return domainai.NormalizeAISettings(domainai.AISettings{})
 	}
 	tr := transcribe.NewTranscriber(settingsProvider, logger)
+	tr.SetTaskLogStore(db)
 
 	s := &Scraper{
 		db:          db,

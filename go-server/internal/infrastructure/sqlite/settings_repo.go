@@ -410,6 +410,7 @@ func (d *Database) LoadAISettings(env AISettings) (AISettings, error) {
 	s.PodcastAuthor, _ = d.GetSetting("podcast_author", env.PodcastAuthor)
 	s.PodcastSiteURL, _ = d.GetSetting("podcast_site_url", env.PodcastSiteURL)
 	s.PodcastCoverURL, _ = d.GetSetting("podcast_cover_url", env.PodcastCoverURL)
+	s.PodcastScriptPrompt, _ = d.GetSetting("podcast_script_prompt", env.PodcastScriptPrompt)
 
 	// Normalize settings (trim spaces and fix custom model prefix)
 	s = NormalizeAISettings(s)
@@ -483,6 +484,7 @@ func (d *Database) LoadAISettings(env AISettings) (AISettings, error) {
 	_ = d.SaveSetting("podcast_author", s.PodcastAuthor)
 	_ = d.SaveSetting("podcast_site_url", s.PodcastSiteURL)
 	_ = d.SaveSetting("podcast_cover_url", s.PodcastCoverURL)
+	_ = d.SaveSetting("podcast_script_prompt", s.PodcastScriptPrompt)
 
 	return s, nil
 }

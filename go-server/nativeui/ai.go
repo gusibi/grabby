@@ -19,6 +19,7 @@ func (a *App) initAIDraft() {
 	a.aiDraft = &base
 	a.promptSystem = base.SystemPrompt
 	a.promptDaily = base.DailyPrompt
+	a.promptPodcast = base.PodcastScriptPrompt
 	if a.aiProfileIndex >= len(base.Profiles) {
 		a.aiProfileIndex = 0
 	}
@@ -710,6 +711,7 @@ func (a *App) persistAIDraft(d *AISettings) {
 	}
 	d.SystemPrompt = a.promptSystem
 	d.DailyPrompt = a.promptDaily
+	d.PodcastScriptPrompt = a.promptPodcast
 	if d.ActiveProfileID == "" && len(d.Profiles) > 0 {
 		d.ActiveProfileID = d.Profiles[0].ID
 	}

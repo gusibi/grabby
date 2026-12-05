@@ -44,12 +44,24 @@ type EnvStatus struct {
 	ScriptPath     string                `json:"script_path,omitempty"`
 }
 
+// TaskLogStore persists ASR transcription execution logs when wired.
+type TaskLogStore interface {
+	StartTaskLog(taskType, target, triggerType string) (int64, error)
+	FinishTaskLog(id int64, status, summary, errMsg string, durationMS int64) error
+}
+
 // Transcriber converts audio or video media into text transcripts using either
 // local CLI tools (mlx_whisper / whisper) or cloud OpenAI-compatible APIs.
 type Transcriber struct {
 	settingsProvider func() domainai.AISettings
 	logger           *zap.Logger
 	httpClient       *http.Client
+	taskLogs         TaskLogStore
+}
+
+// SetTaskLogStore wires persistent task logging for ASR transcriptions.
+func (t *Transcriber) SetTaskLogStore(store TaskLogStore) {
+	t.taskLogs = store
 }
 
 // NewTranscriber constructs a Transcriber instance.
@@ -126,7 +138,21 @@ func (t *Transcriber) InstallLocalTools(ctx context.Context) (string, error) {
 
 // TranscribeMedia downloads (and if needed compresses) media from mediaURL and
 // converts speech to text. When isPageURL is true, yt-dlp extracts audio first.
-func (t *Transcriber) TranscribeMedia(ctx context.Context, mediaURL string, isPageURL bool) (string, error) {
+func (t *Transcriber) TranscribeMedia(ctx context.Context, mediaURL string, isPageURL bool) (transcript string, retErr error) {
+	started := time.Now()
+	var logID int64
+	if t.taskLogs != nil {
+		logID, _ = t.taskLogs.StartTaskLog("asr_transcribe", mediaURL, "auto")
+		defer func() {
+			dur := time.Since(started).Milliseconds()
+			if retErr != nil {
+				_ = t.taskLogs.FinishTaskLog(logID, "failed", "", retErr.Error(), dur)
+			} else {
+				_ = t.taskLogs.FinishTaskLog(logID, "success", fmt.Sprintf("转写完成 · %d 字", len([]rune(transcript))), "", dur)
+			}
+		}()
+	}
+
 	settings := t.getSettings()
 	if settings.ASRMode == "disabled" {
 		return "", errors.New("ASR transcription is disabled")

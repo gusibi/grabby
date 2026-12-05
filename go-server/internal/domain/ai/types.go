@@ -107,9 +107,10 @@ type AISettings struct {
 	R2Prefix           string `json:"r2_prefix"`          // optional object key prefix
 	PodcastTitle       string `json:"podcast_title"`
 	PodcastDescription string `json:"podcast_description"`
-	PodcastAuthor      string `json:"podcast_author"`
-	PodcastSiteURL     string `json:"podcast_site_url"`
-	PodcastCoverURL    string `json:"podcast_cover_url"`
+	PodcastAuthor       string `json:"podcast_author"`
+	PodcastSiteURL      string `json:"podcast_site_url"`
+	PodcastCoverURL     string `json:"podcast_cover_url"`
+	PodcastScriptPrompt string `json:"podcast_script_prompt"` // custom spoken broadcast script template
 }
 
 // AIProviderProfile stores one selectable AI provider connection profile.
@@ -442,6 +443,7 @@ func NormalizeAISettings(settings AISettings) AISettings {
 	}
 	settings.PodcastSiteURL = strings.TrimRight(strings.TrimSpace(settings.PodcastSiteURL), "/")
 	settings.PodcastCoverURL = strings.TrimSpace(settings.PodcastCoverURL)
+	settings.PodcastScriptPrompt = strings.TrimSpace(settings.PodcastScriptPrompt)
 
 	return settings
 }

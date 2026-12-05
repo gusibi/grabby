@@ -451,6 +451,41 @@ func (d *Database) migrate() error {
 		if err := tx.Commit(); err != nil {
 			return err
 		}
+		version = 10
+	}
+
+	if version < 11 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+
+		if _, err := tx.Exec(`
+			CREATE TABLE IF NOT EXISTS task_logs (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				task_type TEXT NOT NULL,
+				target TEXT DEFAULT '',
+				trigger_type TEXT DEFAULT 'manual',
+				status TEXT NOT NULL,
+				summary TEXT DEFAULT '',
+				error_message TEXT DEFAULT '',
+				duration_ms INTEGER DEFAULT 0,
+				started_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+				finished_at DATETIME
+			);
+		`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS idx_task_logs_type_started ON task_logs(task_type, started_at DESC);"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("PRAGMA user_version = 11"); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

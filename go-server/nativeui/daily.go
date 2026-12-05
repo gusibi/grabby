@@ -33,6 +33,7 @@ func (a *App) dailyView(c *ui.Context) ui.Element {
 				centeredIn(c, avail, 940, func() {
 					ui.Column(c).Grow(1).Padding(0, 26, 32, 26).Gap(16).Children(func() {
 						a.dailyBody(c)
+						a.dailyTaskLogs(c)
 						if !rail {
 							a.dailyHistory(c)
 						}
@@ -238,25 +239,40 @@ func (a *App) dailyBody(c *ui.Context) {
 					softChip(c, tr("Published to R2"))
 				}
 				ui.Spacer(c).Grow(1)
-				quietButton(c, tr("Generate podcast")).FontSize(12).OnClick(func() {
+				if a.podcastBusy {
+					ui.Spinner(c)
+				}
+				quietButtonDisabled(c, tr("Generate podcast"), a.podcastBusy).FontSize(12).OnClick(func() {
 					date, typ := d.ReportDate, d.ReportType
-					a.runAsync(tr("Generating podcast audio"), func() error {
-						if err := a.client.generateDailyPodcast(date, typ); err != nil {
-							return err
-						}
-						a.reloadView("daily")
-						return nil
-					})
+					a.podcastBusy = true
+					go func() {
+						err := a.client.generateDailyPodcast(date, typ)
+						a.win.Update(func() {
+							a.podcastBusy = false
+							if err != nil {
+								a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
+								return
+							}
+							a.toasts = append(a.toasts, toastMsg{Text: tr("Podcast audio ready")})
+							a.reloadView("daily")
+						})
+					}()
 				})
-				quietButton(c, tr("Publish to R2")).FontSize(12).OnClick(func() {
+				quietButtonDisabled(c, tr("Publish to R2"), a.podcastBusy).FontSize(12).OnClick(func() {
 					date, typ := d.ReportDate, d.ReportType
-					a.runAsync(tr("Publishing to Cloudflare R2"), func() error {
-						if err := a.client.publishDailyPodcast(date, typ); err != nil {
-							return err
-						}
-						a.reloadView("daily")
-						return nil
-					})
+					a.podcastBusy = true
+					go func() {
+						err := a.client.publishDailyPodcast(date, typ)
+						a.win.Update(func() {
+							a.podcastBusy = false
+							if err != nil {
+								a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
+								return
+							}
+							a.toasts = append(a.toasts, toastMsg{Text: tr("Published to Cloudflare R2")})
+							a.reloadView("daily")
+						})
+					}()
 				})
 			})
 
@@ -298,6 +314,90 @@ func (a *App) dailyEmpty(c *ui.Context) {
 			}
 		}
 	})
+}
+
+func (a *App) dailyTaskLogs(c *ui.Context) {
+	t := c.Theme()
+	cardSurface(c, 16).Children(func() {
+		ui.Column(c).Padding(18, 22).Gap(12).Children(func() {
+			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+				ui.Text(c, tr("Execution logs")).FontSize(14).FontWeight(650)
+				ui.Spacer(c).Grow(1)
+				filters := []struct{ ID, Label string }{
+					{"all", tr("All")},
+					{"daily_report", tr("AI Digest")},
+					{"tts_podcast", tr("Podcast TTS")},
+					{"r2_publish", tr("R2 Upload")},
+					{"asr_transcribe", tr("Audio ASR")},
+				}
+				labels := make([]string, len(filters))
+				selected := 0
+				for i, f := range filters {
+					labels[i] = f.Label
+					if a.taskLogFilter == f.ID || (a.taskLogFilter == "" && f.ID == "all") {
+						selected = i
+					}
+				}
+				if ui.Segmented(c, &selected, labels...).Changed() {
+					a.taskLogFilter = filters[selected].ID
+					a.reloadView("daily")
+				}
+				quietButton(c, tr("Refresh")).FontSize(12).OnClick(func() { a.reloadView("daily") })
+			})
+
+			if len(a.taskLogs) == 0 {
+				hint(c, tr("No execution logs yet"))
+				return
+			}
+
+			ui.Column(c).Gap(8).Children(func() {
+				for _, log := range a.taskLogs {
+					ui.Row(c).Gap(8).Padding(8, 10).Radius(8).BorderWidth(1).BorderColor(t.Border).AlignItems(ui.Center).Wrap().Children(func() {
+						switch log.Status {
+						case "success":
+							accentChip(c, tr("Success"))
+						case "failed":
+							dangerChip(c, tr("Failed"))
+						default:
+							softChip(c, tr("Running"))
+						}
+						softChip(c, taskTypeLabel(log.TaskType))
+						if log.Target != "" {
+							ui.Text(c, log.Target).FontSize(12).Font("monospace").FontWeight(600)
+						}
+						msg := log.Summary
+						if log.ErrorMessage != "" {
+							msg = log.ErrorMessage
+						}
+						if msg != "" {
+							ui.Text(c, msg).FontSize(12).TextColor(textSoft(c)).Grow(1).MaxLines(2)
+						} else {
+							ui.Spacer(c).Grow(1)
+						}
+						if log.DurationMS > 0 {
+							ui.Text(c, fmt.Sprintf("%.1fs", float64(log.DurationMS)/1000.0)).FontSize(11).Font("monospace").TextColor(textFaint(c))
+						}
+						ui.Text(c, log.StartedAt.Local().Format("01-02 15:04:05")).FontSize(11).Font("monospace").TextColor(textFaint(c))
+					})
+				}
+			})
+		})
+	})
+}
+
+func taskTypeLabel(t string) string {
+	switch t {
+	case "daily_report":
+		return tr("AI Digest")
+	case "tts_podcast":
+		return tr("Podcast TTS")
+	case "r2_publish":
+		return tr("R2 Upload")
+	case "asr_transcribe":
+		return tr("Audio ASR")
+	default:
+		return t
+	}
 }
 
 func (a *App) dailyHistory(c *ui.Context) {

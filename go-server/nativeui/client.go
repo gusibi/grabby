@@ -476,25 +476,45 @@ func (c *Client) reanalyze(id int64) error {
 }
 
 func (c *Client) generateDailyPodcast(date, reportType string) error {
-	return c.post("/api/ai/daily/podcast/generate", map[string]string{
+	return c.postLong("/api/ai/daily/podcast/generate", map[string]string{
 		"date":        date,
 		"report_type": reportType,
 	}, nil)
 }
 
 func (c *Client) publishDailyPodcast(date, reportType string) error {
-	return c.post("/api/ai/daily/podcast/publish", map[string]string{
+	return c.postLong("/api/ai/daily/podcast/publish", map[string]string{
 		"date":        date,
 		"report_type": reportType,
 	}, nil)
 }
 
-func (c *Client) testTTS(s *AISettings) error {
-	return c.post("/api/ai/tts/test", s, nil)
+type TTSTestResult struct {
+	Success         bool   `json:"success"`
+	Provider        string `json:"provider"`
+	Voice           string `json:"voice"`
+	AudioBytes      int    `json:"audio_bytes"`
+	DurationSeconds int    `json:"duration_seconds"`
+}
+
+func (c *Client) testTTS(s *AISettings) (TTSTestResult, error) {
+	var res TTSTestResult
+	err := c.postLong("/api/ai/tts/test", s, &res)
+	return res, err
 }
 
 func (c *Client) testR2(s *AISettings) error {
-	return c.post("/api/ai/r2/test", s, nil)
+	return c.postLong("/api/ai/r2/test", s, nil)
+}
+
+func (c *Client) taskLogs(taskType string, limit int) ([]TaskLog, error) {
+	path := fmt.Sprintf("/api/ai/task-logs?limit=%d", limit)
+	if taskType != "" && taskType != "all" {
+		path += "&type=" + q(taskType)
+	}
+	var e TaskLogsEnvelope
+	err := c.get(path, &e)
+	return e.Logs, err
 }
 
 func (c *Client) translate(id int64, title, target string, blocks []string) (TranslationResult, error) {
