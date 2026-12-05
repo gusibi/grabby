@@ -364,7 +364,7 @@ func (a *App) r2PublishSection(c *ui.Context, d *AISettings) {
 		})
 		ui.Form(c, func() {
 			ui.Field(c, "R2 Account ID", func() { ui.TextInput(c, &d.R2AccountID).Font("monospace").MaxWidth(420) })
-			ui.Field(c, "R2 Bucket", func() { ui.TextInput(c, &d.R2BucketName).Font("monospace").Placeholder("grabby-daily").MaxWidth(420) })
+			ui.Field(c, "R2 Bucket", func() { ui.TextInput(c, &d.R2BucketName).Font("monospace").Placeholder("grabby").MaxWidth(420) })
 			ui.Field(c, "Access Key ID", func() { ui.TextInput(c, &d.R2AccessKeyID).Font("monospace").MaxWidth(420) })
 			ui.Field(c, "Secret Access Key", func() { ui.TextInput(c, &d.R2SecretAccessKey).Password().MaxWidth(420) })
 			ui.Field(c, tr("R2 Public URL"), func() { ui.TextInput(c, &d.R2PublicBaseURL).Font("monospace").Placeholder("https://assets.yourdomain.com").MaxWidth(420) })
