@@ -22,14 +22,14 @@ const (
 
 // RedditConfig controls a Reddit subscription source (stored in source.Config JSON).
 type RedditConfig struct {
-	Mode      string `json:"mode,omitempty"`       // "subreddit" (default) or "search"
-	Subreddit string `json:"subreddit,omitempty"`  // e.g. "golang" or "LocalLLaMA"
-	Query     string `json:"query,omitempty"`      // search keyword when mode == "search"
-	Sort      string `json:"sort,omitempty"`       // "relevance", "new", "top", "hot"
-	Browser   string `json:"browser,omitempty"`    // optional browser routing name
-	Limit     int    `json:"limit,omitempty"`      // default 25
-	Pages     int    `json:"pages,omitempty"`      // default 1
-	MinScore  int    `json:"min_score,omitempty"`  // minimum upvotes required to store
+	Mode      string `json:"mode,omitempty"`      // "subreddit" (default) or "search"
+	Subreddit string `json:"subreddit,omitempty"` // e.g. "golang" or "LocalLLaMA"
+	Query     string `json:"query,omitempty"`     // search keyword when mode == "search"
+	Sort      string `json:"sort,omitempty"`      // "relevance", "new", "top", "hot"
+	Browser   string `json:"browser,omitempty"`   // optional browser routing name
+	Limit     int    `json:"limit,omitempty"`     // default 25
+	Pages     int    `json:"pages,omitempty"`     // default 1
+	MinScore  int    `json:"min_score,omitempty"` // minimum upvotes required to store
 }
 
 // RedditProvider fetches Reddit subreddit or search posts via the connected

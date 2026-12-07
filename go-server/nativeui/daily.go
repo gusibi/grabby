@@ -62,8 +62,8 @@ func (a *App) dailyToolbar(c *ui.Context) {
 	fields := func() {
 		ui.Column(c).Gap(5).Width(150).Shrink(0).Children(func() {
 			ui.Text(c, tr("Date")).FontSize(10.5).TextColor(textFaint(c))
-			if ui.TextInput(c, &a.dailyDate).Font("monospace").Submitted() {
-				a.chooseDaily(a.dailyDate, a.dailyType)
+			if ui.TextInput(c, &a.dailyDateDraft).Font("monospace").Submitted() {
+				a.chooseDaily(a.dailyDateDraft, a.dailyType)
 			}
 		})
 		ui.Column(c).Gap(5).Width(120).Shrink(0).Children(func() {
@@ -138,7 +138,11 @@ func (a *App) shiftDaily(delta int) {
 // chooseDaily is the user's own pick of a day and type: from then on the page
 // shows exactly what was asked for, generated or not.
 func (a *App) chooseDaily(date, typ string) {
+	if date != a.dailyDate || typ != a.dailyType {
+		a.daily = nil
+	}
 	a.dailyDate, a.dailyType = date, typ
+	a.dailyDateDraft = date
 	a.dailyPicked = true
 	a.reloadView("daily")
 }
@@ -197,7 +201,7 @@ func (a *App) dailyRail(c *ui.Context) {
 
 func (a *App) dailyBody(c *ui.Context) {
 	d := a.daily
-	if d == nil {
+	if d == nil || (d.ReportDate != "" && (d.ReportDate != a.dailyDate || d.ReportType != a.dailyType)) {
 		// Nothing has come back yet: saying "none" here would contradict the
 		// reports the rail beside it lists.
 		ui.Column(c).Fill().Center().Gap(10).Children(func() {

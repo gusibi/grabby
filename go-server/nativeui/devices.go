@@ -8,7 +8,7 @@ import (
 )
 
 func (a *App) onlineBrowserCount() int {
-	if len(a.browsers) == 0 {
+	if a.browsers == nil {
 		return a.health.BrowserCount
 	}
 	online := 0
@@ -21,7 +21,7 @@ func (a *App) onlineBrowserCount() int {
 }
 
 func (a *App) browserConnected() bool {
-	if len(a.browsers) > 0 {
+	if a.browsers != nil {
 		return a.onlineBrowserCount() > 0
 	}
 	return a.health.BrowserConnected || a.health.BrowserCount > 0
@@ -62,25 +62,6 @@ func (a *App) applyLocalBrowserAction(action, connID string) {
 	a.syncBrowserHealth()
 }
 
-func (a *App) refreshBrowserState() {
-	if a.win == nil || a.client == nil {
-		return
-	}
-	go func() {
-		h, herr := a.client.health()
-		b, berr := a.client.browsers()
-		a.win.Update(func() {
-			if herr == nil {
-				a.health = h
-			}
-			if berr == nil {
-				a.browsers = b.Browsers
-				a.syncBrowserHealth()
-			}
-		})
-	}()
-}
-
 func (a *App) performBrowserAction(action, connID, toastText string) error {
 	if err := a.client.browserAction(action, connID); err != nil {
 		return err
@@ -88,6 +69,7 @@ func (a *App) performBrowserAction(action, connID, toastText string) error {
 	if a.win != nil {
 		a.win.Update(func() {
 			a.applyLocalBrowserAction(action, connID)
+			a.browserRefresh.invalidate()
 			if toastText != "" {
 				a.toasts = append(a.toasts, toastMsg{Text: toastText})
 			}
@@ -95,7 +77,6 @@ func (a *App) performBrowserAction(action, connID, toastText string) error {
 	} else {
 		a.applyLocalBrowserAction(action, connID)
 	}
-	a.refreshBrowserState()
 	return nil
 }
 

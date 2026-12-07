@@ -273,8 +273,24 @@ func (a *App) asrSection(c *ui.Context, d *AISettings) {
 			}
 		}
 		ui.Row(c).Gap(8).Children(func() {
-			quietButton(c, tr("Install local transcription tools")).FontSize(12).OnClick(func() {
-				a.runAsync(tr("Installing local transcription tools"), a.client.installASR)
+			if a.asrInstalling {
+				ui.Spinner(c)
+			}
+			quietButtonDisabled(c, tr("Install local transcription tools"), a.asrInstalling).FontSize(12).OnClick(func() {
+				a.asrInstalling = true
+				a.runAsync(tr("Transcription tools installed"), func() error {
+					env, err := a.client.installASR()
+					if env == nil {
+						env, _ = a.client.asrEnv()
+					}
+					a.win.Update(func() {
+						a.asrInstalling = false
+						if env != nil {
+							a.asrEnv = env
+						}
+					})
+					return err
+				})
 			})
 		})
 	})
@@ -468,8 +484,12 @@ func (a *App) r2PublishSection(c *ui.Context, d *AISettings) {
 			ui.Field(c, "R2 Bucket", func() { ui.TextInput(c, &d.R2BucketName).Font("monospace").Placeholder("grabby").MaxWidth(420) })
 			ui.Field(c, "Access Key ID", func() { ui.TextInput(c, &d.R2AccessKeyID).Font("monospace").MaxWidth(420) })
 			ui.Field(c, "Secret Access Key", func() { ui.TextInput(c, &d.R2SecretAccessKey).Password().MaxWidth(420) })
-			ui.Field(c, tr("R2 Public URL"), func() { ui.TextInput(c, &d.R2PublicBaseURL).Font("monospace").Placeholder("https://assets.yourdomain.com").MaxWidth(420) })
-			ui.Field(c, tr("Podcast Site URL"), func() { ui.TextInput(c, &d.PodcastSiteURL).Font("monospace").Placeholder("https://daily.yourdomain.com").MaxWidth(420) })
+			ui.Field(c, tr("R2 Public URL"), func() {
+				ui.TextInput(c, &d.R2PublicBaseURL).Font("monospace").Placeholder("https://assets.yourdomain.com").MaxWidth(420)
+			})
+			ui.Field(c, tr("Podcast Site URL"), func() {
+				ui.TextInput(c, &d.PodcastSiteURL).Font("monospace").Placeholder("https://daily.yourdomain.com").MaxWidth(420)
+			})
 			ui.Field(c, tr("Podcast Title"), func() { ui.TextInput(c, &d.PodcastTitle).Placeholder("Grabby News 每日播客").MaxWidth(420) })
 			ui.Field(c, tr("Podcast Author"), func() { ui.TextInput(c, &d.PodcastAuthor).Placeholder("Grabby AI").MaxWidth(420) })
 		})

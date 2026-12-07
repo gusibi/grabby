@@ -410,7 +410,7 @@ func (a *App) loadMoreRow(c *ui.Context, view string) {
 		return
 	}
 	ui.Row(c).AlignItems(ui.Center).Padding(4, 0, 12, 0).Children(func() {
-		quietButton(c, tr("Load more")).FontSize(12).OnClick(func() { a.loadMore(view) })
+		quietButtonDisabled(c, tr("Load more"), a.listRequests[view].busy).FontSize(12).OnClick(func() { a.loadMore(view) })
 	})
 }
 

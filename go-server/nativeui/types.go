@@ -29,16 +29,16 @@ type Item struct {
 	Tags           string     `json:"tags"`
 	Metadata       string     `json:"metadata,omitempty"`
 
-	AICategory    string     `json:"ai_category"`
-	AISubcategory string     `json:"ai_subcategory"`
+	AICategory     string     `json:"ai_category"`
+	AISubcategory  string     `json:"ai_subcategory"`
 	QualityScore   int        `json:"quality_score"`
 	RelevanceScore int        `json:"relevance_score"`
 	RuleFlags      string     `json:"rule_flags"`
 	AISummary      string     `json:"ai_summary"`
-	AIComment     string     `json:"ai_comment"`
-	AITags        string     `json:"ai_tags"`
-	AIModelUsed   string     `json:"ai_model_used"`
-	AIProcessedAt *time.Time `json:"ai_processed_at"`
+	AIComment      string     `json:"ai_comment"`
+	AITags         string     `json:"ai_tags"`
+	AIModelUsed    string     `json:"ai_model_used"`
+	AIProcessedAt  *time.Time `json:"ai_processed_at"`
 }
 
 // DisplaySummary is the AI summary when there is one, else the extracted one.
@@ -156,6 +156,7 @@ type SourceCount struct {
 
 type Stats struct {
 	TotalCount           int            `json:"total_count"`
+	ReadLaterCount       int            `json:"read_later_count"`
 	UnreadCount          int            `json:"unread_count"`
 	StarredCount         int            `json:"starred_count"`
 	TodayCount           int            `json:"today_count"`
@@ -176,22 +177,22 @@ type CategoriesEnvelope struct {
 }
 
 type Source struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Type            string     `json:"type"`
-	URL             string     `json:"url"`
-	Schedule        string     `json:"schedule"`
-	Enabled         int        `json:"enabled"`
-	DefaultCategory string     `json:"default_category"`
-	Config          string     `json:"config"`
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	Type                string     `json:"type"`
+	URL                 string     `json:"url"`
+	Schedule            string     `json:"schedule"`
+	Enabled             int        `json:"enabled"`
+	DefaultCategory     string     `json:"default_category"`
+	Config              string     `json:"config"`
 	LastFetchAt         *time.Time `json:"last_fetch_at"`
 	LastFetchStatus     *string    `json:"last_fetch_status"`
 	ConsecutiveFailures int        `json:"consecutive_failures"`
 	HealthState         string     `json:"health_state"`
 	HealthMessage       string     `json:"health_message"`
 	Category            string     `json:"category"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 type SourceForm struct {
@@ -384,16 +385,16 @@ type AISettings struct {
 	TTSVoice       string `json:"tts_voice"`
 	TTSStylePrompt string `json:"tts_style_prompt"`
 
-	R2Enabled          bool   `json:"r2_enabled"`
-	R2AccountID        string `json:"r2_account_id"`
-	R2AccessKeyID      string `json:"r2_access_key_id"`
-	R2SecretAccessKey  string `json:"r2_secret_access_key"`
-	R2BucketName       string `json:"r2_bucket_name"`
-	R2PublicBaseURL    string `json:"r2_public_base_url"`
-	R2Prefix           string `json:"r2_prefix"`
-	PodcastTitle       string `json:"podcast_title"`
-	PodcastDescription string `json:"podcast_description"`
-	PodcastAuthor      string `json:"podcast_author"`
+	R2Enabled           bool   `json:"r2_enabled"`
+	R2AccountID         string `json:"r2_account_id"`
+	R2AccessKeyID       string `json:"r2_access_key_id"`
+	R2SecretAccessKey   string `json:"r2_secret_access_key"`
+	R2BucketName        string `json:"r2_bucket_name"`
+	R2PublicBaseURL     string `json:"r2_public_base_url"`
+	R2Prefix            string `json:"r2_prefix"`
+	PodcastTitle        string `json:"podcast_title"`
+	PodcastDescription  string `json:"podcast_description"`
+	PodcastAuthor       string `json:"podcast_author"`
 	PodcastSiteURL      string `json:"podcast_site_url"`
 	PodcastCoverURL     string `json:"podcast_cover_url"`
 	PodcastScriptPrompt string `json:"podcast_script_prompt"`
@@ -525,15 +526,15 @@ func (p ProviderProfile) EffectiveModels() []string {
 }
 
 type CustomFeedFilter struct {
-	Mode           string   `json:"mode,omitempty"`
-	Query          string   `json:"q,omitempty"`
-	SourceID       string   `json:"source_id,omitempty"`
-	SourceCategory string   `json:"source_category,omitempty"`
-	AICategory     string   `json:"ai_category,omitempty"`
-	ContentType    string   `json:"content_type,omitempty"`
-	ScoreMin       int      `json:"score_min,omitempty"`
-	OnlyToday      bool     `json:"only_today,omitempty"`
-	Cluster        bool     `json:"cluster,omitempty"`
+	Mode           string `json:"mode,omitempty"`
+	Query          string `json:"q,omitempty"`
+	SourceID       string `json:"source_id,omitempty"`
+	SourceCategory string `json:"source_category,omitempty"`
+	AICategory     string `json:"ai_category,omitempty"`
+	ContentType    string `json:"content_type,omitempty"`
+	ScoreMin       int    `json:"score_min,omitempty"`
+	OnlyToday      bool   `json:"only_today,omitempty"`
+	Cluster        bool   `json:"cluster,omitempty"`
 }
 
 type CustomFeed struct {

@@ -67,14 +67,14 @@ type SourceCount struct {
 // ScrapedItemWithAI represents a scraped item along with its AI analysis details.
 type ScrapedItemWithAI struct {
 	ScrapedItem
-	AICategory    string     `json:"ai_category"`
-	AISubcategory string     `json:"ai_subcategory"`
+	AICategory     string     `json:"ai_category"`
+	AISubcategory  string     `json:"ai_subcategory"`
 	QualityScore   int        `json:"quality_score"`
 	RelevanceScore int        `json:"relevance_score,omitempty"`
 	RuleFlags      string     `json:"rule_flags,omitempty"`
 	AISummary      string     `json:"ai_summary"`
-	AIComment     string     `json:"ai_comment"`
-	AITags        string     `json:"ai_tags"`
-	AIModelUsed   string     `json:"ai_model_used"`
-	AIProcessedAt *time.Time `json:"ai_processed_at"`
+	AIComment      string     `json:"ai_comment"`
+	AITags         string     `json:"ai_tags"`
+	AIModelUsed    string     `json:"ai_model_used"`
+	AIProcessedAt  *time.Time `json:"ai_processed_at"`
 }

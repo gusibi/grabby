@@ -43,7 +43,7 @@ func (a *App) today(c *ui.Context) ui.Element {
 					if a.dailyBusy {
 						ui.Spinner(c)
 					}
-					if a.todayDaily != nil {
+					if a.todayDaily != nil && a.todayDaily.ReportDate == time.Now().Format("2006-01-02") {
 						r := a.todayDaily
 						if quietButton(c, tr("Regenerate")).FontSize(12).Clicked() {
 							a.generateReport(r.ReportDate, r.ReportType)
@@ -77,7 +77,7 @@ func (a *App) today(c *ui.Context) ui.Element {
 }
 
 func (a *App) todayPicksView(c *ui.Context, allTodayItems []Item) {
-	if a.todayDaily != nil {
+	if a.todayDaily != nil && a.todayDaily.ReportDate == time.Now().Format("2006-01-02") {
 		a.todayInlineDigest(c, a.todayDaily)
 		return
 	}

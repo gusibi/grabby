@@ -12,10 +12,10 @@ import (
 
 // SiteIndex is written to R2 as `index.json` and read by the Astro web site.
 type SiteIndex struct {
-	Version     int          `json:"version"`
-	UpdatedAt   time.Time    `json:"updated_at"`
-	Podcast     PodcastMeta  `json:"podcast"`
-	Episodes    []IndexEntry `json:"episodes"`
+	Version   int          `json:"version"`
+	UpdatedAt time.Time    `json:"updated_at"`
+	Podcast   PodcastMeta  `json:"podcast"`
+	Episodes  []IndexEntry `json:"episodes"`
 }
 
 // PodcastMeta holds channel-level metadata shared by the web site and Podcast RSS feed.

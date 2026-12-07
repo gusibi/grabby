@@ -105,8 +105,14 @@ func TestListItemsFiltersBySourceAndStatsExposeCounts(t *testing.T) {
 		{SourceID: "src-a", Title: "A one", URL: "https://example.com/a1", Category: "article", Metadata: "{}"},
 		{SourceID: "src-b", Title: "B one", URL: "https://example.com/b1", Category: "article", Metadata: "{}"},
 	} {
-		if _, err := db.InsertScrapedItem(it); err != nil {
+		id, err := db.InsertScrapedItem(it)
+		if err != nil {
 			t.Fatalf("InsertScrapedItem(%s): %v", it.URL, err)
+		}
+		if it.SourceID == "src-b" {
+			if err := db.MarkItemRead(id, 2); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 
@@ -134,10 +140,15 @@ func TestListItemsFiltersBySourceAndStatsExposeCounts(t *testing.T) {
 		t.Fatalf("stats: %v", err)
 	}
 	var stats struct {
-		SourceCounts []sqlite.SourceCount `json:"source_counts"`
+		SourceCounts   []sqlite.SourceCount `json:"source_counts"`
+		UnreadCount    int                  `json:"unread_count"`
+		ReadLaterCount int                  `json:"read_later_count"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &stats); err != nil {
 		t.Fatalf("decode stats: %v", err)
+	}
+	if stats.UnreadCount != 1 || stats.ReadLaterCount != 1 {
+		t.Fatalf("got unread=%d and read later=%d, want one of each", stats.UnreadCount, stats.ReadLaterCount)
 	}
 	byID := map[string]sqlite.SourceCount{}
 	for _, c := range stats.SourceCounts {

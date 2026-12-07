@@ -423,6 +423,7 @@ func (h *contentHandlers) stats(c echo.Context) error {
 	db := h.deps.DB
 	totalCount, _ := db.CountItems()
 	unreadCount, _ := db.CountUnreadItems()
+	readLaterCount, _ := db.CountReadLaterItems()
 	starredCount, _ := db.CountStarredItems()
 	catCounts, _ := db.CountItemsByCategory()
 	sourceCatUnread, _ := db.CountItemsBySourceCategory()
@@ -434,6 +435,7 @@ func (h *contentHandlers) stats(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{
 		"total_count":            totalCount,
 		"unread_count":           unreadCount,
+		"read_later_count":       readLaterCount,
 		"starred_count":          starredCount,
 		"today_count":            todayCount,
 		"categories":             catCounts,

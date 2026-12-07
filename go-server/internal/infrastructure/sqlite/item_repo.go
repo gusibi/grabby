@@ -580,6 +580,12 @@ func (d *Database) CountUnreadItems() (int, error) {
 	return count, err
 }
 
+func (d *Database) CountReadLaterItems() (int, error) {
+	var count int
+	err := d.db.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE read_status = 2 AND COALESCE(muted, 0) = 0").Scan(&count)
+	return count, err
+}
+
 func (d *Database) CountStarredItems() (int, error) {
 	var count int
 	err := d.db.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE starred = 1").Scan(&count)

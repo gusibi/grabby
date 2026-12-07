@@ -451,14 +451,6 @@ func (c *Client) qualityItems(filter Filter, cursor string) (ItemsPage, error) {
 	return p, err
 }
 
-func (c *Client) markRead(id int64, read bool) error {
-	v := 0
-	if read {
-		v = 1
-	}
-	return c.markReadStatus(id, v)
-}
-
 func (c *Client) markReadStatus(id int64, status int) error {
 	return c.post(fmt.Sprintf("/api/items/%d/read", id), map[string]int{"read_status": status}, nil)
 }
@@ -471,8 +463,10 @@ func (c *Client) star(id int64, starred bool) error {
 	return c.post(fmt.Sprintf("/api/items/%d/star", id), map[string]int{"starred": v}, nil)
 }
 
-func (c *Client) reanalyze(id int64) error {
-	return c.post(fmt.Sprintf("/api/ai/reanalyze/%d", id), map[string]any{}, nil)
+func (c *Client) reanalyze(id int64) (*Analysis, error) {
+	var result AnalysisEnvelope
+	err := c.postLong(fmt.Sprintf("/api/ai/reanalyze/%d", id), map[string]any{}, &result)
+	return result.Analysis, err
 }
 
 func (c *Client) generateDailyPodcast(date, reportType string) error {
@@ -631,7 +625,7 @@ func (c *Client) toggleSource(id string, enabled bool) error {
 }
 
 func (c *Client) runSource(id string) error {
-	return c.post("/api/sources/"+q(id)+"/run", map[string]any{}, nil)
+	return c.postLong("/api/sources/"+q(id)+"/run", map[string]any{}, nil)
 }
 
 func (c *Client) deleteSource(id string) error {
@@ -707,8 +701,14 @@ func (c *Client) saveDesktopSettings(external bool, token string) (DesktopSettin
 	return d, err
 }
 
-func (c *Client) installASR() error {
-	return c.post("/api/asr/install", map[string]any{}, nil)
+func (c *Client) installASR() (*ASREnv, error) {
+	var result struct {
+		Env *ASREnv `json:"env"`
+	}
+	client := *c.hcLong
+	client.Timeout = 11 * time.Minute
+	err := c.doWith(&client, http.MethodPost, "/api/asr/install", []byte("{}"), &result)
+	return result.Env, err
 }
 
 func (c *Client) extract(url, adapter string) (json.RawMessage, error) {

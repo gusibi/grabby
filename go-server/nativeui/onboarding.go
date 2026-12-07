@@ -256,23 +256,9 @@ func (a *App) consentDialog(c *ui.Context) {
 	})
 }
 
-// checkBrowserConnection refreshes the health and browser list, so the
-// onboarding status catches up after the user enables the extension.
 func (a *App) checkBrowserConnection() {
-	if a.win == nil {
-		return
+	a.browserRefresh.invalidate()
+	if a.win != nil {
+		a.win.Invalidate()
 	}
-	go func() {
-		h, err := a.client.health()
-		if err != nil {
-			return
-		}
-		b, berr := a.client.browsers()
-		a.win.Update(func() {
-			a.health = h
-			if berr == nil {
-				a.browsers = b.Browsers
-			}
-		})
-	}()
 }

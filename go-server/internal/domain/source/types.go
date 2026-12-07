@@ -4,24 +4,24 @@ import "time"
 
 // Source represents the configuration of a data source.
 type Source struct {
-	ID              string     `json:"id"`
-	Name            string     `json:"name"`
-	Type            string     `json:"type"` // "api", "rss", "web_scrape"
-	URL             string     `json:"url"`
-	Schedule        string     `json:"schedule"`
-	Enabled         int        `json:"enabled"` // 1-enabled, 0-disabled
-	DefaultCategory string     `json:"default_category"`
-	Config          string     `json:"config"`
-	LastETag        *string    `json:"last_etag"`
-	LastModified    *string    `json:"last_modified"`
+	ID                  string     `json:"id"`
+	Name                string     `json:"name"`
+	Type                string     `json:"type"` // "api", "rss", "web_scrape"
+	URL                 string     `json:"url"`
+	Schedule            string     `json:"schedule"`
+	Enabled             int        `json:"enabled"` // 1-enabled, 0-disabled
+	DefaultCategory     string     `json:"default_category"`
+	Config              string     `json:"config"`
+	LastETag            *string    `json:"last_etag"`
+	LastModified        *string    `json:"last_modified"`
 	LastFetchAt         *time.Time `json:"last_fetch_at"`
 	LastFetchStatus     *string    `json:"last_fetch_status"`
 	ConsecutiveFailures int        `json:"consecutive_failures"`
 	HealthState         string     `json:"health_state,omitempty"`
 	HealthMessage       string     `json:"health_message,omitempty"`
 	Category            string     `json:"category"` // topic category: e.g. "AI", "科技新闻"
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
 // FetchLog represents the history of a scrape execution.

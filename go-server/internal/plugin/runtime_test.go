@@ -79,8 +79,10 @@ type mockRegistrar struct {
 	reg *ingestion.Registry
 }
 
-func (r *mockRegistrar) RegisterProvider(p ingestion.Provider) error { return r.reg.RegisterProvider(p) }
-func (r *mockRegistrar) UnregisterProvider(t string)                 { r.reg.Unregister(t) }
+func (r *mockRegistrar) RegisterProvider(p ingestion.Provider) error {
+	return r.reg.RegisterProvider(p)
+}
+func (r *mockRegistrar) UnregisterProvider(t string) { r.reg.Unregister(t) }
 
 func TestExecutePluginFullHostSDK(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

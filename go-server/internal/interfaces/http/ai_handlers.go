@@ -1117,12 +1117,12 @@ func (h *AIHandlers) HandlePodcastPublish(c echo.Context) error {
 		return aiErr(c, http.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(http.StatusOK, map[string]any{
-		"success":        true,
-		"indexed_count":  len(index.Episodes),
-		"feed_url":       index.Podcast.FeedURL,
-		"site_url":       index.Podcast.SiteURL,
-		"r2_report_url":  report.R2ReportURL,
-		"audio_url":      report.AudioURL,
+		"success":       true,
+		"indexed_count": len(index.Episodes),
+		"feed_url":      index.Podcast.FeedURL,
+		"site_url":      index.Podcast.SiteURL,
+		"r2_report_url": report.R2ReportURL,
+		"audio_url":     report.AudioURL,
 	})
 }
 

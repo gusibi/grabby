@@ -330,7 +330,11 @@ func (a *App) sourceRow(c *ui.Context, s Source) {
 				a.reloadView("library")
 			})
 			action(tr("Fetch now"), false, func() {
-				a.runAsync(tr("Fetching %s", s.Name), func() error { return a.client.runSource(s.ID) })
+				a.runAsync(tr("Fetch finished"), func() error {
+					err := a.client.runSource(s.ID)
+					a.win.Update(a.refreshAfterFetch)
+					return err
+				})
 			})
 			action(tr("Logs"), false, func() { a.openSourceLogs(s) })
 			action(tr("Edit"), false, func() { a.openSourceDialog(&s) })
@@ -430,11 +434,12 @@ func (a *App) runAllSources() {
 			}
 		}
 		a.win.Update(func() {
+			a.refreshAfterFetch()
 			if firstErr != nil {
 				a.toasts = append(a.toasts, toastMsg{Text: firstErr.Error(), Error: true})
 				return
 			}
-			a.toasts = append(a.toasts, toastMsg{Text: fmt.Sprintf(trn(len(enabled), "Started fetching %d source", "Started fetching %d sources"), len(enabled))})
+			a.toasts = append(a.toasts, toastMsg{Text: fmt.Sprintf(trn(len(enabled), "Finished fetching %d source", "Finished fetching %d sources"), len(enabled))})
 		})
 	}()
 }
@@ -448,7 +453,7 @@ func (a *App) openSourceDialog(existing *Source) {
 			Config: existing.Config, Category: existing.Category,
 		}
 	} else {
-		form = SourceForm{Type: "rss", Schedule: "0 * * * *", DefaultCategory: "auto", Config: "{}"}
+		form = SourceForm{Type: "rss", Schedule: defaultSourceSchedule, DefaultCategory: "auto", Config: "{}"}
 	}
 	a.loadSourceConfigDraft(form.Config)
 	a.sourceEditing = &form
@@ -480,6 +485,7 @@ func (a *App) loadSourceConfigDraft(raw string) {
 	}
 	a.sourceCrawlLinks = crawl
 	a.sourceAdvancedOpen = false
+	a.sourceScheduleByField = false
 	a.sourceMaxItems = ""
 	if n, ok := cfg["max_items"].(float64); ok && n > 0 {
 		a.sourceMaxItems = fmt.Sprint(int(n))
@@ -708,7 +714,7 @@ func (a *App) sourceDialog(c *ui.Context) {
 			ui.Text(c, map[bool]string{true: tr("Edit source"), false: tr("Add source")}[editing]).FontSize(20).FontWeight(700).LetterSpacing(-0.3)
 			hint(c, tr("A name and URL are all you need to save. Captured items land in the library and trigger AI analysis."))
 
-			ui.Form(c, func() {
+			renderForm := func() {
 				ui.Field(c, tr("Name"), func() {
 					ui.TextInput(c, &f.Name).AutoFocus().Placeholder(tr("e.g. The Verge")).MaxWidth(420)
 				})
@@ -765,33 +771,6 @@ func (a *App) sourceDialog(c *ui.Context) {
 					a.renderDynamicProviderFields(c, activeDesc, false)
 				}
 				if f.Type == "twitter" {
-					ui.Field(c, tr("Fetch frequency"), func() {
-						presetValues := []string{"0 * * * *", "0 */2 * * *", "0 */4 * * *", "0 */6 * * *", "0 9 * * *"}
-						presetLabels := []string{tr("Every hour"), tr("Every 2 hours"), tr("Every 4 hours"), tr("Every 6 hours"), tr("Daily at 09:00")}
-						customLabel := tr("Custom (advanced)")
-						curLabel := customLabel
-						for i, v := range presetValues {
-							if strings.TrimSpace(f.Schedule) == v {
-								curLabel = presetLabels[i]
-								break
-							}
-						}
-						options := append([]string(nil), presetLabels...)
-						if curLabel == customLabel {
-							options = append(options, curLabel)
-						}
-						ui.Column(c).Gap(4).Children(func() {
-							if ui.Select(c, &curLabel, options).MaxWidth(200).Changed() {
-								for i, l := range presetLabels {
-									if l == curLabel {
-										f.Schedule = presetValues[i]
-										break
-									}
-								}
-							}
-							hint(c, tr("Fetches the X timeline through the connected browser extension on schedule, then triggers AI scoring."))
-						})
-					})
 					ui.Field(c, tr("Filters"), func() {
 						ui.Column(c).Gap(6).Children(func() {
 							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
@@ -823,10 +802,8 @@ func (a *App) sourceDialog(c *ui.Context) {
 						})
 					})
 				}
+				sourceScheduleFields(c, &f.Schedule, &a.sourceScheduleByField)
 				ui.Collapsible(c, tr("Advanced (rarely needed)"), &a.sourceAdvancedOpen, func() {
-					ui.Field(c, tr("Schedule"), func() {
-						ui.TextInput(c, &f.Schedule).Placeholder("0 * * * *").Font("monospace").MaxWidth(200)
-					})
 					ui.Field(c, tr("Content type"), func() {
 						ui.TextInput(c, &f.DefaultCategory).Placeholder("auto / article / blog / podcast / youtube").MaxWidth(420)
 					})
@@ -869,6 +846,10 @@ func (a *App) sourceDialog(c *ui.Context) {
 						}
 					})
 				})
+			}
+			_, windowHeight := c.Size()
+			ui.Scroll(c).MaxHeight(windowHeight - 180).Children(func() {
+				ui.Form(c, renderForm)
 			})
 			if f.Type == "" {
 				f.Type = "rss"
@@ -891,9 +872,12 @@ func (a *App) sourceDialog(c *ui.Context) {
 						}
 						return
 					}
-					if f.Schedule == "" {
-						f.Schedule = "0 * * * *"
+					schedule := normalizedSourceSchedule(f.Schedule)
+					if _, err := parseSourceSchedule(schedule); err != nil {
+						a.notifyErr(tr("Enter a valid Cron expression."))
+						return
 					}
+					f.Schedule = schedule
 					if f.ID == "" {
 						f.ID = slugify(f.Name)
 					}
@@ -956,29 +940,43 @@ func slugify(s string) string {
 	return id
 }
 
+func (a *App) refreshAfterFetch() {
+	a.refreshContentAfterWrite()
+	a.sourceLogsRefresh.invalidate()
+}
+
 func (a *App) openSourceLogs(s Source) {
+	a.sourceLogsID = s.ID
 	a.sourceLogTitle = s.Name
 	a.sourceLogs = nil
 	a.sourceLogDetail = nil
+	a.sourceLogLoading = 0
+	a.sourceLogsRefresh.invalidate()
+	a.sourceLogsRefresh.failed = false
 	a.sourceLogOpen = true
-	go func() {
-		logs, err := a.client.logs(s.ID)
-		a.win.Update(func() {
-			if err != nil {
-				a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
-				return
-			}
-			a.sourceLogs = logs
-		})
-	}()
+}
+
+func (a *App) refreshSourceLogs(c *ui.Context, update func(func())) {
+	if !a.sourceLogOpen || a.sourceLogsID == "" {
+		return
+	}
+	id := a.sourceLogsID
+	refreshSidebarData(c, &a.sourceLogsRefresh, 5*time.Second, update,
+		func() ([]FetchLog, error) { return a.client.logs(id) },
+		func(logs []FetchLog) { a.sourceLogs = logs },
+	)
 }
 
 func (a *App) openLogDetail(id int64) {
 	a.sourceLogLoading = id
 	a.sourceLogDetail = nil
+	sourceID := a.sourceLogsID
 	go func() {
 		detail, err := a.client.logDetail(id)
 		a.win.Update(func() {
+			if !a.sourceLogOpen || a.sourceLogsID != sourceID || a.sourceLogLoading != id {
+				return
+			}
 			a.sourceLogLoading = 0
 			if err != nil {
 				a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
@@ -1059,6 +1057,9 @@ func (a *App) sourceLogsDialog(c *ui.Context) {
 		ui.Column(c).Width(720).MaxHeight(560).Gap(10).Children(func() {
 			ui.Text(c, tr("Fetch log · %s", a.sourceLogTitle)).FontSize(18).FontWeight(700).LetterSpacing(-0.2)
 			hint(c, tr("Every manual or scheduled run records its result. Open “Details” to see where each item's text came from, and why items were skipped or failed."))
+			if a.sourceLogsRefresh.failed {
+				hint(c, tr("Fetch logs may be out of date"))
+			}
 			if len(a.sourceLogs) == 0 {
 				hint(c, tr("No logs yet"))
 			} else {

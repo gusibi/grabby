@@ -153,13 +153,7 @@ func (a *App) shortcutTriageAction(action string) {
 		case "later":
 			a.toggleReadLater(it)
 		case "read":
-			a.runAsync(tr("Marked as read"), func() error {
-				if err := a.client.markRead(it.ID, true); err != nil {
-					return err
-				}
-				a.win.Update(func() { a.patchItemStatus(it.ID, 1) })
-				return nil
-			})
+			a.setItemReadStatus(it, 1, tr("Marked as read"))
 		case "dislike":
 			a.submitItemFeedback(it, "dislike")
 		}

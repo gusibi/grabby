@@ -2,6 +2,7 @@ package nativeui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -181,7 +182,11 @@ func (a *App) readLaterView(c *ui.Context) ui.Element {
 			ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {
 				ui.Column(c).Gap(3).Grow(1).Children(func() {
 					ui.Text(c, tr("Read Later")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
-					ui.Text(c, fmt.Sprintf(trn(len(items), "%s item saved", "%s items saved"), formatCount(len(items)))).FontSize(11.5).TextColor(textSoft(c))
+					count := a.stats.ReadLaterCount
+					if count == 0 && !a.statsRefresh.loaded {
+						count = len(items)
+					}
+					ui.Text(c, fmt.Sprintf(trn(count, "%s item saved", "%s items saved"), formatCount(count))).FontSize(11.5).TextColor(textSoft(c))
 				})
 				if quietButton(c, tr("Refresh")).Clicked() {
 					a.reloadView("readlater")
@@ -192,6 +197,7 @@ func (a *App) readLaterView(c *ui.Context) ui.Element {
 				return
 			}
 			a.feedPanel(c, items)
+			a.loadMoreRow(c, "readlater")
 		})
 	})
 }
@@ -227,12 +233,9 @@ func (a *App) unhealthySourcesBanner(c *ui.Context) {
 		if quietButton(c, tr("Retry")).FontSize(11.5).Clicked() {
 			first := a.unhealthySources[0]
 			a.runAsync(tr("Retrying source"), func() error {
-				if err := a.client.runSource(first.ID); err != nil {
-					return err
-				}
-				unhealthy, _ := a.client.listUnhealthySources()
-				a.win.Update(func() { a.unhealthySources = unhealthy })
-				return nil
+				err := a.client.runSource(first.ID)
+				a.win.Update(a.refreshAfterFetch)
+				return err
 			})
 		}
 		if quietButton(c, tr("Sources")).FontSize(11.5).Clicked() {
@@ -250,33 +253,24 @@ func (a *App) toggleReadLater(it Item) {
 		nextStatus = 1
 		msg = tr("Removed from Read Later")
 	}
-	a.runAsync(msg, func() error {
-		if err := a.client.markReadStatus(it.ID, nextStatus); err != nil {
+	a.setItemReadStatus(it, nextStatus, msg)
+}
+
+func (a *App) setItemReadStatus(it Item, status int, message string) {
+	a.runAsync(message, func() error {
+		if err := a.client.markReadStatus(it.ID, status); err != nil {
 			return err
 		}
 		a.win.Update(func() {
-			a.patchItemStatus(it.ID, nextStatus)
-			if nextStatus != 2 {
-				filtered := make([]Item, 0, len(a.readLaterItems))
-				for _, x := range a.readLaterItems {
-					if x.ID != it.ID {
-						filtered = append(filtered, x)
+			a.patchItemStatus(it.ID, status)
+			if status == 2 {
+				for _, saved := range a.readLaterItems {
+					if saved.ID == it.ID {
+						return
 					}
 				}
-				a.readLaterItems = filtered
-			} else {
-				exists := false
-				for _, x := range a.readLaterItems {
-					if x.ID == it.ID {
-						exists = true
-						break
-					}
-				}
-				if !exists {
-					added := it
-					added.ReadStatus = 2
-					a.readLaterItems = append([]Item{added}, a.readLaterItems...)
-				}
+				it.ReadStatus = status
+				a.readLaterItems = append([]Item{it}, a.readLaterItems...)
 			}
 		})
 		return nil
@@ -284,16 +278,27 @@ func (a *App) toggleReadLater(it Item) {
 }
 
 func (a *App) patchItemStatus(id int64, status int) {
-	for i := range a.items {
-		if a.items[i].ID == id {
-			a.items[i].ReadStatus = status
+	patch := func(items []Item) {
+		for i := range items {
+			if items[i].ID == id {
+				items[i].ReadStatus = status
+			}
 		}
 	}
-	for i := range a.readLaterItems {
-		if a.readLaterItems[i].ID == id {
-			a.readLaterItems[i].ReadStatus = status
-		}
+	patch(a.items)
+	patch(a.todayPicks)
+	for _, items := range a.viewItems {
+		patch(items)
 	}
+	if a.reader.Item != nil && a.reader.Item.ID == id {
+		a.reader.Item.ReadStatus = status
+	}
+	if status == 2 {
+		patch(a.readLaterItems)
+	} else {
+		a.readLaterItems = slices.DeleteFunc(a.readLaterItems, func(it Item) bool { return it.ID == id })
+	}
+	a.refreshContentAfterWrite()
 }
 
 func (a *App) submitItemFeedback(it Item, action string) {
@@ -327,13 +332,18 @@ func (a *App) removeItemLocally(id int64) {
 		return out
 	}
 	a.items = filterOut(a.items)
+	a.todayPicks = filterOut(a.todayPicks)
+	for view, items := range a.viewItems {
+		a.viewItems[view] = filterOut(items)
+	}
 	a.readLaterItems = filterOut(a.readLaterItems)
+	a.refreshContentAfterWrite()
 }
 
 func (a *App) markAllRead(view string) {
-	f := a.filters[view]
-	if f == nil {
-		f = newFilter()
+	var f Filter
+	if current := a.filters[view]; current != nil {
+		f = *current
 	}
 	since := f.Since
 	if view == "today" && since == "" {
@@ -344,7 +354,10 @@ func (a *App) markAllRead(view string) {
 			return err
 		}
 		a.win.Update(func() {
-			a.reloadItems(view)
+			a.refreshContentAfterWrite()
+			if a.view == view {
+				a.reloadItems(view)
+			}
 		})
 		return nil
 	})

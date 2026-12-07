@@ -8,18 +8,18 @@ import (
 
 // AIAnalysis represents the AI analysis details of a scraped item.
 type AIAnalysis struct {
-	ID            int64     `json:"id"`
-	ItemID        int64     `json:"item_id"`
-	AICategory    string    `json:"ai_category"`
-	AISubcategory string    `json:"ai_subcategory"`
+	ID             int64     `json:"id"`
+	ItemID         int64     `json:"item_id"`
+	AICategory     string    `json:"ai_category"`
+	AISubcategory  string    `json:"ai_subcategory"`
 	QualityScore   int       `json:"quality_score"`
 	RelevanceScore int       `json:"relevance_score,omitempty"`
 	RuleFlags      string    `json:"rule_flags,omitempty"`
 	AISummary      string    `json:"ai_summary"`
-	AIComment     string    `json:"ai_comment"`
-	AITags        string    `json:"ai_tags"` // comma-separated tags
-	ModelUsed     string    `json:"model_used"`
-	ProcessedAt   time.Time `json:"processed_at"`
+	AIComment      string    `json:"ai_comment"`
+	AITags         string    `json:"ai_tags"` // comma-separated tags
+	ModelUsed      string    `json:"model_used"`
+	ProcessedAt    time.Time `json:"processed_at"`
 }
 
 // AIDailyReport represents the generated daily report.
@@ -98,15 +98,15 @@ type AISettings struct {
 	TTSStylePrompt string `json:"tts_style_prompt"` // optional natural-language style prompt (Xiaomi MiMo)
 
 	// Cloudflare R2 & Podcast Publishing settings
-	R2Enabled          bool   `json:"r2_enabled"`
-	R2AccountID        string `json:"r2_account_id"`
-	R2AccessKeyID      string `json:"r2_access_key_id"`
-	R2SecretAccessKey  string `json:"r2_secret_access_key"`
-	R2BucketName       string `json:"r2_bucket_name"`
-	R2PublicBaseURL    string `json:"r2_public_base_url"` // e.g. https://assets.yourdomain.com
-	R2Prefix           string `json:"r2_prefix"`          // optional object key prefix
-	PodcastTitle       string `json:"podcast_title"`
-	PodcastDescription string `json:"podcast_description"`
+	R2Enabled           bool   `json:"r2_enabled"`
+	R2AccountID         string `json:"r2_account_id"`
+	R2AccessKeyID       string `json:"r2_access_key_id"`
+	R2SecretAccessKey   string `json:"r2_secret_access_key"`
+	R2BucketName        string `json:"r2_bucket_name"`
+	R2PublicBaseURL     string `json:"r2_public_base_url"` // e.g. https://assets.yourdomain.com
+	R2Prefix            string `json:"r2_prefix"`          // optional object key prefix
+	PodcastTitle        string `json:"podcast_title"`
+	PodcastDescription  string `json:"podcast_description"`
 	PodcastAuthor       string `json:"podcast_author"`
 	PodcastSiteURL      string `json:"podcast_site_url"`
 	PodcastCoverURL     string `json:"podcast_cover_url"`

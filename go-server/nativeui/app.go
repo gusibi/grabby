@@ -23,9 +23,17 @@ type Filter struct {
 	AICategory     string
 	ScoreMin       int
 	Since          string // RFC3339 cutoff; today's feed starts at midnight
+	pageSize       int
 }
 
-func (f *Filter) limit() int { return 60 }
+const itemPageSize = 60
+
+func (f *Filter) limit() int {
+	if f.pageSize > 0 {
+		return f.pageSize
+	}
+	return itemPageSize
+}
 
 func newFilter() *Filter { return &Filter{Mode: "all", ScoreMin: 7} }
 
@@ -89,16 +97,12 @@ type toastMsg struct {
 
 type viewData struct {
 	health     *Health
-	stats      *Stats
-	items      *ItemsPage
-	browsers   *BrowserList
 	categories []AICategory
 	dailyList  []ReportListItem
 	sources    []Source
 	providers  []ProviderDescriptor
 	feeds      []CustomFeed
 	unhealthy  []Source
-	readLater  []Item
 	captures   []ExtractRecord
 	aiSettings *AISettings
 	aiStats    *AIStats
@@ -117,23 +121,27 @@ type App struct {
 	client *Client
 	win    *mygo.Window
 
-	view       string
-	loadedView string
-	loading    string
-	seq        int
+	view                string
+	loadedView          string
+	loading             string
+	seq                 int
+	pageRefreshAt       time.Time
+	pageRefreshRevision uint64
+	listRequests        map[string]itemListRequest
+	listErr             string
 
-	health       Health
-	stats        Stats
-	items        []Item
-	cursor       string
-	viewItems    map[string][]Item
-	viewCursors  map[string]string
-	filters      map[string]*Filter
-	searchDraft  string
-	searchAt     time.Time
-	browsers     []Browser
-	aiCategories []AICategory
-	dailyList    []ReportListItem
+	health             Health
+	stats              Stats
+	items              []Item
+	cursor             string
+	viewItems          map[string][]Item
+	viewCursors        map[string]string
+	filters            map[string]*Filter
+	searchDraft        string
+	searchAt           time.Time
+	browsers           []Browser
+	aiCategories       []AICategory
+	dailyList          []ReportListItem
 	sources            []Source
 	providers          []ProviderDescriptor
 	customFeeds        []CustomFeed
@@ -169,13 +177,13 @@ type App struct {
 	todayDaily         *DailyReport
 	todayPicks         []Item
 	todayExpanded      map[string]bool
-	captures     []ExtractRecord
-	aiSettings   *AISettings
-	aiStats      AIStats
-	aiUsage      *AIUsage
-	desktop      DesktopSettings
-	asrEnv       *ASREnv
-	errText      string
+	captures           []ExtractRecord
+	aiSettings         *AISettings
+	aiStats            AIStats
+	aiUsage            *AIUsage
+	desktop            DesktopSettings
+	asrEnv             *ASREnv
+	errText            string
 
 	layout int // 0 grid, 1 list
 
@@ -200,10 +208,10 @@ type App struct {
 	dataBusy bool
 
 	// TTS / R2 test & podcast action state
-	ttsTesting  bool
-	ttsTestMsg  string
-	ttsTestErr  bool
-	r2Testing   bool
+	ttsTesting    bool
+	ttsTestMsg    string
+	ttsTestErr    bool
+	r2Testing     bool
 	r2TestMsg     string
 	r2TestErr     bool
 	podcastBusy   bool
@@ -224,11 +232,12 @@ type App struct {
 	chat  ChatState
 	chats map[int64]*ChatSession
 
-	dailyDate   string
-	dailyType   string
-	daily       *DailyReport
-	dailyBusy   bool
-	dailyPicked bool // the user chose a day and type; stop following the newest
+	dailyDate      string
+	dailyDateDraft string
+	dailyType      string
+	daily          *DailyReport
+	dailyBusy      bool
+	dailyPicked    bool // the user chose a day and type; stop following the newest
 
 	sourceToggles    map[string]bool
 	sourceDialogOpen bool
@@ -239,6 +248,14 @@ type App struct {
 	sourceLogTitle   string
 	sourceLogDetail  *FetchLogDetail
 	sourceLogLoading int64
+
+	browserRefresh    sidebarRefresh
+	statsRefresh      sidebarRefresh
+	sourceLogsRefresh sidebarRefresh
+	sourceLogsID      string
+	asrInstalling     bool
+
+	sourceScheduleByField bool
 
 	sourceFullContent     bool
 	sourceCrawlLinks      bool
@@ -307,18 +324,20 @@ type App struct {
 }
 
 func New(client *Client) *App {
+	today := time.Now().Format("2006-01-02")
 	a := &App{
-		client:      client,
-		view:        "today",
-		viewItems:   map[string][]Item{},
-		viewCursors: map[string]string{},
-		filters:     map[string]*Filter{},
-		layout:      0,
-		dailyDate:   time.Now().Format("2006-01-02"),
-		dailyType:   "daily",
-		adapter:     "extract",
-		confirm:     &Confirm{},
-		splitPct:    52,
+		client:         client,
+		view:           "today",
+		viewItems:      map[string][]Item{},
+		viewCursors:    map[string]string{},
+		filters:        map[string]*Filter{},
+		layout:         0,
+		dailyDate:      today,
+		dailyDateDraft: today,
+		dailyType:      "daily",
+		adapter:        "extract",
+		confirm:        &Confirm{},
+		splitPct:       52,
 
 		settingsTab:  "general",
 		aiDiscovered: map[string][]string{},
@@ -351,6 +370,12 @@ func (a *App) SetIconPNG(data []byte) {
 // It runs on the UI thread, after NewWindow returned.
 func (a *App) Start(win *mygo.Window) {
 	a.win = win
+	win.OnShow(func() {
+		a.browserRefresh.invalidate()
+		a.statsRefresh.invalidate()
+		a.pageRefreshAt = time.Time{}
+		win.Invalidate()
+	})
 	cfg := config.LoadDesktopSettings()
 	a.onboardingDone = cfg.OnboardingDone
 	a.aiConsent = cfg.AIConsent
@@ -393,6 +418,11 @@ func (a *App) View(c *ui.Context) {
 	a.applyTheme(c)
 	a.drainToasts(c)
 	a.ensureData()
+	if a.win != nil {
+		a.refreshSidebar(c, a.win.Update)
+		a.refreshPage(c, a.win.Update)
+		a.refreshSourceLogs(c, a.win.Update)
+	}
 	a.bindShortcuts(c)
 
 	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
@@ -538,7 +568,7 @@ func (a *App) sidebar(c *ui.Context) {
 				a.navSection(c, tr("Content"), func() {
 					a.navItem(c, "today", iconToday, tr("Today"), "")
 					a.navItem(c, "library", iconLibrary, tr("Library"), countLabel(a.stats.UnreadCount))
-					a.navItem(c, "readlater", iconDaily, tr("Read Later"), countLabel(len(a.readLaterItems)))
+					a.navItem(c, "readlater", iconDaily, tr("Read Later"), countLabel(a.stats.ReadLaterCount))
 					a.navItem(c, "sources", iconRSS, tr("RSS Feeds"), "")
 					a.navItem(c, "news", iconNews, tr("News"), "")
 				})
@@ -557,6 +587,10 @@ func (a *App) sidebar(c *ui.Context) {
 			})
 		})
 
+		if a.statsRefresh.failed {
+			ui.Text(c, tr("Counts may be out of date")).FontSize(11).TextColor(textSoft(c)).Padding(5, 16)
+		}
+
 		ui.Divider(c)
 		ui.Row(c).Padding(12, 16).Gap(7).AlignItems(ui.Center).Children(func() {
 			online := a.onlineBrowserCount()
@@ -565,15 +599,18 @@ func (a *App) sidebar(c *ui.Context) {
 			if connected {
 				dot = t.Success
 			}
-			ui.Box(c).Size(7, 7).Radius(4).Background(dot)
 			label := tr("No extension connected")
-			if connected {
+			if a.browserRefresh.failed {
+				label = tr("Browser status unavailable")
+				dot = t.TextMuted
+			} else if connected {
 				if online > 0 {
 					label = fmt.Sprintf(trn(online, "%d browser online", "%d browsers online"), online)
 				} else {
 					label = tr("Extension connected")
 				}
 			}
+			ui.Box(c).Size(7, 7).Radius(4).Background(dot)
 			ui.Text(c, label).FontSize(11).TextColor(textSoft(c)).Grow(1)
 			ui.Text(c, ":"+fmt.Sprint(a.port())).FontSize(10.5).TextColor(textFaint(c)).Font("monospace")
 		})
@@ -638,6 +675,14 @@ func countLabel(n int) string {
 }
 
 func (a *App) navigate(view string) {
+	if a.view != view {
+		a.seq++
+		a.loading = ""
+		a.loadedView = ""
+		a.errText = ""
+		a.listErr = ""
+		a.searchAt = time.Time{}
+	}
 	if !readerEligible(view) {
 		a.reader.Open = false
 		a.chat.Open = false
@@ -648,6 +693,7 @@ func (a *App) navigate(view string) {
 	}
 	if view == "daily" && a.dailyDate == "" {
 		a.dailyDate = time.Now().Format("2006-01-02")
+		a.dailyDateDraft = a.dailyDate
 	}
 }
 
@@ -718,7 +764,7 @@ func (a *App) headerActions(c *ui.Context) {
 			if ui.Segmented(c, &seg, tr("Grid"), tr("List")).Changed() {
 				a.layout = seg
 			}
-			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadItems(a.view) })
+			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadView(a.view) })
 		case "sources":
 			if iconTextButton(c, iconPlus, tr("Add source")).Clicked() {
 				a.openSourceDialog(nil)
@@ -730,7 +776,13 @@ func (a *App) headerActions(c *ui.Context) {
 				a.navigate("settings")
 			}
 			if iconTextButton(c, iconBolt, tr("Run evaluation")).Clicked() {
-				a.runAsync(tr("Evaluation started"), a.client.startEvaluation)
+				a.runAsync(tr("Evaluation started"), func() error {
+					if err := a.client.startEvaluation(); err != nil {
+						return err
+					}
+					a.win.Update(a.refreshContentAfterWrite)
+					return nil
+				})
 			}
 			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadView("ai") })
 		case "devices":
@@ -752,201 +804,212 @@ func (a *App) headerActions(c *ui.Context) {
 
 // --- data loading ---
 
+const pageRefreshInterval = 15 * time.Second
+
+type pageRequest struct {
+	view, date, reportType, logFilter string
+	background                        bool
+}
+
 func (a *App) ensureData() {
 	if a.win == nil || a.loadedView == a.view || a.loading == a.view {
 		return
 	}
-	a.loading = a.view
+	a.loadPage(false, time.Now(), a.win.Update)
+}
+
+func (a *App) refreshPage(c *ui.Context, update func(func())) {
+	switch a.view {
+	case "today", "library", "readlater", "sources", "news", "ai", "daily":
+	default:
+		return
+	}
+	if a.loadedView != a.view || a.loading == a.view {
+		return
+	}
+	if remaining := a.pageRefreshAt.Sub(c.Now()); remaining > 0 {
+		c.After(remaining)
+		return
+	}
+	a.loadPage(true, c.Now(), update)
+}
+
+func (a *App) loadPage(background bool, now time.Time, update func(func())) {
+	request := pageRequest{
+		view: a.view, date: a.dailyDate, reportType: a.dailyType,
+		logFilter: a.taskLogFilter, background: background,
+	}
+	a.loading = request.view
+	a.pageRefreshAt = now.Add(pageRefreshInterval)
 	a.seq++
 	seq := a.seq
-	view := a.view
+	revision := a.pageRefreshRevision
+	// Lists have their own version so a page refresh cannot overwrite a
+	// more recent search or filter, or restart pagination.
+	a.requestItemWindow(request.view, false, background, update)
 	go func() {
-		d := a.fetch(view)
-		a.win.Update(func() {
-			if seq != a.seq {
+		d := a.fetch(request)
+		update(func() {
+			if seq != a.seq || request.view != a.view {
 				return
 			}
 			a.loading = ""
-			if d.err != nil {
-				a.errText = d.err.Error()
+			if revision != a.pageRefreshRevision {
 				return
 			}
+			a.loadedView = request.view
 			a.errText = ""
-			a.applyData(view, d)
-			a.loadedView = view
+			if d.err != nil {
+				a.errText = d.err.Error()
+			}
+			a.applyData(request.view, d)
 		})
 	}()
 }
 
-func (a *App) fetch(view string) viewData {
+func (a *App) fetch(request pageRequest) viewData {
 	var d viewData
-	fail := func(err error) viewData { d.err = err; return d }
+	recordError := func(err error) {
+		if err != nil && d.err == nil {
+			d.err = err
+		}
+	}
 
 	h, err := a.client.health()
 	if err != nil {
-		return fail(err)
+		d.err = err
+		return d
 	}
 	d.health = &h
 
-	switch view {
+	switch request.view {
 	case "today", "library":
-		if s, err := a.client.stats(); err == nil {
-			d.stats = &s
+		if !request.background {
+			d.categories, err = a.client.aiCategories()
+			recordError(err)
+			d.feeds, err = a.client.listCustomFeeds()
+			recordError(err)
 		}
-		if b, err := a.client.browsers(); err == nil {
-			d.browsers = &b
-		}
-		if c, err := a.client.aiCategories(); err == nil {
-			d.categories = c
-		}
-		if l, err := a.client.dailyList(2); err == nil {
-			d.dailyList = l
-			if view == "today" {
-				todayStr := time.Now().Format("2006-01-02")
-				for _, r := range l {
-					if r.ReportDate == todayStr {
-						if rep, err := a.client.daily(r.ReportDate, r.ReportType); err == nil {
-							d.todayDaily = &rep
+		if request.view == "today" {
+			today := time.Now().Format("2006-01-02")
+			var reports []ReportListItem
+			reports, err = a.client.dailyList(2)
+			recordError(err)
+			if err == nil {
+				d.todayDaily = &DailyReport{}
+				for _, report := range reports {
+					if report.ReportDate == today {
+						digest, err := a.client.daily(report.ReportDate, report.ReportType)
+						recordError(err)
+						if err == nil {
+							d.todayDaily = &digest
+						} else {
+							d.todayDaily = nil
 						}
 						break
 					}
 				}
 			}
-		}
-		if view == "today" {
-			pf := Filter{Mode: "quality", ScoreMin: 7, Since: startOfToday()}
-			if qp, err := a.client.qualityItems(pf, ""); err == nil {
-				d.todayPicks = qp.Items
+			picks, err := a.client.qualityItems(Filter{Mode: "quality", ScoreMin: 7, Since: startOfToday()}, "")
+			recordError(err)
+			if err == nil {
+				d.todayPicks = append([]Item{}, picks.Items...)
+			}
+			d.unhealthy, err = a.client.listUnhealthySources()
+			recordError(err)
+			if err == nil && d.unhealthy == nil {
+				d.unhealthy = []Source{}
 			}
 		}
-		if cf, err := a.client.listCustomFeeds(); err == nil {
-			d.feeds = cf
-		}
-		if uh, err := a.client.listUnhealthySources(); err == nil {
-			d.unhealthy = uh
-		}
-		f := a.filters[view]
-		if view == "today" {
-			f.Since = startOfToday()
-		}
-		var p ItemsPage
-		if f.Mode == "quality" {
-			p, err = a.client.qualityItems(*f, "")
-		} else {
-			p, err = a.client.items(*f, "")
-		}
-		if err != nil {
-			return fail(err)
-		}
-		d.items = &p
 	case "readlater":
-		if cf, err := a.client.listCustomFeeds(); err == nil {
-			d.feeds = cf
-		}
-		f := Filter{Mode: "read_later"}
-		if p, err := a.client.items(f, ""); err == nil {
-			d.readLater = p.Items
-		} else {
-			return fail(err)
+		if !request.background {
+			d.feeds, err = a.client.listCustomFeeds()
+			recordError(err)
 		}
 	case "sources":
-		if s, err := a.client.sources(); err == nil {
-			d.sources = s
+		d.sources, err = a.client.sources()
+		recordError(err)
+		if err == nil && d.sources == nil {
+			d.sources = []Source{}
 		}
-		if p, err := a.client.sourceProviders(); err == nil {
-			d.providers = p
-		}
-		if s, err := a.client.stats(); err == nil {
-			d.stats = &s
+		if !request.background {
+			d.providers, err = a.client.sourceProviders()
+			recordError(err)
 		}
 	case "news":
-		if s, err := a.client.sources(); err == nil {
-			d.sources = s
+		d.sources, err = a.client.sources()
+		recordError(err)
+		if err == nil && d.sources == nil {
+			d.sources = []Source{}
 		}
-		if c, err := a.client.captures(); err == nil {
-			d.captures = c
+		d.captures, err = a.client.captures()
+		recordError(err)
+		if err == nil && d.captures == nil {
+			d.captures = []ExtractRecord{}
 		}
 	case "ai":
-		if s, err := a.client.aiSettings(); err == nil {
-			d.aiSettings = s
-		}
-		if s, err := a.client.aiStats(); err == nil {
-			d.aiStats = &s
-		}
-		if u, err := a.client.aiUsage(); err == nil {
-			d.aiUsage = u
-		}
-		if c, err := a.client.aiCategories(); err == nil {
-			d.categories = c
-		}
-		f := a.filters["ai"]
-		var p ItemsPage
-		if f.Mode == "quality" {
-			p, err = a.client.qualityItems(*f, "")
-		} else {
-			p, err = a.client.items(*f, "")
-		}
+		stats, err := a.client.aiStats()
+		recordError(err)
 		if err == nil {
-			d.items = &p
+			d.aiStats = &stats
 		}
+		d.aiUsage, err = a.client.aiUsage()
+		recordError(err)
+		d.categories, err = a.client.aiCategories()
+		recordError(err)
 	case "daily":
-		if r, err := a.client.daily(a.dailyDate, a.dailyType); err == nil {
-			d.daily = &r
+		digest, err := a.client.daily(request.date, request.reportType)
+		recordError(err)
+		if err == nil {
+			d.daily = &digest
 		}
-		if l, err := a.client.dailyList(30); err == nil {
-			d.dailyList = l
+		d.dailyList, err = a.client.dailyList(30)
+		recordError(err)
+		if err == nil && d.dailyList == nil {
+			d.dailyList = []ReportListItem{}
 		}
-		if logs, err := a.client.taskLogs(a.taskLogFilter, 40); err == nil {
-			d.taskLogs = logs
-		}
-	case "devices":
-		if b, err := a.client.browsers(); err == nil {
-			d.browsers = &b
+		d.taskLogs, err = a.client.taskLogs(request.logFilter, 40)
+		recordError(err)
+		if err == nil && d.taskLogs == nil {
+			d.taskLogs = []TaskLog{}
 		}
 	case "apihub":
-		if s, err := a.client.desktopSettings(); err == nil {
-			d.desktop = &s
-		}
-		if b, err := a.client.browsers(); err == nil {
-			d.browsers = &b
+		desktop, err := a.client.desktopSettings()
+		recordError(err)
+		if err == nil {
+			d.desktop = &desktop
 		}
 	case "settings":
-		if s, err := a.client.desktopSettings(); err == nil {
-			d.desktop = &s
+		desktop, err := a.client.desktopSettings()
+		recordError(err)
+		if err == nil {
+			d.desktop = &desktop
 		}
-		if s, err := a.client.aiSettings(); err == nil {
-			d.aiSettings = s
+		d.aiSettings, err = a.client.aiSettings()
+		recordError(err)
+		stats, err := a.client.aiStats()
+		recordError(err)
+		if err == nil {
+			d.aiStats = &stats
 		}
-		if s, err := a.client.aiStats(); err == nil {
-			d.aiStats = &s
-		}
-		if u, err := a.client.aiUsage(); err == nil {
-			d.aiUsage = u
-		}
-		if e, err := a.client.asrEnv(); err == nil {
-			d.asrEnv = e
-		}
+		d.aiUsage, err = a.client.aiUsage()
+		recordError(err)
+		d.asrEnv, err = a.client.asrEnv()
+		recordError(err)
 	}
 	return d
 }
 
 func (a *App) applyData(view string, d viewData) {
 	if d.health != nil {
-		a.health = *d.health
+		a.health.Status = d.health.Status
+		a.health.Timestamp = d.health.Timestamp
+		if a.browsers == nil {
+			a.health.BrowserConnected = d.health.BrowserConnected
+			a.health.BrowserCount = d.health.BrowserCount
+		}
 	}
-	if d.stats != nil {
-		a.stats = *d.stats
-	}
-	if d.items != nil {
-		a.items = d.items.Items
-		a.cursor = d.items.Next()
-		a.viewItems[view] = a.items
-		a.viewCursors[view] = a.cursor
-	}
-	if d.browsers != nil {
-		a.browsers = d.browsers.Browsers
-		a.syncBrowserHealth()
-	}
+
 	if d.categories != nil {
 		a.aiCategories = d.categories
 	}
@@ -965,11 +1028,13 @@ func (a *App) applyData(view string, d viewData) {
 	if d.unhealthy != nil {
 		a.unhealthySources = d.unhealthy
 	}
-	if d.readLater != nil {
-		a.readLaterItems = d.readLater
-	}
 	if view == "today" {
-		a.todayDaily = d.todayDaily
+		if d.todayDaily != nil {
+			a.todayDaily = nil
+			if d.todayDaily.Success && (d.todayDaily.Content != "" || d.todayDaily.HTMLContent != "") {
+				a.todayDaily = d.todayDaily
+			}
+		}
 		if d.todayPicks != nil {
 			a.todayPicks = d.todayPicks
 		}
@@ -1031,76 +1096,25 @@ func (a *App) adoptNewestDaily(d viewData) bool {
 		return false
 	}
 	a.dailyDate = newest.ReportDate
+	a.dailyDateDraft = newest.ReportDate
 	a.dailyType = newest.ReportType
 	a.dailyPicked = true
 	return true
 }
 
 func (a *App) reloadView(view string) {
-	if a.loadedView == view {
-		a.loadedView = ""
+	switch view {
+	case "devices", "apihub":
+		a.browserRefresh.invalidate()
+	case "today", "library", "readlater", "sources":
+		a.statsRefresh.invalidate()
 	}
+	if a.view != view {
+		return
+	}
+	a.loadedView = ""
+	a.loading = ""
 	a.ensureData()
-}
-
-func (a *App) reloadItems(view string) {
-	f := a.filters[view]
-	if f == nil {
-		return
-	}
-	if view == "today" {
-		f.Since = startOfToday()
-	}
-	go func() {
-		var p ItemsPage
-		var err error
-		if f.Mode == "quality" {
-			p, err = a.client.qualityItems(*f, "")
-		} else {
-			p, err = a.client.items(*f, "")
-		}
-		a.win.Update(func() {
-			if err != nil {
-				a.errText = err.Error()
-				return
-			}
-			a.errText = ""
-			a.items = p.Items
-			a.cursor = p.Next()
-			a.viewItems[view] = a.items
-			a.viewCursors[view] = a.cursor
-		})
-	}()
-}
-
-func (a *App) loadMore(view string) {
-	f := a.filters[view]
-	cursor := a.viewCursors[view]
-	if f == nil || cursor == "" {
-		return
-	}
-	go func() {
-		var p ItemsPage
-		var err error
-		if f.Mode == "quality" {
-			p, err = a.client.qualityItems(*f, cursor)
-		} else {
-			p, err = a.client.items(*f, cursor)
-		}
-		a.win.Update(func() {
-			if err != nil {
-				a.notifyErr(err.Error())
-				return
-			}
-			items := append(append([]Item(nil), a.viewItems[view]...), p.Items...)
-			a.viewItems[view] = items
-			a.viewCursors[view] = p.Next()
-			if a.view == view {
-				a.items = items
-				a.cursor = p.Next()
-			}
-		})
-	}()
 }
 
 func (a *App) currentItems() []Item {
@@ -1165,23 +1179,10 @@ func (a *App) openReader(it Item) {
 			a.reader.Blocks = page.Blocks
 			a.loadReader(page.HTML, item.URL)
 			if item.ReadStatus == 0 {
-				_ = a.client.markRead(item.ID, true)
-				a.applyLocalRead(item.ID)
+				a.markRead(item, true)
 			}
 		})
 	}()
-}
-
-func (a *App) applyLocalRead(id int64) {
-	if it := a.findItem(id); it != nil {
-		it.ReadStatus = 1
-	}
-	if a.reader.Item != nil && a.reader.Item.ID == id {
-		a.reader.Item.ReadStatus = 1
-	}
-	if a.stats.UnreadCount > 0 {
-		a.stats.UnreadCount--
-	}
 }
 
 func (a *App) findItem(id int64) *Item {
@@ -1222,57 +1223,37 @@ func (a *App) toggleStar(it Item) {
 					a.reader.Item.Starred = 0
 				}
 			}
-			if a.stats.StarredCount > 0 || next {
-				if next {
-					a.stats.StarredCount++
-				} else {
-					a.stats.StarredCount--
-				}
-			}
+			a.statsRefresh.invalidate()
 		})
 	}()
 }
 
 func (a *App) markRead(it Item, read bool) {
-	go func() {
-		if err := a.client.markRead(it.ID, read); err != nil {
-			a.notifyErr(err.Error())
-			return
-		}
-		a.win.Update(func() {
-			if p := a.findItem(it.ID); p != nil {
-				if read {
-					p.ReadStatus = 1
-				} else {
-					p.ReadStatus = 0
-				}
-			}
-			if read && a.stats.UnreadCount > 0 {
-				a.stats.UnreadCount--
-			}
-			if !read {
-				a.stats.UnreadCount++
-			}
-			// Keep the source filter's unread badges in step with the item.
-			for i := range a.stats.SourceCounts {
-				sc := &a.stats.SourceCounts[i]
-				if sc.ID != it.SourceID {
-					continue
-				}
-				if read && sc.Unread > 0 {
-					sc.Unread--
-				}
-				if !read {
-					sc.Unread++
-				}
-				break
-			}
-		})
-	}()
+	status := 0
+	if read {
+		status = 1
+	}
+	a.setItemReadStatus(it, status, "")
 }
 
 func (a *App) reanalyze(it Item) {
-	a.runAsync(tr("Analysis queued again"), func() error { return a.client.reanalyze(it.ID) })
+	a.runAsync(tr("Analysis updated"), func() error {
+		analysis, err := a.client.reanalyze(it.ID)
+		if err != nil {
+			return err
+		}
+		a.win.Update(func() {
+			a.refreshContentAfterWrite()
+			if a.reader.Open && a.reader.Item != nil && a.reader.Item.ID == it.ID {
+				a.reader.Analysis = analysis
+				if analysis != nil {
+					a.reader.Item.QualityScore = analysis.QualityScore
+				}
+				a.reloadReaderDocument()
+			}
+		})
+		return nil
+	})
 }
 
 func (a *App) runAsync(success string, fn func() error) {
@@ -1425,12 +1406,16 @@ func (a *App) searchBar(c *ui.Context, view string) {
 }
 
 func (a *App) errorBanner(c *ui.Context) {
-	if a.errText == "" {
+	message := a.errText
+	if message == "" {
+		message = a.listErr
+	}
+	if message == "" {
 		return
 	}
 	t := c.Theme()
 	ui.Row(c).Padding(10, 14).Background(t.Danger.Alpha(0.08)).Radius(10).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, a.errText).FontSize(12).TextColor(t.Danger).Grow(1)
+		ui.Text(c, message).FontSize(12).TextColor(t.Danger).Grow(1)
 		quietButton(c, tr("Retry")).FontSize(12).OnClick(func() {
 			a.errText = ""
 			a.reloadView(a.view)
