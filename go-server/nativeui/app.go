@@ -274,6 +274,7 @@ type App struct {
 	sourceFilterStatus    string
 	sourceFilterCategory  string
 	sourceFilterType      string
+	alertSourceIDs        map[string]struct{}
 
 	aiDraft        *AISettings
 	aiProfileIndex int
@@ -676,6 +677,9 @@ func countLabel(n int) string {
 
 func (a *App) navigate(view string) {
 	if a.view != view {
+		if a.view == "sources" {
+			a.alertSourceIDs = nil
+		}
 		a.seq++
 		a.loading = ""
 		a.loadedView = ""

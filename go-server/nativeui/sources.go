@@ -35,19 +35,26 @@ func (a *App) sourcesView(c *ui.Context) ui.Element {
 			)
 
 			filtered := a.filteredSources()
+			fromAlert := len(a.alertSourceIDs) > 0
 
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				title := tr("Sources")
-				if len(filtered) != len(a.sources) {
+				if fromAlert {
+					title = tr("Affected sources")
+				} else if len(filtered) != len(a.sources) {
 					title = fmt.Sprintf(tr("Sources (%d / %d)"), len(filtered), len(a.sources))
 				}
 				ui.Text(c, title).FontSize(17).FontWeight(650).LetterSpacing(-0.3).Grow(1)
-				if quietButton(c, tr("Run all")).Clicked() {
+				if !fromAlert && quietButton(c, tr("Run all")).Clicked() {
 					a.runAllSources()
 				}
 			})
 
-			if len(a.sources) == 0 {
+			if fromAlert && len(filtered) == 0 && a.win != nil && a.loadedView != "sources" {
+				ui.Text(c, tr("Loading…")).TextColor(textSoft(c))
+				return
+			}
+			if !fromAlert && len(a.sources) == 0 {
 				emptyState(c, tr("No sources yet"), tr("Click “Add source” to create an RSS, API or web-scrape source."))
 				return
 			}
@@ -64,21 +71,31 @@ func (a *App) sourcesView(c *ui.Context) ui.Element {
 					if i > 0 {
 						ui.Divider(c)
 					}
-					a.sourceRow(c, s)
+					a.sourceRow(c, s, fromAlert)
 				}
 			})
 		})
 	})
 }
 
+func (a *App) viewAffectedSources() {
+	a.clearSourceFilters()
+	a.alertSourceIDs = make(map[string]struct{}, len(a.unhealthySources))
+	for _, source := range a.unhealthySources {
+		a.alertSourceIDs[source.ID] = struct{}{}
+	}
+	a.navigate("sources")
+}
+
 func (a *App) hasSourceFilters() bool {
-	return strings.TrimSpace(a.sourceFilterQuery) != "" ||
+	return len(a.alertSourceIDs) > 0 || strings.TrimSpace(a.sourceFilterQuery) != "" ||
 		a.sourceFilterStatus != "" ||
 		a.sourceFilterCategory != "" ||
 		a.sourceFilterType != ""
 }
 
 func (a *App) clearSourceFilters() {
+	a.alertSourceIDs = nil
 	a.sourceFilterQuery = ""
 	a.sourceFilterStatus = ""
 	a.sourceFilterCategory = ""
@@ -95,10 +112,26 @@ func (a *App) sourceIsUnhealthy(s Source) bool {
 	return false
 }
 
+func sourceHealthLabel(state string) string {
+	switch state {
+	case "auth_expired":
+		return tr("login expired")
+	case "error":
+		return tr("Fetch failed")
+	default:
+		return tr("Source warning")
+	}
+}
+
 func (a *App) filteredSources() []Source {
 	q := strings.ToLower(strings.TrimSpace(a.sourceFilterQuery))
 	out := make([]Source, 0, len(a.sources))
 	for _, s := range a.sources {
+		if len(a.alertSourceIDs) > 0 {
+			if _, listed := a.alertSourceIDs[s.ID]; !listed {
+				continue
+			}
+		}
 		switch a.sourceFilterStatus {
 		case "enabled":
 			if !a.sourceEnabled(s) {
@@ -245,7 +278,7 @@ func (a *App) sourcesFilterBar(c *ui.Context) {
 	})
 }
 
-func (a *App) sourceRow(c *ui.Context, s Source) {
+func (a *App) sourceRow(c *ui.Context, s Source, fromAlert bool) {
 	t := c.Theme()
 	meta := joinNonEmpty(tr("Schedule %s", orDefault(s.Schedule, "—")), tr("Default type %s", orDefault(s.DefaultCategory, "auto")))
 	if total, unread := a.sourceContentCount(s.ID); total > 0 {
@@ -272,7 +305,7 @@ func (a *App) sourceRow(c *ui.Context, s Source) {
 		if danger {
 			b.TextColor(t.Danger)
 		}
-		if !hovered {
+		if !hovered && !fromAlert {
 			b.Opacity(0.55)
 		}
 		if b.Clicked() {
@@ -319,6 +352,10 @@ func (a *App) sourceRow(c *ui.Context, s Source) {
 			}
 		})
 		ui.Text(c, s.URL).FontSize(10.5).TextColor(textFaint(c)).MaxLines(1).Font("monospace")
+		if fromAlert && s.HealthState != "" && s.HealthState != "ok" {
+			ui.Text(c, joinNonEmpty(sourceHealthLabel(s.HealthState), s.HealthMessage)).
+				FontSize(11.5).TextColor(t.Danger).MaxLines(2)
+		}
 		ui.Row(c).Gap(2).AlignItems(ui.Center).Padding(0, 0, 2, 0).Children(func() {
 			ui.Text(c, meta).FontSize(10.5).TextColor(textFaint(c)).Grow(1).MaxLines(1)
 			action(tr("View items"), false, func() {

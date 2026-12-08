@@ -11,6 +11,55 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestTodaySourceAlertOpensAffectedSources(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count int
+	}{
+		{name: "single source", count: 1},
+		{name: "multiple sources", count: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := fixtureApp()
+			a.view = "today"
+			a.sources = []Source{
+				{ID: "affected", Name: "Shared name", URL: "https://example.com/affected", Type: "rss", Enabled: 1, HealthState: "warning"},
+				{ID: "second", Name: "Second alert", Type: "rss", Enabled: 1, HealthState: "auth_expired"},
+				{ID: "other", Name: "Shared name", URL: "https://example.com/other", Type: "rss", HealthState: "error"},
+			}
+			a.unhealthySources = a.sources[:tc.count]
+			a.sourceFilterQuery = "old search"
+			a.sourceFilterStatus = "paused"
+			a.sourceFilterCategory = "old group"
+			a.sourceFilterType = "api"
+
+			tester := ui.NewTester(a.View, 1280, 840)
+			tester.Frame()
+			if tester.HasText("重试") != (tc.count == 1) {
+				t.Fatal("the banner should offer retry only when it targets one source")
+			}
+			if err := tester.Click("查看异常源"); err != nil {
+				t.Fatal(err)
+			}
+			tester.Frame()
+			if a.view != "sources" || !tester.HasText("https://example.com/affected") ||
+				tester.HasText("https://example.com/other") || tester.HasText("Second alert") != (tc.count == 2) {
+				t.Fatalf("expected only affected sources after navigation, got %q", tester.Texts())
+			}
+			if !tester.HasText("订阅源有异常") || !tester.HasText("立即抓取") || !tester.HasText("日志") {
+				t.Fatalf("missing health status or source actions: %q", tester.Texts())
+			}
+			if err := tester.Click("清除筛选"); err != nil {
+				t.Fatal(err)
+			}
+			tester.Frame()
+			if !tester.HasText("https://example.com/other") {
+				t.Fatal("clearing the filter did not restore the full source list")
+			}
+		})
+	}
+}
+
 func TestSourcePageAndOpenLogsRefreshInPlace(t *testing.T) {
 	var revision atomic.Int32
 	var failSources atomic.Bool

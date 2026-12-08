@@ -220,17 +220,15 @@ func (a *App) unhealthySourcesBanner(c *ui.Context) {
 					names = append(names, "…")
 					break
 				}
-				reason := s.HealthState
-				if reason == "auth_expired" {
-					reason = tr("login expired")
-				} else if s.HealthMessage != "" {
+				reason := sourceHealthLabel(s.HealthState)
+				if s.HealthState != "auth_expired" && s.HealthMessage != "" {
 					reason = truncate(s.HealthMessage, 48)
 				}
 				names = append(names, fmt.Sprintf("%s (%s)", s.Name, reason))
 			}
 			ui.Text(c, strings.Join(names, " · ")).FontSize(11.5).TextColor(textSoft(c)).MaxLines(2)
 		})
-		if quietButton(c, tr("Retry")).FontSize(11.5).Clicked() {
+		if len(a.unhealthySources) == 1 && quietButton(c, tr("Retry")).FontSize(11.5).Clicked() {
 			first := a.unhealthySources[0]
 			a.runAsync(tr("Retrying source"), func() error {
 				err := a.client.runSource(first.ID)
@@ -238,8 +236,8 @@ func (a *App) unhealthySourcesBanner(c *ui.Context) {
 				return err
 			})
 		}
-		if quietButton(c, tr("Sources")).FontSize(11.5).Clicked() {
-			a.navigate("sources")
+		if quietButton(c, tr("View affected sources")).FontSize(11.5).Clicked() {
+			a.viewAffectedSources()
 		}
 	})
 }
