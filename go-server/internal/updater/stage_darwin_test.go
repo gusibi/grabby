@@ -79,7 +79,7 @@ func TestDownloadStagesRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	sum := sha256.Sum256(payload)
-	name := "Grabby-0.9.0-macOS-universal.dmg"
+	name := "Grabby-0.9.0-macOS-arm64.dmg"
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/asset":

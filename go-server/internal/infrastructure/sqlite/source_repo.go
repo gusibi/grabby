@@ -6,7 +6,25 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"go-server/internal/domain/item"
 )
+
+// The realtime source stores captures outside the subscription catalog.
+const realtimeSourceID = "__realtime__"
+
+func subscriptionSourceQuery(scope item.SubscriptionScope) (string, []any) {
+	if !scope.Only && scope.Group == nil {
+		return "", nil
+	}
+	query := "SELECT id FROM sources WHERE id != ?"
+	args := []any{realtimeSourceID}
+	if scope.Group != nil {
+		query += " AND category = ?"
+		args = append(args, *scope.Group)
+	}
+	return query, args
+}
 
 // --- Source CRUD ---
 
@@ -17,9 +35,9 @@ func (d *Database) GetSources() ([]Source, error) {
 		       COALESCE(consecutive_failures, 0), COALESCE(health_state, 'ok'), COALESCE(health_message, ''),
 		       category, created_at, updated_at
 		FROM sources
-		WHERE id != '__realtime__'
+		WHERE id != ?
 		ORDER BY created_at DESC
-	`)
+	`, realtimeSourceID)
 	if err != nil {
 		return nil, err
 	}

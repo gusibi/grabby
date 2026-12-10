@@ -82,7 +82,7 @@ func TestSourceScheduleDialogSync(t *testing.T) {
 		if !ok {
 			t.Fatal("Cron field is missing")
 		}
-		tester.ClickAt(field.Bounds.X+10, field.Bounds.Y+field.Bounds.H/2)
+		tester.ClickAt(ui.Point{X: field.Bounds.X + 10, Y: field.Bounds.Y + field.Bounds.H/2})
 		tester.Key(ui.Cmd, ui.KeyA)
 		tester.Type(value)
 	}
@@ -97,7 +97,7 @@ func TestSourceScheduleDialogSync(t *testing.T) {
 		if !ok {
 			t.Fatalf("hour %s is missing", label)
 		}
-		tester.ClickAt(hour.Bounds.X+8, hour.Bounds.Y+hour.Bounds.H/2)
+		tester.ClickAt(ui.Point{X: hour.Bounds.X + 8, Y: hour.Bounds.Y + hour.Bounds.H/2})
 	}
 	clickHour("00")
 	assertSchedule("0 0 * * *")
@@ -120,7 +120,7 @@ func TestSourceScheduleDialogSync(t *testing.T) {
 	if !ok {
 		t.Fatal("minute picker is missing")
 	}
-	tester.ClickAt(minute.Bounds.X+8, minute.Bounds.Y+minute.Bounds.H/2)
+	tester.ClickAt(ui.Point{X: minute.Bounds.X + 8, Y: minute.Bounds.Y + minute.Bounds.H/2})
 	tester.Key(0, ui.KeyDown)
 	tester.Key(0, ui.KeyEnter)
 	assertSchedule("31 0,12,18 * * *")
@@ -171,7 +171,7 @@ func TestSourceScheduleCalendarFields(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s field is missing", label)
 		}
-		tester.ClickAt(field.Bounds.X+8, field.Bounds.Y+field.Bounds.H/2)
+		tester.ClickAt(ui.Point{X: field.Bounds.X + 8, Y: field.Bounds.Y + field.Bounds.H/2})
 		tester.Key(ui.Cmd, ui.KeyA)
 		tester.Type(value)
 	}
@@ -181,7 +181,7 @@ func TestSourceScheduleCalendarFields(t *testing.T) {
 		if !ok {
 			t.Fatalf("choice %s is missing", label)
 		}
-		tester.ClickAt(choice.Bounds.X+8, choice.Bounds.Y+choice.Bounds.H/2)
+		tester.ClickAt(ui.Point{X: choice.Bounds.X + 8, Y: choice.Bounds.Y + choice.Bounds.H/2})
 	}
 
 	click("1, 15  ▾")

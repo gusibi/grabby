@@ -88,7 +88,7 @@ func TestAIRouteAndUsage(t *testing.T) {
 	}
 	if err := db.RecordAIUsage(AIUsageRecord{
 		ConnectionID: "p1", ModelID: "deepseek-chat", Task: "analysis",
-		LatencyMS: 300, Status: "failed", Error: "429", CreatedAt: now,
+		LatencyMS: 300, Status: "failed", Error: "429", CreatedAt: now.Add(time.Second),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +97,10 @@ func TestAIRouteAndUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if latest := summary.LatestAnalysis; latest == nil || latest.ConnectionID != "p1" || latest.ModelID != "deepseek-chat" || !latest.CreatedAt.Equal(now) {
+		t.Fatalf("latest successful analysis = %+v", latest)
+	}
+
 	if summary.TotalRequests != 2 || summary.FailedRequests != 1 {
 		t.Errorf("summary = %+v", summary)
 	}

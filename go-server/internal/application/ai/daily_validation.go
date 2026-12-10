@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	domainai "go-server/internal/domain/ai"
 )
 
 type dailyReportPayload struct {
@@ -180,7 +182,7 @@ func normalizeDailyReportPayload(rawPayload rawDailyReportPayload, dateStr strin
 		Title:    strings.TrimSpace(rawPayload.Title),
 		Date:     strings.TrimSpace(rawPayload.Date),
 		Editor:   strings.TrimSpace(rawPayload.Editor),
-		Overview: strings.TrimSpace(rawPayload.Overview),
+		Overview: domainai.StripDigestPersonalization(rawPayload.Overview),
 	}
 	if payload.Date == "" {
 		payload.Date = dateStr
@@ -251,11 +253,11 @@ func normalizeDailyReportItems(rawItems []map[string]any) []dailyReportItem {
 	for _, rawItem := range rawItems {
 		item := dailyReportItem{
 			Title:   valueAsString(rawItem["title"]),
-			Summary: valueAsString(rawItem["summary"]),
+			Summary: domainai.StripDigestPersonalization(valueAsString(rawItem["summary"])),
 			Source:  valueAsString(rawItem["source"]),
 			Link:    firstNonEmpty(valueAsString(rawItem["link"]), valueAsString(rawItem["url"])),
 			Score:   firstNonEmpty(valueAsString(rawItem["score"]), valueAsString(rawItem["rating"])),
-			Comment: firstNonEmpty(valueAsString(rawItem["comment"]), valueAsString(rawItem["commentary"])),
+			Comment: domainai.StripDigestPersonalization(firstNonEmpty(valueAsString(rawItem["comment"]), valueAsString(rawItem["commentary"]))),
 		}
 		if item.Title == "" || item.Summary == "" {
 			continue

@@ -8,7 +8,7 @@ Grabby 把「用真实浏览器抓网页」和「AI 帮你筛选、总结、归�
 Chrome 扩展负责在带登录态的浏览器中抓取内容，Go 服务负责存储、调度与 AI 分析，
 桌面 App 提供完整的阅读与管理界面。数据默认只保存在本机 SQLite，不需要云端账号。
 
-- **桌面 App**：[MyGO](https://github.com/egoist/mygo) v0.8.3 原生 UI（macOS / Windows / Linux，GPU 渲染）
+- **桌面 App**：[MyGO](https://github.com/egoist/mygo) v1.0.0-beta.7 原生 UI（macOS / Windows / Linux，GPU 渲染）
 - **后端 / CLI**：Go（HTTP、WebSocket、MCP 与命令行）
 - **Chrome 扩展**：JavaScript
 - **桌面界面**：Go，MyGO 原生 UI（GPU 渲染，无 HTML/JS）
@@ -77,11 +77,13 @@ Chrome 扩展负责在带登录态的浏览器中抓取内容，Go 服务负责�
 
 安装包是**单个自包含的可执行文件**：Go 服务端、HTTP / WebSocket / MCP、SQLite 和桌面界面全部打包在一起，
 不需要再安装 Go、Node、数据库或单独启动后端。唯一的外部依赖是系统自带的 WebView
-（Windows 的 WebView2、Linux 的 WebKitGTK 4.1）。
+（Windows 的 WebView2、Linux 的 WebKitGTK 6.0）。
 
-#### macOS（DMG，Apple Silicon + Intel）
+#### macOS（DMG，Apple Silicon / Intel 分开打包）
 
-1. 下载 `Grabby-<版本>-macOS-universal.dmg`，双击打开；
+1. 按芯片下载对应的安装包，双击打开：
+   - Apple 芯片（M1 / M2 / M3 / M4…）：`Grabby-<版本>-macOS-arm64.dmg`
+   - Intel 芯片：`Grabby-<版本>-macOS-amd64.dmg`
 2. 把窗口里的 **Grabby** 拖到 **Applications**（窗口内有 Applications 快捷方式）；
 3. 在 Finder 侧栏推出磁盘映像；
 4. 第一次打开时，因为安装包没有 Apple 公证，系统可能提示
@@ -94,7 +96,7 @@ Chrome 扩展负责在带登录态的浏览器中抓取内容，Go 服务负责�
      ```
    放行一次后，之后就可以正常双击启动。
 
-系统要求 macOS 12+；DMG 内是 arm64 + x86_64 通用二进制。
+系统要求 macOS 12+；安装包按芯片拆分，arm64 版只包含 Apple 芯片代码，amd64 版只包含 Intel 代码。
 
 > 从带「应用内更新」的版本开始，后续更新可以直接在 App 的 **设置 → 关于** 里完成：
 > 检查、下载、校验、替换并重启都自动进行，不会再出现上面的安全提示。首次安装这个功能所在的
@@ -125,7 +127,7 @@ sudo apt install ./grabby_<版本>_amd64.deb     # arm64 换成对应的包名
 ```
 
 也可以在文件管理器里双击 `.deb`，用软件中心安装。安装后从应用菜单启动 Grabby。
-`.deb` 会自动声明并安装 GTK3、WebKitGTK 4.1 与托盘库依赖。
+`.deb` 会自动声明并安装 GTK 4.14+ 和 WebKitGTK 6.0 依赖。
 
 **其他发行版（tar.gz）**
 
@@ -135,11 +137,7 @@ cd Grabby-<版本>-Linux-amd64
 ./grabby
 ```
 
-需要先安装 GTK3 与 WebKitGTK 4.1，例如：
-
-- Arch / Manjaro：`sudo pacman -S gtk3 webkit2gtk-4.1 libayatana-appindicator`
-- Fedora：`sudo dnf install gtk3 webkit2gtk4.1 libayatana-appindicator-gtk3`
-- openSUSE：`sudo zypper install gtk3 webkit2gtk-4_1 libayatana-appindicator3-1`
+请先通过发行版的包管理器安装 GTK 4.14 或更新版本和 WebKitGTK 6.0。Linux 托盘需要桌面环境提供 StatusNotifierItem 支持。
 
 #### 首次启动
 
@@ -166,7 +164,7 @@ make app          # 构建 → 打包 dist/Grabby.app → 启动
 也可以只用 `make build-desktop` 编译出 `go-server/grabby-desktop`，
 或 `make run-desktop` 前台启动并在终端看日志。
 
-系统要求：macOS 12+ / Windows 10+（WebView2）/ Linux（`libwebkit2gtk-4.1-0`）。
+系统要求：macOS 12+ / Windows 10+（WebView2）/ Linux（GTK 4.14+ 和 WebKitGTK 6.0）。
 
 ### 2. 安装并连接 Chrome 扩展
 
@@ -498,7 +496,7 @@ wait
 
 ### 关于 MyGO
 
-桌面应用基于 [MyGO](https://github.com/egoist/mygo) v0.8.3 构建。MyGO 负责窗口、原生 UI、
+桌面应用基于 [MyGO](https://github.com/egoist/mygo) v1.0.0-beta.7 构建。MyGO 负责窗口、原生 UI、
 菜单栏托盘、Dock 图标、单实例锁与 `.app` 打包等能力，Grabby 专注于界面与业务逻辑。
 界面代码在 `go-server/nativeui/`，入口文件是 `go-server/main_desktop.go`，
 `make package-macos-app` 生成可分发的 `dist/Grabby.app`。
@@ -509,12 +507,13 @@ wait
 
 ### APP 功能
 
-APP 复用与 headless 服务相同的后端接口，侧栏分四组：
+APP 复用与 headless 服务相同的后端接口。侧栏顶部是常用阅读入口，中部按分组显示订阅源和未读数，下方可打开工具、设置和浏览器连接详情。点分组名称读取整组内容，点分组左侧箭头展开或折叠，点订阅源只看该源。通过订阅区的「管理」增删或调整订阅源。
 
 | 页面 | 功能 | 主要接口 |
 |---|---|---|
 | 今天 | 当日统计、扩展连接状态、今日日报摘要、最新内容 | `/open/api/health`、`/open/api/stats`、`/open/api/items`、`/open/api/ai/daily/list` |
 | 内容库 | 服务端搜索；全部 / 已收藏 / AI 优质；订阅源、内容类型、主题、AI 分类标签筛选；加载更多、详情、收藏、已读 | `/open/api/items`、`/open/api/ai/items`、`/api/items/:id/*` |
+| 订阅目录 | 全部订阅、按组或按源阅读、未读计数 | `/api/sources`、`/open/api/items`、`/open/api/stats` |
 | RSS 源 | 订阅源增删改、启停、单条与批量立即抓取、抓取日志、分组 | `/api/sources`、`/api/sources/:id/toggle|run`、`/api/logs`、`/api/logs/:id` |
 | 新闻源 | 来源分组跳转、X / Reddit / 小红书 / 网页提取采集、提取归档 | `/api/twitter/*`、`/api/reddit/*`、`/api/xiaohongshu/*`、`/api/extract`、`/api/captures/extract` |
 | AI 分析 | 「优质内容 / 概览与配置」两个 Tab；队列与用量统计、连通性测试、全量评测、优质内容（含分析时间）、单条重分析 | `/open/api/ai/stats`、`/api/ai/test`、`/api/ai/start_eval`、`/open/api/ai/*` |
@@ -612,7 +611,7 @@ make package-macos-app   # 生成 dist/Grabby.app（本机架构，未签名）
 发布产物使用统一脚本构建（CI 也调用它）：
 
 ```bash
-bash scripts/package-desktop.sh macos   0.3.1   # 通用架构 .app + .dmg
+bash scripts/package-desktop.sh macos   0.3.1   # 按架构 .dmg（arm64 + amd64，可用 ARCH=arm64 只打一个）
 bash scripts/package-desktop.sh windows 0.3.1   # .exe + zip + NSIS 安装包（需 go-winres、makensis）
 bash scripts/package-desktop.sh linux   0.3.1   # 可执行文件 + tar.gz + .deb（需 dpkg-deb）
 ```
@@ -645,7 +644,7 @@ git push origin v0.3.1
 1. 构建 Chrome 扩展（`grabby-extension-<version>.zip`）；
 2. 交叉编译 headless server 与 CLI（darwin / linux / windows × amd64 / arm64）；
 3. 构建桌面 App：
-   - macOS：arm64 + amd64 合并为通用二进制，写入版本号、ad-hoc 签名，打包 `.dmg`；
+   - macOS：按架构分别构建 arm64 / amd64 两个 `.dmg`（各自写入版本号、ad-hoc 签名），不再合并成通用二进制；
    - Windows：用 go-winres 写入图标与版本信息，生成 `.exe`、免安装 zip 和 NSIS 安装包（amd64 / arm64）；
    - Linux：生成可执行文件、`.tar.gz` 和 `.deb`（amd64 / arm64，含桌面入口与图标）；
 4. 运行 `go test ./...`；
@@ -690,8 +689,8 @@ Token 与对外访问**不读环境变量，也不读 `.env`**，只在 APP 的�
 
 ### 已知限制
 
-- MyGO 只支持桌面（macOS 12+ / Windows 10+ / Linux），不支持 iOS / Android；依赖系统 WebView，Linux 需 `libwebkit2gtk-4.1-0`，Windows 10 需 WebView2 Runtime。
-- 安装包是自包含的单个可执行文件，不需要 Go / Node / 数据库；但 Linux 仍需要系统安装 GTK 3 与 WebKitGTK 4.1（`.deb` 已声明依赖）。
+- Grabby 的桌面安装包支持 macOS 12+、Windows 10+ 和 Linux。阅读器依赖系统 WebView，Windows 需 WebView2 Runtime，Linux 需 WebKitGTK 6.0。
+- 安装包是自包含的单个可执行文件，不需要 Go / Node / 数据库；但 Linux 仍需要系统安装 GTK 4.14+ 与 WebKitGTK 6.0（`.deb` 已声明依赖）。
 - macOS 与 Windows 产物**没有购买代码签名证书**：macOS 只做 ad-hoc 签名、未公证；Windows 安装包未签名。
   首次启动的处理方式（右键打开 / 「仍要运行」）见上文「安装桌面 App」。
 - Chrome 扩展仍需单独安装（登录态在真实浏览器里），APP 不会替你安装。
@@ -803,7 +802,7 @@ SQLite（scraped_items）
 - [x] 订阅源 / 平台采集与 AI 分析
 - [x] AI 早报 / 晚报与桌面 App
 - [x] 配置导入 / 导出
-- [x] macOS 通用架构 DMG / Windows 安装包 / Linux 包
+- [x] macOS 分架构 DMG / Windows 安装包 / Linux 包
 - [x] 无字幕视频的本地 / 云端语音转写（ASR）
 - [ ] 提取规则配置
 

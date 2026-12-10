@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -300,20 +301,26 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": "invalid request body"})
 		}
 
-		cfg := config.LoadDesktopSettings()
-		if req.ExternalEnabled != nil {
-			cfg.ExternalEnabled = *req.ExternalEnabled
-		}
-		if req.APIToken != nil {
-			cfg.APIToken = strings.TrimSpace(*req.APIToken)
-		}
-		if cfg.ExternalEnabled && cfg.APIToken == "" {
+		missingToken := errors.New("开放局域网访问时必须设置 API Token")
+		cfg, err := config.UpdateDesktopSettings(func(cfg *config.DesktopSettings) error {
+			if req.ExternalEnabled != nil {
+				cfg.ExternalEnabled = *req.ExternalEnabled
+			}
+			if req.APIToken != nil {
+				cfg.APIToken = strings.TrimSpace(*req.APIToken)
+			}
+			if cfg.ExternalEnabled && cfg.APIToken == "" {
+				return missingToken
+			}
+			return nil
+		})
+		if err == missingToken {
 			return c.JSON(http.StatusBadRequest, map[string]any{
 				"success": false,
-				"error":   "开放局域网访问时必须设置 API Token",
+				"error":   err.Error(),
 			})
 		}
-		if err := config.SaveDesktopSettings(cfg); err != nil {
+		if err != nil {
 			return c.JSON(http.StatusInternalServerError, map[string]any{
 				"success": false,
 				"error":   "无法保存设置: " + err.Error(),

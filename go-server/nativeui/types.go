@@ -419,14 +419,21 @@ type UsageByDay struct {
 	AvgLatency float64 `json:"avg_latency_ms"`
 }
 
+type AIAnalysisCall struct {
+	ConnectionID string    `json:"connection_id"`
+	ModelID      string    `json:"model_id"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 type AIUsage struct {
-	Days           int          `json:"days"`
-	TotalRequests  int64        `json:"total_requests"`
-	FailedRequests int64        `json:"failed_requests"`
-	TotalTokens    int64        `json:"total_tokens"`
-	Cost           float64      `json:"cost"`
-	AvgLatencyMS   float64      `json:"avg_latency_ms"`
-	ByDay          []UsageByDay `json:"by_day"`
+	LatestAnalysis *AIAnalysisCall `json:"latest_analysis"`
+	Days           int             `json:"days"`
+	TotalRequests  int64           `json:"total_requests"`
+	FailedRequests int64           `json:"failed_requests"`
+	TotalTokens    int64           `json:"total_tokens"`
+	Cost           float64         `json:"cost"`
+	AvgLatencyMS   float64         `json:"avg_latency_ms"`
+	ByDay          []UsageByDay    `json:"by_day"`
 }
 
 type UsageEnvelope struct {
@@ -434,11 +441,13 @@ type UsageEnvelope struct {
 }
 
 type DiscoverModelsResult struct {
-	Success  bool     `json:"success"`
-	Provider string   `json:"provider"`
-	BaseURL  string   `json:"base_url"`
-	Count    int      `json:"count"`
-	Models   []string `json:"models"`
+	Success  bool   `json:"success"`
+	Provider string `json:"provider"`
+	BaseURL  string `json:"base_url"`
+	Count    int    `json:"count"`
+	Models   []struct {
+		ID string `json:"id"`
+	} `json:"models"`
 }
 
 // CatalogModel and CatalogProvider mirror the normalized models.dev snapshot

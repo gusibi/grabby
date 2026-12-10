@@ -5,17 +5,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // libraryStats is the archive at a glance. It is global, not filtered, so it
 // sits above the results rather than inside them.
-func (a *App) libraryStats(c *ui.Context) {
+func (a *App) libraryStats() {
 	connected := "—"
 	if n := a.onlineBrowserCount(); n > 0 {
 		connected = fmt.Sprint(n)
 	}
-	statsBar(c,
+	statsBar(
 		statItem{Value: formatCount(a.stats.TotalCount), Label: tr("Archived")},
 		statItem{Value: formatCount(a.stats.UnreadCount), Label: tr("Unread")},
 		statItem{Value: formatCount(a.stats.StarredCount), Label: tr("Starred")},
@@ -23,35 +24,46 @@ func (a *App) libraryStats(c *ui.Context) {
 	)
 }
 
-func (a *App) library(c *ui.Context) ui.Element {
-	return ui.Column(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(20, 30, 12, 30).Gap(12).Shrink(0).Children(func() {
-			a.errorBanner(c)
-			a.searchBar(c, "library")
-			a.filter(c, "library")
-			a.contentTypeRow(c, "library")
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				if quietButton(c, map[bool]string{true: tr("Grouped"), false: tr("Group stories")}[a.clusterStories]).FontSize(11.5).Clicked() {
+func (a *App) library(view string) ui.Element {
+	return ui.Column().Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Padding(20, 30, 12, 30), style.Gap(12), style.NoShrink(true)).Children(func() {
+			a.errorBanner()
+			a.searchBar(view)
+			a.filter(view)
+			a.contentTypeRow(view)
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				quietButton(map[bool]string{true: tr("Grouped"), false: tr("Group stories")}[a.clusterStories]).Style(style.FontSize(11.5)).OnClick(a.action(func() {
 					a.clusterStories = !a.clusterStories
+				}))
+				if view == "library" {
+					quietButton(tr("Save channel")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
+						a.openSaveFeedDialog(view)
+					}))
 				}
-				if quietButton(c, tr("Save channel")).FontSize(11.5).Clicked() {
-					a.openSaveFeedDialog("library")
-				}
-				if quietButton(c, tr("Mark all read")).FontSize(11.5).Clicked() {
-					a.markAllRead("library")
-				}
+				quietButton(tr("Mark all read")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
+					a.markAllRead(view)
+				}))
 			})
 		})
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(0, 30, 32, 30).Gap(16).Children(func() {
-				a.libraryStats(c)
+		ui.ScrollView().TrackScroll(a.scrollState("page:" + view)).Style(style.Grow(1)).Children(func() {
+			ui.Column().Style(style.Padding(0, 30, 32, 30), style.Gap(16)).Children(func() {
+				if view == "library" {
+					a.libraryStats()
+				}
 				items := a.currentItems()
 				if len(items) == 0 {
-					emptyState(c, tr("No matching items"), tr("Try another source or type, or clear the filters."))
+					switch {
+					case a.listRequests[view].busy:
+						ui.Text(tr("Loading…")).Style(style.TextColor(textSoft()))
+					case view == "subscriptions":
+						emptyState(tr("No matching items"), tr("New items from this selection will appear here."))
+					default:
+						emptyState(tr("No matching items"), tr("Try another source or type, or clear the filters."))
+					}
 					return
 				}
-				a.feedPanel(c, items)
-				a.loadMoreRow(c, "library")
+				a.feedPanel(items)
+				a.loadMoreRow(view)
 			})
 		})
 	})
@@ -60,7 +72,7 @@ func (a *App) library(c *ui.Context) ui.Element {
 // contentTypeRow filters a feed by subscription source, content type and source
 // category. Today and the library keep independent filters, so the row reads
 // whichever view asks for it.
-func (a *App) contentTypeRow(c *ui.Context, view string) {
+func (a *App) contentTypeRow(view string) {
 	f := a.filters[view]
 	if f == nil {
 		return
@@ -69,9 +81,9 @@ func (a *App) contentTypeRow(c *ui.Context, view string) {
 		{"", tr("All types")}, {"article", tr("Article")}, {"podcast", tr("Podcast")}, {"youtube", tr("Video")}, {"tweet", tr("Tweet")},
 	}
 	sourceLabels, sourceIDs := a.sourceFilterOptions(f.SourceID)
-	ui.Row(c).Gap(5).Wrap().AlignItems(ui.Center).Children(func() {
-		if len(sourceLabels) > 1 {
-			ui.Text(c, tr("Source")).FontSize(10.5).TextColor(textFaint(c)).LetterSpacing(0.3).Padding(0, 5, 0, 3)
+	ui.Row().Style(style.Gap(5), style.Wrap(true), style.Align(style.Center)).Children(func() {
+		if view != "subscriptions" && len(sourceLabels) > 1 {
+			ui.Text(tr("Source")).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.LetterSpacing(0.3), style.Padding(0, 5, 0, 3))
 			idx := 0
 			for i, id := range sourceIDs {
 				if id == f.SourceID {
@@ -80,40 +92,40 @@ func (a *App) contentTypeRow(c *ui.Context, view string) {
 				}
 			}
 			selected := sourceLabels[idx]
-			if ui.Select(c, &selected, sourceLabels).MaxWidth(240).Changed() {
+			selectInput(&selected, sourceLabels).Style(style.MaxWidth(240)).OnChange(a.action(func() {
 				f.SourceID = sourceIDs[typeIdxFor(selected, sourceLabels)]
 				a.reloadItems(view)
-			}
-			ui.Divider(c).Vertical().Height(14)
+			}))
+			verticalDivider().Style(style.Height(14))
 		}
-		ui.Text(c, tr("Type")).FontSize(10.5).TextColor(textFaint(c)).LetterSpacing(0.3).Padding(0, 5, 0, 3)
+		ui.Text(tr("Type")).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.LetterSpacing(0.3), style.Padding(0, 5, 0, 3))
 		for _, ty := range types {
 			ty := ty
 			on := f.ContentType == ty.id
-			pill(c, ty.label, on).OnClick(func() {
+			pill(ty.label, on).OnClick(a.action(func() {
 				if f.ContentType != ty.id {
 					f.ContentType = ty.id
 					a.reloadItems(view)
 				}
-			})
+			}))
 		}
-		if len(a.stats.SourceCategories) > 0 {
-			ui.Divider(c).Vertical().Height(14)
-			ui.Text(c, tr("Topic")).FontSize(10.5).TextColor(textFaint(c)).LetterSpacing(0.3).Padding(0, 8, 0, 3)
+		if view != "subscriptions" && len(a.stats.SourceCategories) > 0 {
+			verticalDivider().Style(style.Height(14))
+			ui.Text(tr("Topic")).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.LetterSpacing(0.3), style.Padding(0, 8, 0, 3))
 			for _, name := range a.stats.SourceCategories {
 				if name == "" {
 					continue
 				}
 				name := name
 				on := f.SourceCategory == name
-				pill(c, categoryDisplay(name), on).OnClick(func() {
+				pill(categoryDisplay(name), on).OnClick(a.action(func() {
 					if f.SourceCategory == name {
 						f.SourceCategory = ""
 					} else {
 						f.SourceCategory = name
 					}
 					a.reloadItems(view)
-				})
+				}))
 			}
 		}
 	})
@@ -171,10 +183,10 @@ func (a *App) sourceContentCount(id string) (total, unread int) {
 	return 0, 0
 }
 
-func (a *App) feedGrid(c *ui.Context, items []Item, cols int) {
-	ui.Grid(c).Columns(cols).Gap(16).Children(func() {
+func (a *App) feedGrid(items []Item, cols int) {
+	ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(16)).Children(func() {
 		for _, it := range items {
-			a.itemCard(c, it)
+			a.itemCard(it)
 		}
 	})
 }
@@ -184,41 +196,44 @@ func (a *App) feedGrid(c *ui.Context, items []Item, cols int) {
 // the card/list switch reads as one surface changing rather than a jump
 // cut. The Transition keeps the fade but drops the drift when the desktop
 // asks for less motion.
-func (a *App) feedPanel(c *ui.Context, items []Item) {
+func (a *App) feedPanel(items []Item) {
 	if a.clusterStories {
 		clusters := clusterFeedItems(items)
-		flatPanel(c, func() {
+		flatPanel(func() {
 			for i, cl := range clusters {
 				cluster := cl
 				if i > 0 {
-					ui.Divider(c)
+					ui.Divider()
 				}
-				a.itemRow(c, cluster.Primary)
+				a.itemRow(cluster.Primary)
 				if len(cluster.Related) > 0 {
 					if a.expandedClusters == nil {
 						a.expandedClusters = map[int64]bool{}
 					}
 					expanded := a.expandedClusters[cluster.Primary.ID]
-					ui.Row(c).Padding(4, 16, 8, 66).Gap(8).AlignItems(ui.Center).Children(func() {
+					ui.Row().Style(style.Padding(4, 16, 8, 66), style.Gap(8), style.Align(style.Center)).Children(func() {
 						label := fmt.Sprintf(trn(len(cluster.Related), "+%d related perspective", "+%d related perspectives"), len(cluster.Related))
 						if expanded {
 							label = tr("Hide related")
 						}
-						if quietButton(c, label).FontSize(11).Clicked() {
+						quietButton(label).Style(style.FontSize(11)).OnClick(a.action(func() {
 							a.expandedClusters[cluster.Primary.ID] = !expanded
-						}
+						}))
 					})
 					if expanded {
 						for _, rel := range cluster.Related {
 							r := rel
-							ui.Row(c).Padding(6, 16, 6, 66).Gap(8).AlignItems(ui.Center).Children(func() {
-								softChip(c, shortSourceLabel(r))
-								btn := ui.ButtonBase(c).Grow(1).MinWidth(0).Padding(0).Cursor(ui.CursorPointer).Children(func() {
-									ui.Text(c, orDefault(r.Title, tr("Untitled"))).FontSize(12).TextColor(textSoft(c)).MaxLines(1)
+							ui.Row().Style(style.Padding(6, 16, 6, 66), style.Gap(8), style.Align(style.Center)).Children(func() {
+								softChip(shortSourceLabel(r))
+								btn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Padding(0), style.Cursor(style.CursorPointer)).Children(func() {
+									ui.Text(orDefault(r.Title, tr("Untitled"))).Style(style.FontSize(12), style.TextColor(textSoft()), style.MaxLines(1))
 								})
-								if btn.Clicked() {
-									a.openReader(r)
+								if a.isSelectedItem(r.ID) {
+									btn.Style(style.Background(style.Palette.Accent.Alpha(0.08)))
 								}
+								btn.OnClick(a.action(func() {
+									a.openReader(r)
+								}))
 							})
 						}
 					}
@@ -227,190 +242,194 @@ func (a *App) feedPanel(c *ui.Context, items []Item) {
 		})
 		return
 	}
-	ui.Column(c).Key(a.layout).Transition(ui.ElementTransition{
-		Duration:     200 * time.Millisecond,
-		Ease:         ui.EaseOut,
-		ExitDuration: 90 * time.Millisecond,
-		Enter:        &ui.Motion{Y: 8},
-		Exit:         &ui.Motion{},
-	}).Children(func() {
+	ui.Column().Style(
+		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}}),
+		style.Enter(style.Translate(0, 8), style.Opacity(0)), style.Exit(style.Opacity(0))).Children(func() {
 		if a.layout == 1 {
-			flatPanel(c, func() {
+			flatPanel(func() {
 				for i, it := range items {
 					if i > 0 {
-						ui.Divider(c)
+						ui.Divider()
 					}
-					a.itemRow(c, it)
+					a.itemRow(it)
 				}
 			})
 			return
 		}
-		a.feedGrid(c, items, a.cardColumns(c))
+		a.feedGrid(items, a.cardColumns())
 	})
 }
 
-func (a *App) itemCard(c *ui.Context, it Item) {
-	t := c.Theme()
-	bg := t.Surface
+func (a *App) itemCard(it Item) {
+	c := ui.Current()
+	t := ui.Untrack(c.Theme)
+	bg := style.Palette.Surface
 	if it.ReadStatus == 1 {
 		bg = t.Surface.Mix(t.Background, 0.45)
 	}
-	titleColor := t.Text
+	titleColor := style.Palette.Text
 	if it.ReadStatus == 1 {
-		titleColor = t.TextMuted
+		titleColor = style.Palette.TextMuted
 	}
-	card := ui.ButtonBase(c).Padding(0).Background(bg).Border(1, t.Border).Radius(16).Clip().
-		Cursor(ui.CursorPointer).Transition(ui.ElementTransition{Duration: 150 * time.Millisecond})
+	reading := a.reader.Open && a.reader.Item != nil && a.reader.Item.ID == it.ID
+	selected := a.isSelectedItem(it.ID)
+	card := ui.ButtonBase().Style(style.Padding(0), style.Background(bg), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(16), style.Overflow(style.Clip), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
 	if !t.Dark {
-		card = card.Shadow(0, 6, 18, -8, ui.Hex("#000000").Alpha(0.09))
+		card = card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -8, Color: style.Hex("#000000").Alpha(0.09)}))
 	}
-	if card.Hovered() {
-		card.BorderColor(t.Text.Alpha(0.16))
+	// Three states, from loud to quiet: the card the reader is showing gets an
+	// accent face, a heavier border and a tinted shadow; the keyboard cursor
+	// gets only the accent border; everything else shows it on hover.
+	switch {
+	case reading:
+		tint, hoverTint := float32(0.06), float32(0.09)
+		if t.Dark {
+			tint, hoverTint = 0.13, 0.18
+		}
+		card.Style(style.Background(style.Palette.Accent.Alpha(tint)),
+			style.BorderWidth(2),
+			style.BorderColor(style.Palette.Accent),
+			style.Hover(style.Background(style.Palette.Accent.Alpha(hoverTint)), style.BorderColor(style.Palette.Accent)))
+		if !t.Dark {
+			card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 10, Blur: 24, Spread: -10, Color: style.Palette.Accent.Alpha(0.32)}))
+		}
+	case selected:
+		card.Style(style.BorderWidth(1.5), style.BorderColor(style.Palette.Accent.Alpha(0.7)),
+			style.Hover(style.BorderColor(style.Palette.Accent)))
+	default:
+		card.Style(style.Hover(style.BorderColor(style.Palette.Text.Alpha(0.16))))
 	}
-	if a.isSelectedItem(it.ID) {
-		card.BorderColor(t.Accent)
-	}
-	actionClicked := false
+
 	card.Children(func() {
 		// Grow keeps the text flush left; MinWidth(0) lets the column shrink to
 		// the card, so a long unbroken run such as a URL wraps instead of
 		// widening the card past its grid cell.
-		ui.Column(c).Grow(1).MinWidth(0).Padding(16, 17).Gap(9).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				dot := t.Accent.Alpha(0)
-				if it.ReadStatus == 0 {
-					dot = t.Accent
-				}
-				// The dot keeps its room when read, so sources line up
-				// across the cards of a row.
-				ui.Box(c).Size(6, 6).Radius(3).Background(dot).Shrink(0)
-				ui.Text(c, shortSourceLabel(it)).FontSize(10.5).FontWeight(600).TextColor(t.Accent).LetterSpacing(0.2).Grow(1).MinWidth(0).MaxLines(1)
-				ui.Text(c, timeAgo(itemTime(it))).FontSize(10.5).TextColor(textFaint(c))
-				star := ui.ButtonBase(c).Children(func() {
-					ui.Icon(c, starIcon(c, it.Starred == 1)).Size(13, 13)
-				}).Label(tr("Star")).Padding(1, 4).Radius(6).TextColor(textFaint(c))
-				if star.Hovered() {
-					star.Background(t.SurfaceHover)
-				}
-				if it.Starred == 1 {
-					star.TextColor(ui.Hex("#e5a83b"))
-				}
-				if star.Clicked() {
-					actionClicked = true
-					a.toggleStar(it)
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Padding(16, 17), style.Gap(9), style.AlignSelf(style.Stretch)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(9)).Children(func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+					dot := style.Palette.Accent.Alpha(0)
+					if it.ReadStatus == 0 {
+						dot = style.Palette.Accent
+					}
+					// The dot keeps its room when read, so sources line up
+					// across the cards of a row.
+					ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot), style.NoShrink(true))
+					ui.Text(shortSourceLabel(it)).Style(style.FontSize(10.5), style.FontWeight(600), style.TextColor(style.Palette.Accent), style.LetterSpacing(0.2), style.Grow(1), style.MinWidth(0), style.MaxLines(1))
+					ui.Text(timeAgo(itemTime(it))).Style(style.FontSize(10.5), style.TextColor(textFaint()))
+				})
+				ui.Text(orDefault(it.Title, tr("Untitled"))).Style(style.FontSize(15), style.FontWeight(600), style.TextColor(titleColor), style.MaxLines(2), style.LineHeight(1.42), style.LetterSpacing(-0.2))
+				if s := cleanSummary(it.DisplaySummary()); s != "" {
+					ui.Text(truncate(s, 150)).Style(style.FontSize(12.5), style.TextColor(textSoft()), style.MaxLines(2), style.LineHeight(1.6))
 				}
 			})
-			ui.Text(c, orDefault(it.Title, tr("Untitled"))).FontSize(15).FontWeight(600).TextColor(titleColor).MaxLines(2).LineHeight(1.42).LetterSpacing(-0.2)
-			if s := cleanSummary(it.DisplaySummary()); s != "" {
-				ui.Text(c, truncate(s, 150)).FontSize(12.5).TextColor(textSoft(c)).MaxLines(2).LineHeight(1.6)
-			}
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				if strings.Contains(it.RuleFlags, "vip") {
-					accentChip(c, "VIP")
-				}
-				if it.AICategory != "" {
-					accentChip(c, categoryDisplay(it.AICategory))
-				} else if it.Category != "" && it.Category != "article" {
-					softChip(c, categoryLabel(it.Category))
-				}
-				if it.ContentTypeLabel() != "" {
-					softChip(c, it.ContentTypeLabel())
-				}
-				if file, _ := itemPDF(it); file != "" {
-					softChip(c, "PDF")
-				}
-				ui.Spacer(c).Grow(1)
-				if a.itemQuickActions(c, it) {
-					actionClicked = true
-				}
-				if it.QualityScore > 0 {
-					scoreMark(c, it.QualityScore)
-				}
+			ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(5), style.Wrap(true), style.Align(style.Center)).Children(func() {
+					if strings.Contains(it.RuleFlags, "vip") {
+						accentChip("VIP")
+					}
+					if it.AICategory != "" {
+						accentChip(categoryDisplay(it.AICategory))
+					} else if it.Category != "" && it.Category != "article" {
+						softChip(categoryLabel(it.Category))
+					}
+					if it.ContentTypeLabel() != "" {
+						softChip(it.ContentTypeLabel())
+					}
+					if file, _ := itemPDF(it); file != "" {
+						softChip("PDF")
+					}
+					if it.QualityScore > 0 {
+						scoreMark(it.QualityScore)
+					}
+				})
+				a.itemQuickActions(it)
 			})
 		})
 	})
-	if card.Clicked() && !actionClicked {
+	card.OnClick(a.action(func() {
+
 		a.openReader(it)
-	}
+	}))
 }
 
-func (a *App) itemRow(c *ui.Context, it Item) {
-	t := c.Theme()
-	bg := t.Surface
+func (a *App) itemRow(it Item) {
+	c := ui.Current()
+	t := ui.Untrack(c.Theme)
+	bg := style.Palette.Surface
 	if it.ReadStatus == 1 {
 		bg = t.Surface.Mix(t.Background, 0.45)
 	}
-	row := ui.ButtonBase(c).Padding(0).Background(bg).Cursor(ui.CursorPointer).
-		Transition(ui.ElementTransition{Duration: 150 * time.Millisecond})
-	if row.Hovered() {
-		row.Background(t.SurfaceHover)
+	reading := a.reader.Open && a.reader.Item != nil && a.reader.Item.ID == it.ID
+	selected := a.isSelectedItem(it.ID)
+	row := ui.ButtonBase().Style(style.Padding(0), style.Background(bg), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
+	// The selected row keeps an accent bar and a tinted face; the bar is an
+	// inset shadow so selecting a row does not shift its text sideways.
+	if selected {
+		tint, hoverTint, bar := float32(0.07), float32(0.11), float32(2)
+		if t.Dark {
+			tint, hoverTint = 0.14, 0.2
+		}
+		if reading {
+			tint, hoverTint, bar = 0.1, 0.15, 3
+			if t.Dark {
+				tint, hoverTint = 0.2, 0.27
+			}
+		}
+		row.Style(style.Background(style.Palette.Accent.Alpha(tint)),
+			style.Hover(style.Background(style.Palette.Accent.Alpha(hoverTint))),
+			style.Shadow(style.BoxShadow{X: bar, Color: style.Palette.Accent, Inset: true}))
+	} else {
+		row.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 	}
-	if a.isSelectedItem(it.ID) {
-		row.Background(t.Accent.Alpha(0.08))
-	}
-	actionClicked := false
+
 	row.Children(func() {
 		// Grow keeps the content flush left: a button centers its children, so
 		// without it rows sized by their text are indented differently.
-		ui.Row(c).Grow(1).Padding(12, 16).Gap(13).AlignItems(ui.Center).Children(func() {
-			itemMonogram(c, sourceLabel(it), 38)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					dot := t.Accent.Alpha(0)
+		ui.Row().Style(style.Grow(1), style.Padding(12, 16), style.Gap(13), style.Align(style.Center)).Children(func() {
+			itemMonogram(sourceLabel(it), 38)
+			ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+					dot := style.Palette.Accent.Alpha(0)
 					if it.ReadStatus == 0 {
-						dot = t.Accent
+						dot = style.Palette.Accent
 					}
-					ui.Box(c).Size(5, 5).Radius(3).Background(dot)
-					ui.Text(c, shortSourceLabel(it)).FontSize(10.5).TextColor(t.Accent).FontWeight(600).LetterSpacing(0.2).MaxLines(1)
+					ui.Box().Style(style.Width(5), style.Height(5), style.Radius(3), style.Background(dot))
+					ui.Text(shortSourceLabel(it)).Style(style.FontSize(10.5), style.TextColor(style.Palette.Accent), style.FontWeight(600), style.LetterSpacing(0.2), style.MaxLines(1))
 					if it.AICategory != "" {
-						ui.Text(c, "· "+categoryDisplay(it.AICategory)).FontSize(10.5).TextColor(textSoft(c)).MaxLines(1)
+						ui.Text("· "+categoryDisplay(it.AICategory)).Style(style.FontSize(10.5), style.TextColor(textSoft()), style.MaxLines(1))
 					}
 					if file, _ := itemPDF(it); file != "" {
-						ui.Text(c, "· PDF").FontSize(10.5).TextColor(t.Accent).FontWeight(600).MaxLines(1)
+						ui.Text("· PDF").Style(style.FontSize(10.5), style.TextColor(style.Palette.Accent), style.FontWeight(600), style.MaxLines(1))
 					}
 				})
-				ui.Text(c, orDefault(it.Title, tr("Untitled"))).FontSize(13.5).FontWeight(600).MaxLines(1).LetterSpacing(-0.1)
+				ui.Text(orDefault(it.Title, tr("Untitled"))).Style(style.FontSize(13.5), style.FontWeight(600), style.MaxLines(1), style.LetterSpacing(-0.1))
 				if s := cleanSummary(it.DisplaySummary()); s != "" {
-					ui.Text(c, truncate(s, 140)).FontSize(12).TextColor(textSoft(c)).MaxLines(1)
+					ui.Text(truncate(s, 140)).Style(style.FontSize(12), style.TextColor(textSoft()), style.MaxLines(1))
 				}
 			})
-			ui.Column(c).Gap(4).AlignItems(ui.End).Shrink(0).Children(func() {
-				ui.Text(c, formatDate(itemTime(it))).FontSize(10.5).TextColor(textFaint(c))
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					if a.itemQuickActions(c, it) {
-						actionClicked = true
-					}
+			ui.Column().Style(style.Gap(1), style.Align(style.End), style.NoShrink(true)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 					if it.QualityScore > 0 {
-						scoreMark(c, it.QualityScore)
+						scoreMark(it.QualityScore)
 					}
+					ui.Text(formatDate(itemTime(it))).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.Padding(0, 4))
 				})
+				a.itemQuickActions(it)
 			})
-			star := ui.ButtonBase(c).Children(func() {
-				ui.Icon(c, starIcon(c, it.Starred == 1)).Size(13, 13)
-			}).Label(tr("Star")).Padding(3, 5).Radius(6).TextColor(textFaint(c))
-			if star.Hovered() {
-				star.Background(t.SurfacePressed)
-			}
-			if it.Starred == 1 {
-				star.TextColor(ui.Hex("#e5a83b"))
-			}
-			if star.Clicked() {
-				actionClicked = true
-				a.toggleStar(it)
-			}
 		})
 	})
-	if row.Clicked() && !actionClicked {
+	row.OnClick(a.action(func() {
+
 		a.openReader(it)
-	}
+	}))
 }
 
-func (a *App) loadMoreRow(c *ui.Context, view string) {
+func (a *App) loadMoreRow(view string) {
 	if a.viewCursors[view] == "" {
 		return
 	}
-	ui.Row(c).AlignItems(ui.Center).Padding(4, 0, 12, 0).Children(func() {
-		quietButtonDisabled(c, tr("Load more"), a.listRequests[view].busy).FontSize(12).OnClick(func() { a.loadMore(view) })
+	ui.Row().Style(style.Align(style.Center), style.Padding(4, 0, 12, 0)).Children(func() {
+		quietButtonDisabled(tr("Load more"), a.listRequests[view].busy).Style(style.FontSize(12)).OnClick(a.action(func() { a.loadMore(view) }))
 	})
 }
 

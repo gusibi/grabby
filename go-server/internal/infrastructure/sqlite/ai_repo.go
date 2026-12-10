@@ -96,6 +96,10 @@ func (d *Database) GetScrapedItemsWithAI(f AIItemsFilter) ([]ScrapedItemWithAI, 
 		WHERE COALESCE(i.muted, 0) = 0
 	`
 	var args []any
+	if sources, scopeArgs := subscriptionSourceQuery(f.SubscriptionScope); sources != "" {
+		query += " AND i.source_id IN (" + sources + ")"
+		args = append(args, scopeArgs...)
+	}
 
 	if f.AICategory != "" && f.AICategory != "all" {
 		query += " AND a.ai_category = ?"

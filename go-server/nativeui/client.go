@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"go-server/internal/domain/item"
 )
 
 // Client is the loopback HTTP client the native UI uses. Every request comes
@@ -390,8 +392,18 @@ func (c *Client) waitForDaily(date, typ string, since time.Time, timeout time.Du
 	}
 }
 
+func subscriptionParams(filter Filter) string {
+	if filter.Group != nil {
+		return "&subscription_group=" + q(*filter.Group)
+	}
+	if filter.Only {
+		return "&subscriptions_only=1"
+	}
+	return ""
+}
+
 func (c *Client) items(filter Filter, cursor string) (ItemsPage, error) {
-	path := "/open/api/items?limit=" + fmt.Sprint(filter.limit())
+	path := "/open/api/items?limit=" + fmt.Sprint(filter.limit()) + subscriptionParams(filter)
 	if cursor != "" {
 		path += "&cursor=" + q(cursor)
 	}
@@ -427,7 +439,7 @@ func (c *Client) items(filter Filter, cursor string) (ItemsPage, error) {
 }
 
 func (c *Client) qualityItems(filter Filter, cursor string) (ItemsPage, error) {
-	path := "/open/api/ai/items?limit=" + fmt.Sprint(filter.limit()) + "&score_min=" + fmt.Sprint(max(1, filter.ScoreMin))
+	path := "/open/api/ai/items?limit=" + fmt.Sprint(filter.limit()) + "&score_min=" + fmt.Sprint(max(1, filter.ScoreMin)) + subscriptionParams(filter)
 	if cursor != "" {
 		path += "&cursor=" + q(cursor)
 	}
@@ -501,10 +513,13 @@ func (c *Client) testR2(s *AISettings) error {
 	return c.postLong("/api/ai/r2/test", s, nil)
 }
 
-func (c *Client) taskLogs(taskType string, limit int) ([]TaskLog, error) {
+func (c *Client) taskLogs(taskType, date, reportType string, limit int) ([]TaskLog, error) {
 	path := fmt.Sprintf("/api/ai/task-logs?limit=%d", limit)
 	if taskType != "" && taskType != "all" {
 		path += "&type=" + q(taskType)
+	}
+	if date != "" {
+		path += "&date=" + q(date) + "&report_type=" + q(reportType)
 	}
 	var e TaskLogsEnvelope
 	err := c.get(path, &e)
@@ -660,7 +675,16 @@ func (c *Client) discoverModels(provider, baseURL, apiKey, profileID string) ([]
 		"api_key":    apiKey,
 		"profile_id": profileID,
 	}, &r)
-	return r.Models, err
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(r.Models))
+	for _, model := range r.Models {
+		if id := strings.TrimSpace(model.ID); id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
 }
 
 // modelCatalog loads the models.dev snapshot the server caches. A refresh asks
@@ -809,15 +833,16 @@ func (c *Client) submitFeedback(itemID int64, action, target string) error {
 	}, nil)
 }
 
-func (c *Client) markReadBatch(sourceID, sourceCategory, since string) (int64, error) {
+func (c *Client) markReadBatch(filter Filter, since string) (int64, error) {
 	var out struct {
 		Updated int64 `json:"updated"`
 	}
-	err := c.post("/api/items/mark-read-batch", map[string]string{
-		"source_id":       sourceID,
-		"source_category": sourceCategory,
-		"since":           since,
-	}, &out)
+	err := c.post("/api/items/mark-read-batch", struct {
+		item.SubscriptionScope
+		SourceID       string `json:"source_id"`
+		SourceCategory string `json:"source_category"`
+		Since          string `json:"since"`
+	}{filter.SubscriptionScope, filter.SourceID, filter.SourceCategory, since}, &out)
 	return out.Updated, err
 }
 

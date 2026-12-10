@@ -263,6 +263,42 @@ func TestReaderClosedRender(t *testing.T) {
 	}
 }
 
+func TestClickSelectsContentInListAndCardLayouts(t *testing.T) {
+	for _, layout := range []struct {
+		name  string
+		value int
+	}{{"cards", 0}, {"list", 1}} {
+		t.Run(layout.name, func(t *testing.T) {
+			a := fixtureApp()
+			a.win = &mygo.Window{}
+			a.view, a.loadedView, a.reader.Open = "library", "library", false
+			a.layout = layout.value
+			a.pageRefreshAt = time.Now().Add(time.Hour)
+			tester := ui.NewTester(a.View, 1280, 840)
+			tester.Frame()
+
+			if err := tester.Click("第二条内容"); err != nil {
+				t.Fatal(err)
+			}
+			tester.Frame()
+			if a.reader.Item == nil || a.reader.Item.ID != 2 {
+				t.Fatal("click did not open the second item")
+			}
+			if !a.isSelectedItem(2) || a.isSelectedItem(1) {
+				t.Fatal("selection did not move to the opened item")
+			}
+
+			a.reader.Open = false
+			items := a.viewItems["library"]
+			items[1], items[2] = items[2], items[1]
+			tester.Frame()
+			if !a.isSelectedItem(2) || a.selectedTriageIndex(items) != 2 {
+				t.Fatal("selection did not stay with its item after the reader closed and content was reordered")
+			}
+		})
+	}
+}
+
 // TestCardTitleWrapsInsideCard guards the card's text against a long
 // unbroken run, such as a URL path in a tweet, widening the card's inner
 // column past its grid cell.
@@ -371,7 +407,6 @@ func TestShortcutNavigation(t *testing.T) {
 }
 
 func TestSidebarNavigate(t *testing.T) {
-
 	a := fixtureApp()
 	a.reader.Open = false
 	tester := ui.NewTester(a.View, 1280, 840)
@@ -413,10 +448,21 @@ func TestScreenshots(t *testing.T) {
 	if dir == "" {
 		t.Skip("set GRABBY_UI_SHOTS=<dir> to write screenshots")
 	}
-	for _, view := range []string{"today", "library", "sources", "news", "ai", "daily", "devices", "apihub", "settings"} {
+	for _, view := range []string{"today", "library", "subscriptions", "sources", "news", "ai", "daily", "devices", "apihub", "settings"} {
 		a := fixtureApp()
 		a.view = view
 		a.reader.Open = false
+		if view == "subscriptions" {
+			a.sources = append(a.sources,
+				Source{ID: "weekly", Name: "行业周刊", Category: "新闻"},
+				Source{ID: "podcast", Name: "设计电台", Category: "播客"},
+				Source{ID: "blog", Name: "个人博客"},
+			)
+			a.stats.SourceCounts = []SourceCount{{ID: "feed", Unread: 1}, {ID: "weekly", Unread: 2}, {ID: "podcast", Unread: 3}}
+			a.expandedSubscriptionGroups = map[string]bool{"新闻": true}
+			a.openSubscription(nil, "feed")
+			a.viewItems[view] = a.items[:2]
+		}
 		tester := ui.NewTester(a.View, 1280, 840)
 		tester.Frame()
 		img := tester.Image()
@@ -450,6 +496,26 @@ func TestScreenshots(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = g.Close()
+}
+
+func TestDailyExecutionLogsOpenFromToolbar(t *testing.T) {
+	a := fixtureApp()
+	a.view = "daily"
+	a.taskLogs = []TaskLog{
+		{TaskType: "tts_podcast", Status: "failed", ErrorMessage: "Xiaomi TTS: HTTP 200 but no audio\nEdge WebSocket: HTTP 403\nEdge CLI: executable not found"},
+		{TaskType: "tts_podcast", Status: "failed", ErrorMessage: "xiaomi TTS failed (no audio) and edge fallback also failed"},
+	}
+	tester := ui.NewTester(a.View, 960, 640)
+	tester.Frame()
+	if err := tester.Click("执行记录"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	for _, want := range []string{"错误详情", "返回日报", "Xiaomi TTS: HTTP 200 but no audio", "Edge WebSocket: HTTP 403", "Edge CLI: executable not found", "小米 TTS：no audio", "Edge 回退失败。本次执行未记录具体原因。"} {
+		if !tester.HasText(want) {
+			t.Fatalf("execution records do not show %q", want)
+		}
+	}
 }
 
 // TestScreenshotsNarrow renders a couple of views at the minimum window size,
@@ -886,6 +952,7 @@ func TestOfflineBrowserDeleteOpensConfirmation(t *testing.T) {
 	}
 	a.browsers[0].Online = false
 	a.browsers[0].Banned = true
+	a.invalidateView()
 	tester.Frame()
 	if err := tester.Click("删除"); err != nil {
 		t.Fatal(err)

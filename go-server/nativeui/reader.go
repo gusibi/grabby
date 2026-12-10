@@ -12,115 +12,114 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	nethtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
 
-func (a *App) readerPane(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Grow(1).MinWidth(0).Background(t.Background).BorderWidth(0, 0, 0, 1).BorderColor(t.Border).Children(func() {
-		a.readerToolbar(c)
+func (a *App) readerPane() {
+	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Background(style.Palette.Background), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Children(func() {
+		a.readerToolbar()
 		switch {
 		case a.reader.Loading:
-			ui.Column(c).Fill().Center().Gap(10).Children(func() {
-				ui.Spinner(c)
-				hint(c, tr("Loading the full text…"))
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+				ui.Spinner()
+				hint(tr("Loading the full text…"))
 			})
 		case a.reader.Err != "":
-			ui.Column(c).Fill().Center().Gap(10).Padding(30).Children(func() {
-				ui.Text(c, tr("Could not load this item")).FontSize(16).FontWeight(650)
-				hint(c, a.reader.Err)
+			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10), style.Padding(30)).Children(func() {
+				ui.Text(tr("Could not load this item")).Style(style.FontSize(16), style.FontWeight(650))
+				hint(a.reader.Err)
 				if a.reader.Item != nil {
 					it := *a.reader.Item
-					quietButton(c, tr("Retry")).OnClick(func() { a.openReader(it) })
+					quietButton(tr("Retry")).OnClick(a.action(func() { a.openReader(it) }))
 				}
 			})
 		case a.readerWV != nil:
-			ui.WebView(c, a.readerWV).Grow(1)
+			ui.WebView(a.readerWV).Style(style.Grow(1))
 		default:
 			// An item is open but its document is not built yet; the toolbar
 			// already shows it, so an empty prompt here would contradict.
 			if a.reader.Item != nil {
-				ui.Column(c).Fill().Center().Gap(10).Children(func() {
-					ui.Spinner(c)
-					hint(c, tr("Loading the full text…"))
+				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+					ui.Spinner()
+					hint(tr("Loading the full text…"))
 				})
 				return
 			}
-			emptyState(c, tr("Select an item"), tr("Pick something from the list on the left and the full text appears here."))
+			emptyState(tr("Select an item"), tr("Pick something from the list on the left and the full text appears here."))
 		}
 	})
 }
 
-func (a *App) readerToolbar(c *ui.Context) {
+func (a *App) readerToolbar() {
+	c := ui.Current()
 	it := a.reader.Item
 	if it == nil {
 		return
 	}
-	t := c.Theme()
-	winW, _ := c.Size()
-	paneW := (winW - sidebarWidth) * (100 - a.splitPct) / 100
+
+	winW := c.Size().Peek().Width
+	paneW := (winW - sidebarWidth) * (100 - a.splitPosition().Peek()) / 100
 	compact := paneW < 480
-	ui.Column(c).Padding(16, 24, 14, 24).Gap(9).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Children(func() {
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, shortSourceLabel(*it)).FontSize(10.5).FontWeight(700).TextColor(t.Accent).LetterSpacing(0.2).MaxLines(1)
+	ui.Column().Style(style.Padding(16, 24, 14, 24), style.Gap(9), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
+			ui.Text(shortSourceLabel(*it)).Style(style.FontSize(10.5), style.FontWeight(700), style.TextColor(style.Palette.Accent), style.LetterSpacing(0.2), style.MaxLines(1))
 			if !compact && it.Category != "" {
-				softChip(c, categoryDisplay(categoryLabel(it.Category)))
+				softChip(categoryDisplay(categoryLabel(it.Category)))
 			}
 			if !compact && it.AICategory != "" {
-				accentChip(c, categoryDisplay(it.AICategory))
+				accentChip(categoryDisplay(it.AICategory))
 			}
 			if it.QualityScore > 0 {
-				scoreMark(c, it.QualityScore)
+				scoreMark(it.QualityScore)
 			}
-			ui.Spacer(c).Grow(1)
+			ui.Spacer().Style(style.Grow(1))
 
 			starred := it.Starred == 1
-			sb := ui.ButtonBase(c).Children(func() {
-				ui.Icon(c, starIcon(c, starred)).Size(14, 14)
-			}).Label(tr("Star")).Tooltip(tr("Star")).Padding(4, 6).Radius(7).TextColor(textFaint(c))
-			if sb.Hovered() {
-				sb.Background(t.SurfaceHover)
-			}
+			sb := ui.ButtonBase().Children(func() {
+				ui.Icon(starIcon(starred)).Style(style.Width(14), style.Height(14))
+			}).Label(tr("Star")).Tooltip(tr("Star")).Style(style.Padding(4, 6), style.Radius(7), style.TextColor(textFaint()))
+			sb.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 			if starred {
-				sb.TextColor(ui.Hex("#e5a83b"))
+				sb.Style(style.TextColor(style.Hex("#e5a83b")))
 			}
-			if sb.Clicked() {
+			sb.OnClick(a.action(func() {
 				a.toggleStar(*it)
-			}
+			}))
 			readLabel := tr("Mark as unread")
 			if it.ReadStatus == 0 {
 				readLabel = tr("Mark as read")
 			}
-			if iconButton(c, iconCheck, readLabel).Clicked() {
+			iconButton(iconCheck, readLabel).OnClick(a.action(func() {
 				a.markRead(*it, it.ReadStatus == 0)
-			}
-			if iconButton(c, iconRefresh, tr("Re-analyze")).Clicked() {
+			}))
+			iconButton(iconRefresh, tr("Re-analyze")).OnClick(a.action(func() {
 				a.reanalyze(*it)
-			}
-			a.readerNav(c)
+			}))
+			a.readerNav()
 		})
 
 		title := orDefault(it.Title, tr("Untitled"))
 		if tr := a.reader.Translation; tr != nil && strings.TrimSpace(tr.Title) != "" && a.reader.TranslateMode == "replace" {
 			title = tr.Title
 		}
-		ui.Text(c, title).FontSize(21).FontWeight(700).MaxLines(3).LineHeight(1.32).LetterSpacing(-0.35)
+		ui.Text(title).Style(style.FontSize(21), style.FontWeight(700), style.MaxLines(3), style.LineHeight(1.32), style.LetterSpacing(-0.35))
 		if title := a.readerTranslatedTitle(); title != "" {
-			ui.Text(c, title).FontSize(13).TextColor(textSoft(c)).MaxLines(2).LineHeight(1.45)
+			ui.Text(title).Style(style.FontSize(13), style.TextColor(textSoft()), style.MaxLines(2), style.LineHeight(1.45))
 		}
 		meta := joinNonEmpty(formatDate(itemTime(*it)), categoryDisplay(it.SourceCategory), it.AIModelUsed)
 		if meta != "" {
-			ui.Text(c, meta).FontSize(11).TextColor(textFaint(c))
+			ui.Text(meta).Style(style.FontSize(11), style.TextColor(textFaint()))
 		}
-		a.readerTools(c)
+		a.readerTools()
 		if an := a.reader.Analysis; an != nil {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("AI note")).FontSize(10.5).TextColor(textFaint(c))
-				ui.Text(c, truncate(an.AIComment, 120)).FontSize(12).TextColor(t.TextMuted).Grow(1).MaxLines(2).LineHeight(1.5)
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Text(tr("AI note")).Style(style.FontSize(10.5), style.TextColor(textFaint()))
+				ui.Text(truncate(an.AIComment, 120)).Style(style.FontSize(12), style.TextColor(style.Palette.TextMuted), style.Grow(1), style.MaxLines(2), style.LineHeight(1.5))
 				if an.AITags != "" {
-					softChip(c, truncate(an.AITags, 30))
+					softChip(truncate(an.AITags, 30))
 				}
 			})
 		}
@@ -149,14 +148,13 @@ var readerTranslateModes = []struct{ id, label string }{
 	{"hover", "On hover"},
 }
 
-func (a *App) readerTools(c *ui.Context) {
-	t := c.Theme()
+func (a *App) readerTools() {
 	translation := a.reader.Translation
-	ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(style.Gap(8), style.Wrap(true), style.Align(style.Center)).Children(func() {
 		switch {
 		case a.reader.Translating:
-			ui.Spinner(c)
-			ui.Text(c, tr("Translating the full text…")).FontSize(11.5).TextColor(textSoft(c))
+			ui.Spinner()
+			ui.Text(tr("Translating the full text…")).Style(style.FontSize(11.5), style.TextColor(textSoft()))
 		case translation != nil:
 			labels := make([]string, len(readerTranslateModes))
 			idx := 0
@@ -166,27 +164,27 @@ func (a *App) readerTools(c *ui.Context) {
 					idx = i
 				}
 			}
-			if ui.Segmented(c, &idx, labels...).Changed() {
+			segmentedInput(&idx, labels...).OnChange(a.action(func() {
 				a.setReaderTranslateMode(readerTranslateModes[idx].id)
-			}
-			if iconButton(c, iconRefresh, tr("Retranslate")).Clicked() {
+			}))
+			iconButton(iconRefresh, tr("Retranslate")).OnClick(a.action(func() {
 				a.translateReader(true)
-			}
+			}))
 		default:
-			if iconTextButton(c, iconTranslate, tr("Translate")).Clicked() {
+			iconTextButton(iconTranslate, tr("Translate")).OnClick(a.action(func() {
 				a.translateReader(false)
-			}
+			}))
 		}
 
 		if label := a.readerChatButtonLabel(); label != "" {
-			if iconTextButton(c, iconSparkle, label).Clicked() {
+			iconTextButton(iconSparkle, label).OnClick(a.action(func() {
 				a.openReaderChat(false)
-			}
+			}))
 		}
 
 		errText := a.reader.TranslateErr
 		if errText != "" {
-			ui.Text(c, truncate(errText, 90)).FontSize(11).TextColor(t.Danger).Grow(1).MaxLines(2)
+			ui.Text(truncate(errText, 90)).Style(style.FontSize(11), style.TextColor(style.Palette.Danger), style.Grow(1), style.MaxLines(2))
 		}
 	})
 }
@@ -251,7 +249,7 @@ func (a *App) translateReader(force bool) {
 	go func() {
 		res, err := a.client.translate(id, title, target, blocks)
 		if err != nil {
-			a.win.Update(func() {
+			a.post(func() {
 				if a.reader.translateSeq == tseq && a.reader.Item != nil && a.reader.Item.ID == id {
 					a.reader.Translating = false
 					a.reader.TranslateErr = err.Error()
@@ -261,7 +259,7 @@ func (a *App) translateReader(force bool) {
 			return
 		}
 		scroll := a.readerScrollY()
-		a.win.Update(func() {
+		a.post(func() {
 			translation := res
 			a.translations[id] = &translation
 			if a.reader.translateSeq != tseq || a.reader.Item == nil || a.reader.Item.ID != id || !a.reader.Open {
@@ -312,7 +310,7 @@ func (a *App) reloadReaderDocument() {
 	seq := a.reader.seq
 	go func() {
 		scroll := a.readerScrollY()
-		a.win.Update(func() {
+		a.post(func() {
 			if a.reader.Item == nil || a.reader.Item.ID != id || a.reader.seq != seq || !a.reader.Open {
 				return
 			}
@@ -345,7 +343,7 @@ func (a *App) readerScrollY() int {
 	return 0
 }
 
-func (a *App) readerNav(c *ui.Context) {
+func (a *App) readerNav() {
 	items := a.currentItems()
 	if len(items) == 0 || a.reader.Item == nil {
 		return
@@ -362,13 +360,13 @@ func (a *App) readerNav(c *ui.Context) {
 	}
 	if idx > 0 {
 		prev := items[idx-1]
-		iconButton(c, iconChevronL, tr("Previous")).OnClick(func() { a.openReader(prev) })
+		iconButton(iconChevronL, tr("Previous")).OnClick(a.action(func() { a.openReader(prev) }))
 	}
 	if idx < len(items)-1 {
 		next := items[idx+1]
-		iconButton(c, iconChevronR, tr("Next")).OnClick(func() { a.openReader(next) })
+		iconButton(iconChevronR, tr("Next")).OnClick(a.action(func() { a.openReader(next) }))
 	}
-	iconButton(c, iconClose, tr("Close")).OnClick(func() { a.reader.Open = false; a.chat.Open = false })
+	iconButton(iconClose, tr("Close")).OnClick(a.action(func() { a.reader.Open = false; a.chat.Open = false }))
 }
 
 var audioURLRe = regexp.MustCompile(`(?i)https?://[^\s"'<>]+\.(?:mp3|m4a|aac|ogg|wav)(?:\?[^\s"'<>]*)?`)

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"go-server/internal/domain/curation"
+	"go-server/internal/domain/item"
 	"go-server/internal/domain/source"
 )
 
@@ -229,9 +230,13 @@ func (d *Database) UpdateItemTags(id int64, tags string) error {
 }
 
 // MarkItemsReadBatch marks unread items matching optional scope filters as read (1).
-func (d *Database) MarkItemsReadBatch(sourceID, sourceCategory string, since time.Time) (int64, error) {
+func (d *Database) MarkItemsReadBatch(sourceID, sourceCategory string, since time.Time, scope item.SubscriptionScope) (int64, error) {
 	where := []string{"read_status = 0", "COALESCE(muted, 0) = 0"}
 	args := []any{}
+	if sources, scopeArgs := subscriptionSourceQuery(scope); sources != "" {
+		where = append(where, "source_id IN ("+sources+")")
+		args = append(args, scopeArgs...)
+	}
 	if strings.TrimSpace(sourceID) != "" {
 		where = append(where, "source_id = ?")
 		args = append(args, sourceID)

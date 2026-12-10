@@ -92,17 +92,18 @@ func (h *contentHandlers) listItems(c echo.Context) error {
 	}
 
 	items, nextCursor, err := h.deps.DB.GetScrapedItems(item.ItemsFilter{
-		Category:       c.QueryParam("category"),
-		ContentType:    c.QueryParam("content_type"),
-		SourceCategory: c.QueryParam("source_category"),
-		SourceID:       c.QueryParam("source_id"),
-		Origin:         c.QueryParam("origin"),
-		Q:              c.QueryParam("q"),
-		Starred:        starred,
-		ReadStatus:     readStatus,
-		Since:          since,
-		Cursor:         c.QueryParam("cursor"),
-		Limit:          limit,
+		SubscriptionScope: subscriptionScope(c),
+		Category:          c.QueryParam("category"),
+		ContentType:       c.QueryParam("content_type"),
+		SourceCategory:    c.QueryParam("source_category"),
+		SourceID:          c.QueryParam("source_id"),
+		Origin:            c.QueryParam("origin"),
+		Q:                 c.QueryParam("q"),
+		Starred:           starred,
+		ReadStatus:        readStatus,
+		Since:             since,
+		Cursor:            c.QueryParam("cursor"),
+		Limit:             limit,
 	})
 	if err != nil {
 		h.deps.Logger.Error("Failed to query items", zap.Error(err))
@@ -110,6 +111,15 @@ func (h *contentHandlers) listItems(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, map[string]any{"items": items, "cursor": nextCursor})
+}
+
+func subscriptionScope(c echo.Context) item.SubscriptionScope {
+	scope := item.SubscriptionScope{Only: c.QueryParam("subscriptions_only") == "1"}
+	if c.QueryParams().Has("subscription_group") {
+		group := c.QueryParam("subscription_group")
+		scope.Group = &group
+	}
+	return scope
 }
 
 func (h *contentHandlers) getItem(c echo.Context) error {

@@ -4,6 +4,9 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/google/uuid"
+
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -14,6 +17,9 @@ func (a *App) initAIDraft() {
 		base.Profiles = append([]ProviderProfile(nil), a.aiSettings.Profiles...)
 	}
 	for i := range base.Profiles {
+		if len(base.Profiles[i].Models) == 0 && base.Profiles[i].Model != "" {
+			base.Profiles[i].Models = []string{base.Profiles[i].Model}
+		}
 		normalizeProfileModels(&base.Profiles[i])
 	}
 	a.aiDraft = &base
@@ -127,23 +133,23 @@ func profileTitle(p ProviderProfile, i int) string {
 
 // readerModelsBody configures the dedicated models used by the reader's
 // translate and AI-brief actions. Both may follow the analysis route.
-func (a *App) readerModelsBody(c *ui.Context) {
+func (a *App) readerModelsBody() {
 	d := a.ensureAIDraft()
-	ui.Column(c).Gap(14).Children(func() {
-		ui.Form(c, func() {
-			ui.Field(c, tr("Translation language"), func() {
-				ui.TextInput(c, &d.TranslationTargetLanguage).Placeholder(tr("Simplified Chinese")).MaxWidth(240)
+	ui.Column().Style(style.Gap(14)).Children(func() {
+		ui.Form(func() {
+			ui.Field(tr("Translation language"), func() {
+				textInput(&d.TranslationTargetLanguage).Placeholder(tr("Simplified Chinese")).Style(style.MaxWidth(240))
 			})
-			a.readerModelField(c, tr("Translation model"), d, &d.TranslationProfileID, &d.TranslationModel)
-			a.readerModelField(c, tr("Explanation model"), d, &d.InterpretationProfileID, &d.InterpretationModel)
+			a.readerModelField(tr("Translation model"), d, &d.TranslationProfileID, &d.TranslationModel)
+			a.readerModelField(tr("Explanation model"), d, &d.InterpretationProfileID, &d.InterpretationModel)
 		})
-		hint(c, tr("Leave these empty to follow the active profile and its preferred model. These models only power translation and AI explanations in the reader; automatic analysis is unaffected."))
+		hint(tr("Leave these empty to follow the active profile and its preferred model. These models only power translation and AI explanations in the reader; automatic analysis is unaffected."))
 	})
 }
 
-func (a *App) readerModelField(c *ui.Context, label string, d *AISettings, profileID, model *string) {
-	ui.Field(c, label, func() {
-		ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+func (a *App) readerModelField(label string, d *AISettings, profileID, model *string) {
+	ui.Field(label, func() {
+		ui.Row().Style(style.Gap(8), style.Wrap(true), style.Align(style.Center)).Children(func() {
 			labels := []string{tr("Follow the default profile")}
 			ids := []string{""}
 			for i, p := range d.Profiles {
@@ -163,7 +169,7 @@ func (a *App) readerModelField(c *ui.Context, label string, d *AISettings, profi
 				*profileID = ""
 				*model = ""
 			}
-			if ui.Select(c, &cur, labels).Width(240).Changed() {
+			selectInput(&cur, labels).Style(style.Width(240)).OnChange(a.action(func() {
 				for i, l := range labels {
 					if l == cur {
 						*profileID = ids[i]
@@ -172,13 +178,13 @@ func (a *App) readerModelField(c *ui.Context, label string, d *AISettings, profi
 					}
 				}
 				profile = a.profileByID(d, *profileID)
-			}
+			}))
 			if profile == nil {
 				return
 			}
 			models := profile.EffectiveModels()
 			if len(models) == 0 {
-				hint(c, tr("This profile has no models yet."))
+				hint(tr("This profile has no models yet."))
 				return
 			}
 			modelLabels := []string{tr("Profile preferred model")}
@@ -200,14 +206,14 @@ func (a *App) readerModelField(c *ui.Context, label string, d *AISettings, profi
 			if !matchedModel {
 				*model = ""
 			}
-			if ui.Select(c, &curModel, modelLabels).Width(210).Changed() {
+			selectInput(&curModel, modelLabels).Style(style.Width(210)).OnChange(a.action(func() {
 				for i, l := range modelLabels {
 					if l == curModel {
 						*model = modelIDs[i]
 						break
 					}
 				}
-			}
+			}))
 		})
 	})
 }
@@ -311,8 +317,7 @@ func (a *App) modelCandidates(p *ProviderProfile) []string {
 // modelPicker is the model field: a preferred-model dropdown over the chosen
 // models, a checkbox per available model, and a manual ID entry as the escape
 // hatch for endpoints neither the catalog nor discovery knows.
-func (a *App) modelPicker(c *ui.Context, p *ProviderProfile) {
-	t := c.Theme()
+func (a *App) modelPicker(p *ProviderProfile) {
 	candidates := a.modelCandidates(p)
 	meta := map[string]CatalogModel{}
 	if cp := a.catalogProviderFor(p); cp != nil {
@@ -321,9 +326,9 @@ func (a *App) modelPicker(c *ui.Context, p *ProviderProfile) {
 		}
 	}
 
-	ui.Column(c).Gap(10).Children(func() {
+	ui.Column().Style(style.Gap(10)).Children(func() {
 		// Preferred model: the one used first by the single-model strategy.
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
 			if len(p.Models) > 0 {
 				labels := make([]string, len(p.Models))
 				idx := 0
@@ -334,30 +339,49 @@ func (a *App) modelPicker(c *ui.Context, p *ProviderProfile) {
 					}
 				}
 				cur := labels[idx]
-				ui.Text(c, tr("Preferred model")).FontSize(11).TextColor(textSoft(c))
-				if ui.Select(c, &cur, labels).Width(240).Changed() {
+				ui.Text(tr("Preferred model")).Style(style.FontSize(11), style.TextColor(textSoft()))
+				selectInput(&cur, labels).Style(style.Width(240)).OnChange(a.action(func() {
 					for i, label := range labels {
 						if label == cur {
-							p.Model = p.Models[i]
+							model := p.Models[i]
+							copy(p.Models[1:i+1], p.Models[:i])
+							p.Models[0], p.Model = model, model
 							break
 						}
 					}
-				}
+				}))
 			}
-			ui.Text(c, tr("%d selected", len(p.Models))).FontSize(11).TextColor(textFaint(c))
+			ui.Text(tr("%d selected", len(p.Models))).Style(style.FontSize(11), style.TextColor(textFaint()))
+			label := tr("Manage models")
+			if a.aiModelPickerOpen {
+				label = tr("Hide model list")
+			}
+			quietButton(label).OnClick(a.action(func() {
+				a.aiModelPickerOpen = !a.aiModelPickerOpen
+			}))
 		})
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			ui.TextInput(c, &a.aiModelSearch).Placeholder(tr("Search models")).Width(180)
+		if !a.aiModelPickerOpen {
+			return
+		}
+		search, saveSearch := draftSignal(&a.aiModelSearch)
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.TextInput(search).OnChange(saveSearch).Placeholder(tr("Search models")).Style(style.Width(180))
 			busy := a.aiDiscoverBusy
-			if quietButtonDisabled(c, tr("Fetch from provider"), busy).Clicked() && !busy {
+			quietButtonDisabled(tr("Fetch from provider"), busy).OnClick(a.action(func() {
+				if busy {
+					return
+				}
 				a.discoverModels()
-			}
-			if quietButtonDisabled(c, tr("Refresh catalog"), a.aiCatalogBusy).Clicked() && !a.aiCatalogBusy {
+			}))
+			quietButtonDisabled(tr("Refresh catalog"), a.aiCatalogBusy).OnClick(a.action(func() {
+				if a.aiCatalogBusy {
+					return
+				}
 				a.loadAIModelCatalog(true)
-			}
+			}))
 			if busy || a.aiCatalogBusy {
-				ui.Spinner(c)
+				ui.Spinner()
 			}
 		})
 
@@ -367,69 +391,72 @@ func (a *App) modelPicker(c *ui.Context, p *ProviderProfile) {
 		if msg == "" {
 			msg, isErr = a.aiCatalogMsg, a.aiCatalogErr
 		}
-		ui.Row(c).Children(func() {
+		ui.Row().Children(func() {
 			if msg != "" {
-				color := t.TextMuted
+				color := style.Palette.TextMuted
 				if isErr {
-					color = t.Danger
+					color = style.Palette.Danger
 				}
-				ui.Text(c, msg).FontSize(11).TextColor(color).MaxWidth(560).MaxLines(2)
+				ui.Text(msg).Style(style.FontSize(11), style.TextColor(color), style.MaxWidth(560), style.MaxLines(2))
 			} else if len(candidates) == 0 {
-				hint(c, tr("No models yet. Choose “Fetch from provider”, or enter a model ID by hand below."))
+				hint(tr("No models yet. Choose “Fetch from provider”, or enter a model ID by hand below."))
 			} else {
-				hint(c, tr("Check the models to analyze with. The preferred model is used by the single-model strategy."))
+				hint(tr("Check the models to analyze with. The preferred model is used by the single-model strategy."))
 			}
 		})
 
-		if len(candidates) > 0 {
-			query := strings.ToLower(strings.TrimSpace(a.aiModelSearch))
-			matches := make([]string, 0, len(candidates))
-			for _, id := range candidates {
-				if query != "" && !strings.Contains(strings.ToLower(id), query) &&
-					!strings.Contains(strings.ToLower(displayModel(id)), query) {
-					continue
+		ui.Dynamic(func() {
+			if len(candidates) > 0 {
+				query := strings.ToLower(strings.TrimSpace(search.Get()))
+				matches := make([]string, 0, len(candidates))
+				for _, id := range candidates {
+					if query != "" && !strings.Contains(strings.ToLower(id), query) &&
+						!strings.Contains(strings.ToLower(displayModel(id)), query) {
+						continue
+					}
+					matches = append(matches, id)
 				}
-				matches = append(matches, id)
-			}
-			const maxShown = 24
-			ui.Column(c).Gap(1).MaxWidth(560).Children(func() {
-				for i, id := range matches {
-					if i >= maxShown {
-						return
+				const maxShown = 24
+				ui.Column().Style(style.Gap(1), style.MaxWidth(560)).Children(func() {
+					for i, id := range matches {
+						if i >= maxShown {
+							return
+						}
+						id := id
+						checked := hasProfileModel(p.Models, id)
+						box := checkboxInput(&checked, displayModel(id))
+						if cm, ok := meta[modelKey(id)]; ok && cm.Context > 0 {
+							box.Tooltip(fmt.Sprintf(tr("%s · %s context"), cm.ID, humanTokens(cm.Context)))
+						}
+						box.OnChange(a.action(func() {
+							a.toggleProfileModel(p, id, checked)
+						}))
 					}
-					id := id
-					checked := hasProfileModel(p.Models, id)
-					box := ui.Checkbox(c, &checked, displayModel(id))
-					if cm, ok := meta[modelKey(id)]; ok && cm.Context > 0 {
-						box.Tooltip(fmt.Sprintf(tr("%s · %s context"), cm.ID, humanTokens(cm.Context)))
-					}
-					if box.Changed() {
-						a.toggleProfileModel(p, id, checked)
-					}
+				})
+				if len(matches) > maxShown {
+					hint(tr("%d more models. Narrow the list with the search above.", len(matches)-maxShown))
+				} else if len(matches) == 0 {
+					hint(tr("No matching models."))
 				}
-			})
-			if len(matches) > maxShown {
-				hint(c, tr("%d more models. Narrow the list with the search above.", len(matches)-maxShown))
-			} else if len(matches) == 0 {
-				hint(c, tr("No matching models."))
 			}
-		}
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+		})
+
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
 			manual := a.aiManualOpen
-			if ui.Checkbox(c, &manual, tr("Enter a model ID manually")).Changed() {
+			checkboxInput(&manual, tr("Enter a model ID manually")).OnChange(a.action(func() {
 				a.aiManualOpen = manual
-			}
+			}))
 			if !a.aiManualOpen {
 				return
 			}
-			ui.TextInput(c, &a.aiManualModel).Font("monospace").Placeholder(tr("e.g. gpt-4o-mini")).Width(260)
-			if quietButton(c, tr("Add model")).Clicked() {
+			textInput(&a.aiManualModel).Placeholder(tr("e.g. gpt-4o-mini")).Style(style.Font("monospace"), style.Width(260))
+			quietButton(tr("Add model")).OnClick(a.action(func() {
 				if id := strings.TrimSpace(a.aiManualModel); id != "" {
 					a.toggleProfileModel(p, id, true)
 					a.aiManualModel = ""
 				}
-			}
+			}))
 		})
 	})
 }
@@ -454,7 +481,7 @@ func (a *App) loadAIModelCatalog(refresh bool) {
 	a.aiCatalogMsg = tr("Loading the model catalog…")
 	go func() {
 		providers, err := a.client.modelCatalog(refresh)
-		a.win.Update(func() {
+		a.post(func() {
 			a.aiCatalogBusy = false
 			if err != nil {
 				a.aiCatalogErr = true
@@ -472,37 +499,37 @@ func (a *App) loadAIModelCatalog(refresh bool) {
 	}()
 }
 
-func (a *App) aiView(c *ui.Context) ui.Element {
-	return ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Grow(1).Padding(24, 30).Gap(16).Children(func() {
-			a.errorBanner(c)
-			a.aiStatsPanel(c)
-			a.aiUsagePanel(c)
-			a.aiCategoriesPanel(c)
+func (a *App) aiView() ui.Element {
+	return ui.ScrollView().TrackScroll(a.scrollState("page:ai")).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Padding(24, 30), style.Gap(16)).Children(func() {
+			a.errorBanner()
+			a.aiStatsPanel()
+			a.aiUsagePanel()
+			a.aiCategoriesPanel()
 
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("AI picks")).FontSize(17).FontWeight(650).LetterSpacing(-0.3).Grow(1)
-				ui.Text(c, tr("Quality score ≥ 7")).FontSize(11.5).TextColor(textSoft(c))
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(tr("AI picks")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3), style.Grow(1))
+				ui.Text(tr("Quality score ≥ 7")).Style(style.FontSize(11.5), style.TextColor(textSoft()))
 			})
-			a.searchBar(c, "ai")
-			a.filter(c, "ai")
+			a.searchBar("ai")
+			a.filter("ai")
 			items := a.currentItems()
 			if len(items) == 0 {
-				emptyState(c, tr("No AI picks yet"), tr("Once AI analysis is on, items above the quality threshold appear here."))
+				emptyState(tr("No AI picks yet"), tr("Once AI analysis is on, items above the quality threshold appear here."))
 			} else {
-				a.feedGrid(c, items, a.cardColumns(c))
-				a.loadMoreRow(c, "ai")
+				a.feedGrid(items, a.cardColumns())
+				a.loadMoreRow("ai")
 			}
 		})
 	})
 }
 
-func (a *App) aiStatsPanel(c *ui.Context) {
+func (a *App) aiStatsPanel() {
 	avg := "—"
 	if a.aiStats.AverageScore > 0 {
 		avg = fmt.Sprintf("%.1f", a.aiStats.AverageScore)
 	}
-	statsBar(c,
+	statsBar(
 		statItem{Value: fmt.Sprint(a.aiStats.TotalProcessed), Label: tr("Analyzed")},
 		statItem{Value: fmt.Sprint(a.aiStats.TotalPending), Label: tr("Pending")},
 		statItem{Value: fmt.Sprint(a.aiStats.QueueLength), Label: tr("Queued")},
@@ -510,145 +537,233 @@ func (a *App) aiStatsPanel(c *ui.Context) {
 	)
 }
 
+func (a *App) savedAnalysisRoute() {
+	saved := a.aiSettings
+	if saved == nil {
+		return
+	}
+	route := tr("No eligible profile")
+	switch saved.Strategy {
+	case "round-robin":
+		route = tr("Round robin")
+	case "failover":
+		route = tr("Failover")
+	default:
+		route = tr("Uses available profiles by priority")
+		for i, p := range saved.Profiles {
+			if p.ID == saved.ActiveProfileID && !p.Disabled && len(p.EffectiveModels()) > 0 {
+				route = profileTitle(p, i) + " / " + displayModel(p.EffectiveModels()[0])
+				break
+			}
+		}
+	}
+	eligible := false
+	for _, p := range saved.Profiles {
+		if !p.Disabled && len(p.EffectiveModels()) > 0 {
+			eligible = true
+			break
+		}
+	}
+	if !eligible {
+		route = tr("No eligible profile")
+	}
+	if !saved.Enabled {
+		route = tr("Automatic analysis is off")
+	}
+
+	ui.Column().Style(style.Padding(12, 14), style.Gap(5), style.Radius(8), style.Background(bgSubtle())).Children(func() {
+		ui.Text(tr("Saved analysis routing")).Style(style.FontSize(11), style.TextColor(textSoft()))
+		ui.Text(route).Style(style.FontSize(13), style.FontWeight(650), style.MaxLines(3))
+		if a.aiUsage == nil {
+			hint(tr("Analysis usage is unavailable."))
+		} else if call := a.aiUsage.LatestAnalysis; call != nil {
+			label := call.ConnectionID
+			for i, p := range saved.Profiles {
+				if p.ID == call.ConnectionID {
+					label = profileTitle(p, i)
+					break
+				}
+			}
+			hint(tr("Last successful analysis: %s / %s · %s", label, call.ModelID, call.CreatedAt.Local().Format("2006-01-02 15:04:05")))
+		} else {
+			hint(tr("No successful analysis call recorded."))
+		}
+	})
+}
+
 // aiSettingsBody is the model and connection editor. It lives on the Settings
 // page, not the AI page, which stays a view over the analysis results.
-func (a *App) aiSettingsBody(c *ui.Context) {
-	t := c.Theme()
+func (a *App) aiSettingsBody() {
 	d := a.ensureAIDraft()
-	ui.Column(c).Gap(14).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
+	ui.Column().Style(style.Gap(14)).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
 			enabled := d.Enabled
-			if ui.Switch(c, &enabled).Changed() {
+			switchInput(&enabled).OnChange(a.action(func() {
 				d.Enabled = enabled
-			}
-			ui.Text(c, tr("Analyze new items automatically")).FontSize(12.5)
-			ui.Text(c, map[bool]string{true: tr("On"), false: tr("Off")}[enabled]).FontSize(11).TextColor(textSoft(c))
-			ui.Spacer(c).Grow(1)
+			}))
+			ui.Text(tr("Analyze new items automatically")).Style(style.FontSize(12.5))
+			ui.Text(map[bool]string{true: tr("On"), false: tr("Off")}[enabled]).Style(style.FontSize(11), style.TextColor(textSoft()))
+			ui.Spacer().Style(style.Grow(1))
 		})
-		hint(c, tr("Analysis jobs rotate across profiles and models, and fall back according to the strategy."))
+		a.savedAnalysisRoute()
+		ui.Form(func() {
+			ui.Field(tr("Strategy"), func() {
+				labels := []string{tr("Prefer one profile"), tr("Round robin"), tr("Failover")}
+				ids := []string{"single", "round-robin", "failover"}
+				index := 0
+				for i, id := range ids {
+					if d.Strategy == id {
+						index = i
+						break
+					}
+				}
+				label := labels[index]
+				selectInput(&label, labels).Style(style.Width(220)).OnChange(a.action(func() {
+					for i, choice := range labels {
+						if label == choice {
+							d.Strategy = ids[i]
+							break
+						}
+					}
+				}))
+			})
+		})
+		switch d.Strategy {
+		case "round-robin":
+			hint(tr("Cycles through enabled models in priority order."))
+		case "failover":
+			hint(tr("Uses the first available model in priority order. Lower numbers come first."))
+		default:
+			hint(tr("Tries the preferred profile first, then falls back to other enabled profiles."))
+		}
 
 		if len(d.Profiles) == 0 {
-			ui.Row(c).Gap(8).Children(func() {
-				quietButton(c, tr("Add profile")).OnClick(func() { a.addProfile() })
-				quietButton(c, tr("Import existing config")).OnClick(func() { a.importAIConfig() })
+			ui.Row().Style(style.Gap(8)).Children(func() {
+				quietButton(tr("Add profile")).OnClick(a.action(func() { a.addProfile() }))
+				quietButton(tr("Import existing config")).OnClick(a.action(func() { a.importAIConfig() }))
 			})
 			return
 		}
 
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Text(tr("Provider profiles")).Style(style.FontSize(13), style.FontWeight(650))
+			quietButton(tr("Add")).OnClick(a.action(func() { a.addProfile() }))
+			quietButton(tr("Import")).OnClick(a.action(func() { a.importAIConfig() }))
+		})
+		ui.Column().Style(style.Gap(4)).Children(func() {
+			for i, profile := range d.Profiles {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+					button := softChip
+					if i == a.aiProfileIndex {
+						button = accentChip
+					}
+					button(profileTitle(profile, i)).OnClick(a.action(func() {
+						a.aiProfileIndex = i
+						a.resetModelPicker()
+					}))
+					if profile.Disabled {
+						ui.Text(tr("Disabled")).Style(style.FontSize(11), style.TextColor(textSoft()))
+					} else if len(profile.EffectiveModels()) == 0 {
+						ui.Text(tr("No model selected")).Style(style.FontSize(11), style.TextColor(textSoft()))
+					} else {
+						ui.Text(tr("Priority %d · %d models", profile.Priority, len(profile.EffectiveModels()))).Style(style.FontSize(11), style.TextColor(textSoft()))
+					}
+					if (d.Strategy == "" || d.Strategy == "single") && profile.ID == d.ActiveProfileID {
+						ui.Text(tr("Preferred profile")).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
+					}
+				})
+			}
+		})
 		p := a.currentProfile()
 		if p == nil {
 			return
 		}
-		ui.Form(c, func() {
-			ui.Field(c, tr("Profile"), func() {
-				ui.Row(c).Gap(6).Wrap().AlignItems(ui.Center).Children(func() {
-					labels := make([]string, len(d.Profiles))
-					for i, prof := range d.Profiles {
-						labels[i] = profileTitle(prof, i)
+		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+			ui.Text(tr("Editing %s", profileTitle(*p, a.aiProfileIndex))).Style(style.FontSize(13), style.FontWeight(650), style.MaxLines(2))
+			if (d.Strategy == "" || d.Strategy == "single") && p.ID != d.ActiveProfileID {
+				unavailable := p.Disabled || len(p.EffectiveModels()) == 0
+				quietButtonDisabled(tr("Set as preferred"), unavailable).OnClick(a.action(func() {
+					if unavailable {
+						return
 					}
-					sel := labels[a.aiProfileIndex]
-					if ui.Select(c, &sel, labels).Width(260).Changed() {
-						for i, l := range labels {
-							if l == sel {
-								a.aiProfileIndex = i
-								normalizeProfileModels(&d.Profiles[i])
-								a.aiModelSearch = ""
-								a.aiDiscoverMsg = ""
-								break
-							}
-						}
-					}
-					if quietButton(c, tr("Add")).Clicked() {
-						a.addProfile()
-					}
-					if quietButton(c, tr("Import")).Clicked() {
-						a.importAIConfig()
-					}
-					if quietButton(c, tr("Delete")).Clicked() {
-						a.removeProfile()
-					}
-				})
+					d.ActiveProfileID = p.ID
+				}))
+			}
+			quietButton(tr("Delete")).OnClick(a.action(func() { a.removeProfile() }))
+		})
+		ui.Form(func() {
+			ui.Field(tr("Name"), func() {
+				textInput(&p.Name).Placeholder(profileTitle(*p, a.aiProfileIndex)).Style(style.MaxWidth(420))
 			})
-			ui.Field(c, tr("Name"), func() {
-				ui.TextInput(c, &p.Name).Placeholder(profileTitle(*p, a.aiProfileIndex)).MaxWidth(420)
-			})
-			ui.Field(c, "Provider", func() {
+			ui.Field("Provider", func() {
 				providers := []string{"openai", "anthropic", "gemini", "custom", "ollama", "lmstudio"}
 				cur := p.Provider
-				if ui.Select(c, &cur, providers).MaxWidth(240).Changed() {
+				selectInput(&cur, providers).Style(style.MaxWidth(240)).OnChange(a.action(func() {
 					p.Provider = cur
-					a.aiModelSearch = ""
-					a.aiDiscoverMsg = ""
-				}
+					a.resetModelPicker()
+				}))
 			})
-			ui.Field(c, "Base URL", func() {
+			ui.Field("Base URL", func() {
 				placeholder := tr("Leave empty to use the official endpoint")
 				if cp := a.catalogProviderFor(p); cp != nil && cp.API != "" {
 					placeholder = cp.API
 				}
-				ui.TextInput(c, &p.BaseURL).Placeholder(placeholder).Font("monospace").MaxWidth(420)
+				textInput(&p.BaseURL).Placeholder(placeholder).Style(style.Font("monospace"), style.MaxWidth(420))
 			})
-			ui.Field(c, "API Key", func() {
-				ui.TextInput(c, &p.APIKey).Password().Placeholder("sk-…").MaxWidth(420)
+			ui.Field("API Key", func() {
+				textInput(&p.APIKey).Password(true).Placeholder("sk-…").Style(style.MaxWidth(420))
 			})
-			ui.Field(c, tr("Model"), func() {
-				a.modelPicker(c, p)
+			ui.Field(tr("Model"), func() {
+				a.modelPicker(p)
 			})
-			ui.Field(c, tr("Requests per minute"), func() {
+			ui.Field(tr("Requests per minute"), func() {
 				rpm := float64(p.RequestsPerMinute)
-				if numberStepper(c, &rpm, 0, 120, 1, tr(" req")) {
+				numberStepper(&rpm, 0, 120, 1, tr(" req"), func() {
 					p.RequestsPerMinute = int(rpm)
-				}
+				})
 			})
-			ui.Field(c, tr("Disabled"), func() {
+			if d.Strategy == "failover" || d.Strategy == "round-robin" {
+				ui.Field(tr("Priority"), func() {
+					priority := float64(p.Priority)
+					numberStepper(&priority, 1, 999, 1, "", func() {
+						p.Priority = int(priority)
+					})
+				})
+			}
+			ui.Field(tr("Disabled"), func() {
 				disabled := p.Disabled
-				if ui.Switch(c, &disabled).Changed() {
+				switchInput(&disabled).OnChange(a.action(func() {
 					p.Disabled = disabled
-				}
+				}))
 			})
-			ui.Field(c, tr("Quality threshold"), func() {
+			ui.Field(tr("Quality threshold"), func() {
 				threshold := float64(d.QualityThreshold)
-				if numberStepper(c, &threshold, 1, 10, 1, tr(" pts")) {
+				numberStepper(&threshold, 1, 10, 1, tr(" pts"), func() {
 					d.QualityThreshold = int(threshold)
-				}
+				})
 			})
-			ui.Field(c, tr("Strategy"), func() {
-				strategyLabels := []string{tr("Single model"), tr("Round robin"), tr("Failover")}
-				strategyIDs := []string{"single", "round-robin", "failover"}
-				cur := strategyLabels[0]
-				for i, id := range strategyIDs {
-					if d.Strategy == id {
-						cur = strategyLabels[i]
-						break
-					}
-				}
-				if ui.Select(c, &cur, strategyLabels).MaxWidth(220).Changed() {
-					for i, label := range strategyLabels {
-						if label == cur {
-							d.Strategy = strategyIDs[i]
-							break
-						}
-					}
-				}
-			})
+
 		})
 
 		// The page has one primary save at the bottom; this section only offers
 		// the connection test so there is a single commit point for the form.
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 			busy := a.aiBusy
-			test := quietButton(c, tr("Test connection")).Disabled(busy)
-			if test.Clicked() && !busy {
-				a.testAIDraft()
-			}
-			if a.aiTestMsg != "" {
-				color := t.Success
-				if a.aiTestErr {
-					color = t.Danger
+			test := quietButton(tr("Test connection")).Disabled(busy)
+			test.OnClick(a.action(func() {
+				if busy {
+					return
 				}
-				ui.Text(c, a.aiTestMsg).FontSize(11).TextColor(color).Grow(1).MaxLines(2)
+				a.testAIDraft()
+			}))
+			if a.aiTestMsg != "" {
+				color := style.Palette.Success
+				if a.aiTestErr {
+					color = style.Palette.Danger
+				}
+				ui.Text(a.aiTestMsg).Style(style.FontSize(11), style.TextColor(color), style.Grow(1), style.MaxLines(2))
 			} else {
-				hint(c, tr("Sends one request with the current settings to check the key and model."))
+				hint(tr("Sends one request with the current settings to check the key and model."))
 			}
 		})
 	})
@@ -657,7 +772,8 @@ func (a *App) aiSettingsBody(c *ui.Context) {
 func (a *App) addProfile() {
 	d := a.ensureAIDraft()
 	p := ProviderProfile{
-		ID:                fmt.Sprintf("profile-%d", len(d.Profiles)+1),
+		ID:                uuid.NewString(),
+		Priority:          len(d.Profiles) + 1,
 		Provider:          "openai",
 		RequestsPerMinute: 10,
 	}
@@ -666,7 +782,16 @@ func (a *App) addProfile() {
 	if d.ActiveProfileID == "" {
 		d.ActiveProfileID = p.ID
 	}
+	a.resetModelPicker()
+}
+
+func (a *App) resetModelPicker() {
 	a.aiModelSearch = ""
+	a.aiModelPickerOpen = false
+	a.aiManualOpen = false
+	a.aiManualModel = ""
+	a.aiDiscoverMsg = ""
+	a.aiTestMsg = ""
 }
 
 func (a *App) removeProfile() {
@@ -677,7 +802,7 @@ func (a *App) removeProfile() {
 	idx := a.aiProfileIndex
 	removed := d.Profiles[idx]
 	a.ask(tr("Delete profile"), tr("“%s” will be deleted.", profileTitle(removed, idx)), tr("Delete"), func() error {
-		a.win.Update(func() {
+		a.post(func() {
 			d.Profiles = append(d.Profiles[:idx], d.Profiles[idx+1:]...)
 			if a.aiProfileIndex >= len(d.Profiles) {
 				a.aiProfileIndex = max(0, len(d.Profiles)-1)
@@ -688,7 +813,7 @@ func (a *App) removeProfile() {
 					d.ActiveProfileID = d.Profiles[0].ID
 				}
 			}
-			a.aiModelSearch = ""
+			a.resetModelPicker()
 		})
 		return nil
 	})
@@ -720,7 +845,7 @@ func (a *App) persistAIDraft(d *AISettings) {
 	a.aiBusy = true
 	go func() {
 		err := a.client.saveAISettings(cp)
-		a.win.Update(func() {
+		a.post(func() {
 			a.aiBusy = false
 			if err != nil {
 				a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
@@ -750,8 +875,11 @@ func (a *App) testAIDraft() {
 	a.aiTestErr = false
 	go func() {
 		res, err := a.client.testAI(prof, prompt)
-		a.win.Update(func() {
+		a.post(func() {
 			a.aiBusy = false
+			if current := a.currentProfile(); current == nil || current.ID != prof.ID {
+				return
+			}
 			if err != nil {
 				a.aiTestErr = true
 				a.aiTestMsg = tr("Test failed: %s", err.Error())
@@ -783,7 +911,7 @@ func (a *App) importAIConfig() {
 		if err != nil {
 			return err
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.aiDraft = nil
 			a.reloadView("ai")
 			a.reloadView("settings")
@@ -792,14 +920,14 @@ func (a *App) importAIConfig() {
 	})
 }
 
-func (a *App) aiUsagePanel(c *ui.Context) {
+func (a *App) aiUsagePanel() {
 	if a.aiUsage == nil {
 		return
 	}
 	u := a.aiUsage
-	cardSurface(c, 16).Children(func() {
-		ui.Column(c).Padding(20, 22).Gap(14).Children(func() {
-			ui.Text(c, tr("Usage over the last 7 days")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
+	cardSurface(16).Children(func() {
+		ui.Column().Style(style.Padding(20, 22), style.Gap(14)).Children(func() {
+			ui.Text(tr("Usage over the last 7 days")).Style(style.FontSize(15.5), style.FontWeight(650), style.LetterSpacing(-0.2))
 			// Five figures need the full width; a narrow pane shows them two
 			// rows deep instead of wrapping half a label.
 			figures := []struct{ value, label string }{
@@ -809,67 +937,67 @@ func (a *App) aiUsagePanel(c *ui.Context) {
 				{fmt.Sprintf("$%.4f", u.Cost), tr("Cost")},
 				{fmt.Sprintf("%.0f ms", u.AvgLatencyMS), tr("Average latency")},
 			}
-			if a.contentWidth(c) < 720 {
-				ui.Row(c).Gap(16).Children(func() {
+			if a.contentWidth() < 720 {
+				ui.Row().Style(style.Gap(16)).Children(func() {
 					for _, f := range figures[:3] {
-						usageStat(c, f.value, f.label)
+						usageStat(f.value, f.label)
 					}
 				})
-				ui.Row(c).Gap(16).Children(func() {
+				ui.Row().Style(style.Gap(16)).Children(func() {
 					for _, f := range figures[3:] {
-						usageStat(c, f.value, f.label)
+						usageStat(f.value, f.label)
 					}
 				})
 			} else {
-				ui.Row(c).Gap(16).Children(func() {
+				ui.Row().Style(style.Gap(16)).Children(func() {
 					for _, f := range figures {
-						usageStat(c, f.value, f.label)
+						usageStat(f.value, f.label)
 					}
 				})
 			}
 			if len(u.ByDay) > 0 {
-				usageChart(c, u.ByDay)
+				usageChart(u.ByDay)
 			}
 		})
 	})
 }
 
-func (a *App) aiCategoriesPanel(c *ui.Context) {
+func (a *App) aiCategoriesPanel() {
 	if len(a.aiCategories) == 0 {
 		return
 	}
-	cardSurface(c, 16).Children(func() {
-		ui.Column(c).Padding(20, 22).Gap(12).Children(func() {
-			ui.Text(c, tr("AI categories")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
-			ui.Row(c).Gap(6).Wrap().Children(func() {
+	cardSurface(16).Children(func() {
+		ui.Column().Style(style.Padding(20, 22), style.Gap(12)).Children(func() {
+			ui.Text(tr("AI categories")).Style(style.FontSize(15.5), style.FontWeight(650), style.LetterSpacing(-0.2))
+			ui.Row().Style(style.Gap(6), style.Wrap(true)).Children(func() {
 				for _, cat := range a.aiCategories {
 					if cat.Count == 0 {
 						continue
 					}
 					name := categoryDisplay(cat.Name)
-					b := softChip(c, fmt.Sprintf("%s · %d", name, cat.Count))
+					b := softChip(fmt.Sprintf("%s · %d", name, cat.Count))
 					cat := cat
 					if a.filters["ai"].AICategory == cat.Name {
-						b = accentChip(c, fmt.Sprintf("%s · %d", name, cat.Count))
+						b = accentChip(fmt.Sprintf("%s · %d", name, cat.Count))
 					}
-					b.OnClick(func() {
+					b.OnClick(a.action(func() {
 						if a.filters["ai"].AICategory == cat.Name {
 							a.filters["ai"].AICategory = ""
 						} else {
 							a.filters["ai"].AICategory = cat.Name
 						}
 						a.reloadItems("ai")
-					})
+					}))
 				}
 			})
 		})
 	})
 }
 
-func usageStat(c *ui.Context, value, label string) {
-	ui.Column(c).Gap(2).Grow(1).Children(func() {
-		ui.Text(c, value).FontSize(17).FontWeight(650).LetterSpacing(-0.2)
-		ui.Text(c, label).FontSize(11).TextColor(textSoft(c))
+func usageStat(value, label string) {
+	ui.Column().Style(style.Gap(2), style.Grow(1)).Children(func() {
+		ui.Text(value).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.2))
+		ui.Text(label).Style(style.FontSize(11), style.TextColor(textSoft()))
 	})
 }
 
@@ -906,8 +1034,15 @@ func (a *App) discoverModels() {
 	a.aiDiscoverMsg = tr("Fetching models from the provider…")
 	go func() {
 		models, err := a.client.discoverModels(provider, baseURL, apiKey, profileID)
-		a.win.Update(func() {
+		a.post(func() {
 			a.aiDiscoverBusy = false
+			if err == nil && len(models) > 0 {
+				a.aiDiscovered[key] = models
+			}
+			current := a.currentProfile()
+			if current == nil || current.ID != profileID || discoverKey(current.Provider, current.BaseURL) != key {
+				return
+			}
 			if err != nil {
 				a.aiDiscoverErr = true
 				a.aiDiscoverMsg = tr("Could not fetch models: %s", err.Error())
@@ -918,7 +1053,6 @@ func (a *App) discoverModels() {
 				a.aiDiscoverMsg = tr("The provider returned no models")
 				return
 			}
-			a.aiDiscovered[key] = models
 			a.aiDiscoverErr = false
 			a.aiDiscoverMsg = tr("The provider returned %d models. Check the ones you want and save.", len(models))
 		})

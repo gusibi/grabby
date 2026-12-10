@@ -130,3 +130,47 @@ func TestHandleDailyReturnsMarkdownReports(t *testing.T) {
 		t.Errorf("expected total_items=271, got %v", payload["total_items"])
 	}
 }
+
+func TestTaskLogsFilterByDigest(t *testing.T) {
+	db, err := sqlite.NewDatabase(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	for _, row := range [][2]string{
+		{"daily_report", "2026-12-08 · morning"},
+		{"tts_podcast", "2026-12-08-morning"},
+		{"r2_publish", "2026-12-08-morning"},
+		{"r2_publish", "2026-12-08-evening"},
+		{"tts_podcast", "2026-12-07-morning"},
+	} {
+		if _, err := db.StartTaskLog(row[0], row[1], "manual"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler := NewAIHandlers(db, nil, nil, nil, nil, zap.NewNop())
+	for _, tt := range []struct {
+		query string
+		want  int
+	}{
+		{"", 5},
+		{"?date=2026-12-08&report_type=morning", 3},
+		{"?date=2026-12-08&report_type=morning&type=r2_publish", 1},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/ai/task-logs"+tt.query, nil)
+		rec := httptest.NewRecorder()
+		if err := handler.HandleTaskLogs(echo.New().NewContext(req, rec)); err != nil {
+			t.Fatal(err)
+		}
+		var body struct {
+			Logs []sqlite.TaskLog `json:"logs"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || len(body.Logs) != tt.want {
+			t.Fatalf("%s: status %d, got %d logs, want %d", tt.query, rec.Code, len(body.Logs), tt.want)
+		}
+	}
+}

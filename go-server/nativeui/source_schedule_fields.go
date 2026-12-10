@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/robfig/cron/v3"
 )
@@ -37,27 +38,27 @@ func (s sourceScheduleParts) isElapsed() bool {
 	return s.body == "@every" || strings.HasPrefix(s.body, "@every ")
 }
 
-func (s sourceScheduleParts) renderElapsed(c *ui.Context, expression *string) {
+func (s sourceScheduleParts) renderElapsed(set func(string)) {
 	duration := strings.TrimSpace(strings.TrimPrefix(s.body, "@every"))
-	ui.Field(c, tr("Elapsed duration"), func() {
-		if ui.TextInput(c, &duration).Placeholder("1h30m").MaxWidth(180).Changed() {
+	ui.Field(tr("Elapsed duration"), func() {
+		textInput(&duration).Placeholder("1h30m").Style(style.MaxWidth(180)).OnChange(func() {
 			s.body = "@every " + strings.TrimSpace(duration)
-			*expression = s.expression()
-		}
+			set(s.expression())
+		})
 	})
 	if raw, err := time.ParseDuration(duration); err == nil {
 		if effective := cron.Every(raw).Delay; raw != effective {
-			ui.Field(c, tr("Effective interval"), func() {
-				ui.Text(c, effective.String())
+			ui.Field(tr("Effective interval"), func() {
+				ui.Text(effective.String())
 			})
 		}
 	}
 	if s.zonePrefix != "" {
-		s.renderZone(c, expression)
+		s.renderZone(set)
 	}
 }
 
-func (s sourceScheduleParts) renderCalendar(c *ui.Context, expression *string, spec *cron.SpecSchedule) bool {
+func (s sourceScheduleParts) renderCalendar(set func(string), spec *cron.SpecSchedule, popovers map[string]*ui.Signal[bool]) {
 	all := sourceScheduleWildcard
 	fields := []struct {
 		label    string
@@ -77,42 +78,44 @@ func (s sourceScheduleParts) renderCalendar(c *ui.Context, expression *string, s
 	if expandAlias {
 		tokens = make([]string, len(fields))
 	}
-	changed := false
-	for i, field := range fields {
-		edited := sourceScheduleFieldPicker(c, field.label, &field.selected, field.min, field.max, field.all, field.names)
-		if edited || expandAlias {
-			tokens[i] = "*"
-			if field.selected != field.all {
-				tokens[i] = sourceScheduleList(field.selected, field.max+1)
-			}
+	format := func(fieldIndex int) string {
+		field := fields[fieldIndex]
+		if field.selected == field.all {
+			return "*"
 		}
-		changed = changed || edited
+		return sourceScheduleList(field.selected, field.max+1)
+	}
+	for i := range fields {
+		field := &fields[i]
+		if expandAlias {
+			tokens[i] = format(i)
+		}
+		sourceScheduleFieldPicker(field.label, &field.selected, field.min, field.max, field.all, field.names, popovers, func() {
+			tokens[i] = format(i)
+			s.body = strings.Join(tokens, " ")
+			set(s.expression())
+		})
 	}
 	if spec.Dom != all.Dom && spec.Dow != all.Dow {
-		hint(c, tr("Runs when either the day of month or the weekday matches."))
+		hint(tr("Runs when either the day of month or the weekday matches."))
 	}
-	if changed {
-		s.body = strings.Join(tokens, " ")
-		*expression = s.expression()
-	}
-	s.renderZone(c, expression)
-	return changed
+	s.renderZone(set)
 }
 
-func (s sourceScheduleParts) renderZone(c *ui.Context, expression *string) {
-	ui.Field(c, tr("Time zone"), func() {
-		if ui.TextInput(c, &s.zone).Placeholder(tr("Server time zone")).MaxWidth(220).Changed() {
+func (s sourceScheduleParts) renderZone(set func(string)) {
+	ui.Field(tr("Time zone"), func() {
+		textInput(&s.zone).Placeholder(tr("Server time zone")).Style(style.MaxWidth(220)).OnChange(func() {
 			if strings.TrimSpace(s.zone) == "" {
 				s.zonePrefix = ""
 			} else if s.zonePrefix == "" {
 				s.zonePrefix = "CRON_TZ="
 			}
-			*expression = s.expression()
-		}
+			set(s.expression())
+		})
 	})
 }
 
-func sourceScheduleFieldPicker(c *ui.Context, label string, selected *uint64, min, max int, all uint64, names []string) bool {
+func sourceScheduleFieldPicker(label string, selected *uint64, min, max int, all uint64, names []string, popovers map[string]*ui.Signal[bool], changed func()) {
 	choiceLabel := func(value int) string {
 		if names != nil {
 			return names[value-min]
@@ -136,38 +139,37 @@ func sourceScheduleFieldPicker(c *ui.Context, label string, selected *uint64, mi
 			summary = tr("No values")
 		}
 	}
-	changed := false
 	valueMask := uint64(1)<<(max+1) - 1
-	ui.Field(c, label, func() {
-		button := ui.Button(c, summary+"  ▾").MaxWidth(300)
-		open := ui.Local(button, "open", func() bool { return false })
-		if button.Clicked() {
-			*open = !*open
+	ui.Field(label, func() {
+		button := ui.Button(summary + "  ▾").Style(style.MaxWidth(300))
+		open := popovers[label]
+		if open == nil {
+			open = ui.NewSignal(false)
+			popovers[label] = open
 		}
-		ui.Popover(c, button, open, func() {
-			ui.Column(c).Gap(6).Padding(5).Children(func() {
+		button.OnClick(func() {
+			open.Set(!open.Peek())
+		})
+		ui.Popover(button, open, func(ui.Element) {
+			ui.Column().Style(style.Gap(6), style.Padding(5)).Children(func() {
 				if all != 0 {
 					anyValue := *selected == all
-					if ui.Checkbox(c, &anyValue, tr("Any")).Changed() {
+					checkboxInput(&anyValue, tr("Any")).OnChange(func() {
 						*selected = all
 						if !anyValue {
 							// Keeping all slots explicitly selected allows the
 							// user to deselect individual values.
 							*selected &= valueMask
 						}
-						changed = true
-					}
+						changed()
+					})
 				}
-				ui.Grid(c).Columns(8).Gap(5).Width(394).Children(func() {
+				ui.Box().Style(style.Columns(style.Repeat(8, style.Fr(1))), style.Gap(5), style.Width(394)).Children(func() {
 					for value := min; value <= max; value++ {
-						if sourceScheduleChoice(c, selected, value, choiceLabel(value)) {
-							*selected &= valueMask
-							changed = true
-						}
+						sourceScheduleChoice(selected, value, choiceLabel(value), func() { *selected &= valueMask; changed() })
 					}
 				})
 			})
 		})
 	})
-	return changed
 }

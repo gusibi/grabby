@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -36,18 +37,18 @@ var adminEndpoints = []endpointInfo{
 	{"POST", "/api/ai/settings", "Save AI configuration"},
 }
 
-func (a *App) apiHub(c *ui.Context) ui.Element {
-	return ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(24, 30).Gap(16).Children(func() {
-			a.errorBanner(c)
-			t := c.Theme()
+func (a *App) apiHub() ui.Element {
+	return ui.ScrollView().TrackScroll(a.scrollState("page:api")).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Padding(24, 30), style.Gap(16)).Children(func() {
+			a.errorBanner()
+
 			base := fmt.Sprintf("http://localhost:%d", a.port())
 
 			auth := tr("No token")
 			if a.desktop.TokenEnabled {
 				auth = "Token"
 			}
-			statsBar(c,
+			statsBar(
 				statItem{Value: base, Label: tr("Local API"), Size: 17},
 				statItem{Value: fmt.Sprint(a.port()), Label: tr("Port")},
 				statItem{Value: auth, Label: tr("Auth")},
@@ -55,78 +56,80 @@ func (a *App) apiHub(c *ui.Context) ui.Element {
 			)
 
 			if a.desktop.PortShifted {
-				ui.Row(c).Padding(10, 14).Background(t.Warning.Alpha(0.1)).Radius(10).Children(func() {
-					ui.Text(c, tr("The default port was busy, so Grabby switched to %s.", fmt.Sprint(a.port()))).FontSize(11).TextColor(t.Warning)
+				ui.Row().Style(style.Padding(10, 14), style.Background(style.Palette.Warning.Alpha(0.1)), style.Radius(10)).Children(func() {
+					ui.Text(tr("The default port was busy, so Grabby switched to %s.", fmt.Sprint(a.port()))).Style(style.FontSize(11), style.TextColor(style.Palette.Warning))
 				})
 			}
 
-			a.tokenPanel(c, base)
+			a.tokenPanel(base)
 
-			ui.Text(c, tr("Public endpoints (no token)")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
-			a.endpointTable(c, base, publicEndpoints)
+			ui.Text(tr("Public endpoints (no token)")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3))
+			a.endpointTable(base, publicEndpoints)
 
-			ui.Text(c, tr("Admin endpoints (no token locally, token required remotely)")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
-			a.endpointTable(c, base, adminEndpoints)
+			ui.Text(tr("Admin endpoints (no token locally, token required remotely)")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3))
+			a.endpointTable(base, adminEndpoints)
 
-			a.mcpPanel(c, base)
-			a.quickStart(c, base)
+			a.mcpPanel(base)
+			a.quickStart(base)
 		})
 	})
 }
 
-func (a *App) tokenPanel(c *ui.Context, base string) {
-	t := c.Theme()
-	ui.Column(c).Padding(18, 20).Background(t.Surface).Border(1, t.Border).Radius(14).Gap(12).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "API Token").FontSize(15.5).FontWeight(650).LetterSpacing(-0.2).Grow(1)
+func (a *App) tokenPanel(base string) {
+	ui.Column().Style(style.Padding(18, 20), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(14), style.Gap(12)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Text("API Token").Style(style.FontSize(15.5), style.FontWeight(650), style.LetterSpacing(-0.2), style.Grow(1))
 			external := a.externalDraft
-			if ui.Switch(c, &external).Changed() {
+			switchInput(&external).OnChange(a.action(func() {
 				a.externalDraft = external
-			}
-			ui.Text(c, tr("Allow LAN access")).FontSize(12).TextColor(textSoft(c))
+			}))
+			ui.Text(tr("Allow LAN access")).Style(style.FontSize(12), style.TextColor(textSoft()))
 		})
-		hint(c, tr("Grabby listens on 127.0.0.1 only, and local requests never need the token. To let other devices on your network call it, turn on “Allow LAN access” and set a token; some changes take effect after restarting the app."))
-		ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, "Token").FontSize(11).TextColor(textSoft(c))
+		hint(tr("Grabby listens on 127.0.0.1 only, and local requests never need the token. To let other devices on your network call it, turn on “Allow LAN access” and set a token; some changes take effect after restarting the app."))
+		ui.Row().Style(style.Gap(8), style.Align(style.End)).Children(func() {
+			ui.Column().Style(style.Grow(1), style.Gap(4)).Children(func() {
+				ui.Text("Token").Style(style.FontSize(11), style.TextColor(textSoft()))
 				tok := a.tokenDraft
 				if !a.tokenReveal {
 					tok = maskToken(tok)
 				}
-				ui.TextInput(c, &tok).Font("monospace").ReadOnly(!a.tokenReveal)
+				textInput(&tok).Style(style.Font("monospace")).ReadOnly(!a.tokenReveal)
 				if a.tokenReveal {
 					a.tokenDraft = tok
 				}
 			})
-			if iconButton(c, iconCopy, tr("Copy token")).Clicked() {
+			iconButton(iconCopy, tr("Copy token")).OnClick(a.action(func() {
 				a.copyText(a.tokenDraft)
-			}
+			}))
 			label := tr("Show")
 			if a.tokenReveal {
 				label = tr("Hide")
 			}
-			quietButton(c, label).FontSize(11).OnClick(func() { a.tokenReveal = !a.tokenReveal })
-			quietButton(c, tr("Generate")).FontSize(11).OnClick(func() {
+			quietButton(label).Style(style.FontSize(11)).OnClick(a.action(func() { a.tokenReveal = !a.tokenReveal }))
+			quietButton(tr("Generate")).Style(style.FontSize(11)).OnClick(a.action(func() {
 				a.tokenDraft = randomToken()
 				a.tokenReveal = true
-			})
+			}))
 			if a.tokenDraft != "" {
-				quietButton(c, tr("Clear")).FontSize(11).OnClick(func() {
+				quietButton(tr("Clear")).Style(style.FontSize(11)).OnClick(a.action(func() {
 					a.tokenDraft = ""
 					a.externalDraft = false
 					a.tokenReveal = false
-				})
+				}))
 			}
-			save := primaryButton(c, tr("Save"), a.settingsBusy || (a.externalDraft && a.tokenDraft == ""))
-			if save.Clicked() && !a.settingsBusy {
+			save := primaryButton(tr("Save"), a.settingsBusy || (a.externalDraft && a.tokenDraft == ""))
+			save.OnClick(a.action(func() {
+				if a.settingsBusy {
+					return
+				}
 				a.saveDesktop()
-			}
+			}))
 		})
 		if a.externalDraft && a.tokenDraft == "" {
-			ui.Text(c, tr("Set a token before allowing LAN access.")).FontSize(10.5).TextColor(t.Danger)
+			ui.Text(tr("Set a token before allowing LAN access.")).Style(style.FontSize(10.5), style.TextColor(style.Palette.Danger))
 		}
 		if a.desktop.RestartRequired {
-			ui.Text(c, tr("Settings saved. Restart the app to apply.")).FontSize(10.5).TextColor(t.Warning)
+			ui.Text(tr("Settings saved. Restart the app to apply.")).Style(style.FontSize(10.5), style.TextColor(style.Palette.Warning))
 		}
 	})
 }
@@ -158,7 +161,7 @@ func (a *App) saveDesktop() {
 		if err != nil {
 			return err
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.settingsBusy = false
 			a.desktop = d
 			a.tokenDraft = d.APIToken
@@ -169,49 +172,50 @@ func (a *App) saveDesktop() {
 	})
 }
 
-func (a *App) endpointTable(c *ui.Context, base string, list []endpointInfo) {
-	t := c.Theme()
-	flatPanel(c, func() {
+func (a *App) endpointTable(base string, list []endpointInfo) {
+	flatPanel(func() {
 		for i, ep := range list {
 			if i > 0 {
-				ui.Divider(c)
+				ui.Divider()
 			}
 			ep := ep
-			row := ui.Row(c).Padding(10, 15).Gap(12).AlignItems(ui.Center)
-			hovered := row.Hovered()
+			row := ui.Row().Style(style.Padding(10, 15), style.Gap(12), style.Align(style.Center))
+			hovered := ui.NewSignal(false)
+			row.OnHover(hovered.Set)
 			row.Children(func() {
-				methodColor := textFaint(c)
+				methodColor := textFaint()
 				if ep.Method != "GET" {
-					methodColor = t.Accent
+					methodColor = style.Palette.Accent
 				}
-				ui.Text(c, ep.Method).FontSize(10.5).FontWeight(700).TextColor(methodColor).Width(42).Font("monospace")
-				ui.Text(c, ep.Path).FontSize(11).Font("monospace").Width(260).Shrink(0)
-				ui.Text(c, tr(ep.Desc)).FontSize(11.5).TextColor(textSoft(c)).Grow(1).MaxLines(1)
-				copy := iconButton(c, iconCopy, tr("Copy %s", ep.Path))
-				if !hovered {
-					copy.Opacity(0.45)
-				}
-				if copy.Clicked() {
+				ui.Text(ep.Method).Style(style.FontSize(10.5), style.FontWeight(700), style.TextColor(methodColor), style.Width(42), style.Font("monospace"))
+				ui.Text(ep.Path).Style(style.FontSize(11), style.Font("monospace"), style.Width(260), style.NoShrink(true))
+				ui.Text(tr(ep.Desc)).Style(style.FontSize(11.5), style.TextColor(textSoft()), style.Grow(1), style.MaxLines(1))
+				copy := iconButton(iconCopy, tr("Copy %s", ep.Path))
+				copy.Style(style.Opacity(func() float32 {
+					if hovered.Get() {
+						return 1
+					}
+					return 0.45
+				}))
+				copy.OnClick(a.action(func() {
 					a.copyText(base + ep.Path)
-				}
+				}))
 			})
 		}
 	})
 }
 
-func (a *App) mcpPanel(c *ui.Context, base string) {
-	t := c.Theme()
-	ui.Column(c).Padding(18, 20).Background(t.Surface).Border(1, t.Border).Radius(14).Gap(12).Children(func() {
-		ui.Text(c, tr("MCP access")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
-		hint(c, tr("The same process speaks MCP, so clients like Claude Code and Codex can use Grabby as a browser-automation and library tool."))
-		keyValue(c, "Streamable", base+"/mcp")
-		keyValue(c, "SSE", base+"/mcp/sse")
-		keyValue(c, tr("Auth"), tr("Remote access: Authorization: Bearer <API Token>"))
+func (a *App) mcpPanel(base string) {
+	ui.Column().Style(style.Padding(18, 20), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(14), style.Gap(12)).Children(func() {
+		ui.Text(tr("MCP access")).Style(style.FontSize(15.5), style.FontWeight(650), style.LetterSpacing(-0.2))
+		hint(tr("The same process speaks MCP, so clients like Claude Code and Codex can use Grabby as a browser-automation and library tool."))
+		keyValue("Streamable", base+"/mcp")
+		keyValue("SSE", base+"/mcp/sse")
+		keyValue(tr("Auth"), tr("Remote access: Authorization: Bearer <API Token>"))
 	})
 }
 
-func (a *App) quickStart(c *ui.Context, base string) {
-	t := c.Theme()
+func (a *App) quickStart(base string) {
 	sample := "curl -s " + base + "/open/api/health\n\n" +
 		"curl -s -X POST " + base + "/api/extract \\\n" +
 		"  -H 'Content-Type: application/json' \\\n" +
@@ -223,16 +227,16 @@ func (a *App) quickStart(c *ui.Context, base string) {
 			"  -H 'Content-Type: application/json' \\\n" +
 			"  -d '{\"url\":\"https://example.com/article\"}'"
 	}
-	ui.Column(c).Padding(18, 20).Background(t.Surface).Border(1, t.Border).Radius(14).Gap(12).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("Quick start")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2).Grow(1)
-			quietButton(c, tr("Copy")).FontSize(11).OnClick(func() { a.copyText(sample) })
-			quietButton(c, tr("Open data folder")).FontSize(11).OnClick(func() {
+	ui.Column().Style(style.Padding(18, 20), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(14), style.Gap(12)).Children(func() {
+		ui.Row().Style(style.Align(style.Center)).Children(func() {
+			ui.Text(tr("Quick start")).Style(style.FontSize(15.5), style.FontWeight(650), style.LetterSpacing(-0.2), style.Grow(1))
+			quietButton(tr("Copy")).Style(style.FontSize(11)).OnClick(a.action(func() { a.copyText(sample) }))
+			quietButton(tr("Open data folder")).Style(style.FontSize(11)).OnClick(a.action(func() {
 				if a.desktop.DataDir != "" {
 					_ = openPath(a.desktop.DataDir)
 				}
-			})
+			}))
 		})
-		ui.Text(c, sample).Font("monospace").FontSize(11).Selectable()
+		ui.Text(sample).Style(style.Font("monospace"), style.FontSize(11)).Selectable()
 	})
 }

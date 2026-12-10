@@ -142,8 +142,11 @@ func AssetName(version, goos, goarch string) (string, error) {
 	v := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	switch goos {
 	case "darwin":
-		// The DMG is a universal binary, so Intel and Apple Silicon share it.
-		return fmt.Sprintf("Grabby-%s-macOS-universal.dmg", v), nil
+		arch, err := darwinArch(goarch)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Grabby-%s-macOS-%s.dmg", v, arch), nil
 	case "windows":
 		arch, err := windowsArch(goarch)
 		if err != nil {
@@ -160,6 +163,17 @@ func AssetName(version, goos, goarch string) (string, error) {
 		return fmt.Sprintf("Grabby-%s-Linux-%s.tar.gz", v, arch), nil
 	default:
 		return "", fmt.Errorf("暂不支持在 %s 上自动更新", goos)
+	}
+}
+
+func darwinArch(goarch string) (string, error) {
+	switch goarch {
+	case "amd64":
+		return "amd64", nil
+	case "arm64":
+		return "arm64", nil
+	default:
+		return "", fmt.Errorf("暂不支持 macOS %s", goarch)
 	}
 }
 

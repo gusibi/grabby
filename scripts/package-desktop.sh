@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 打包桌面 App 的发布产物（单文件，已包含 Go 服务端、WebView UI 与 SQLite）。
 #
-#   scripts/package-desktop.sh macos   <version>   # 通用架构 .dmg（需 macOS: lipo/hdiutil/codesign）
+#   scripts/package-desktop.sh macos   <version>   # 按架构拆分的 .dmg（arm64 + amd64；需 macOS: hdiutil/codesign）
 #   scripts/package-desktop.sh windows <version>   # .exe / portable zip / NSIS 安装包（需 go-winres、makensis）
 #   scripts/package-desktop.sh linux   <version>   # 可执行文件 / tar.gz / .deb（需 dpkg-deb）
 #
@@ -41,39 +41,43 @@ build_binary() {
 }
 
 package_macos() {
-  for tool in lipo hdiutil codesign /usr/libexec/PlistBuddy; do
+  for tool in hdiutil codesign /usr/libexec/PlistBuddy; do
     command -v "$tool" >/dev/null 2>&1 || { echo "missing macOS tool: $tool" >&2; exit 1; }
   done
 
-  local universal="$DIST/universal"
-  rm -rf "$universal" "$DIST/$APP_NAME.app" "$DIST/dmg"
-  mkdir -p "$universal"
+  # One DMG per architecture instead of a universal binary: a universal build
+  # carries both slices, so every download is roughly twice the size it needs
+  # to be. ARCH (set by the CI matrix) limits the loop to a single arch.
+  for arch in ${ARCH:-arm64 amd64}; do
+    local work="$DIST/.macos-$arch" stage="$DIST/.dmg-$arch"
+    rm -rf "$work" "$stage"
+    mkdir -p "$work"
 
-  log "building darwin/arm64 and darwin/amd64"
-  build_binary darwin arm64 "$universal/Grabby-arm64" "-s -w"
-  build_binary darwin amd64 "$universal/Grabby-amd64" "-s -w"
-  lipo -create -output "$universal/Grabby" "$universal/Grabby-arm64" "$universal/Grabby-amd64"
+    log "building darwin/$arch"
+    build_binary darwin "$arch" "$work/Grabby" "-s -w"
 
-  log "assembling $APP_NAME.app (universal)"
-  mkdir -p "$DIST/$APP_NAME.app/Contents/MacOS" "$DIST/$APP_NAME.app/Contents/Resources"
-  cp go-server/desktop/Info.plist "$DIST/$APP_NAME.app/Contents/Info.plist"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$DIST/$APP_NAME.app/Contents/Info.plist"
-  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$DIST/$APP_NAME.app/Contents/Info.plist"
-  cp go-server/desktop/assets/AppIcon.icns "$DIST/$APP_NAME.app/Contents/Resources/AppIcon.icns"
-  cp "$universal/Grabby" "$DIST/$APP_NAME.app/Contents/MacOS/Grabby"
-  chmod +x "$DIST/$APP_NAME.app/Contents/MacOS/Grabby"
-  xattr -cr "$DIST/$APP_NAME.app" 2>/dev/null || true
-  codesign --force --deep --sign - "$DIST/$APP_NAME.app"
+    local app="$work/$APP_NAME.app"
+    log "assembling $APP_NAME.app ($arch)"
+    mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+    cp go-server/desktop/Info.plist "$app/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $VERSION" "$app/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $VERSION" "$app/Contents/Info.plist"
+    cp go-server/desktop/assets/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
+    cp "$work/Grabby" "$app/Contents/MacOS/Grabby"
+    chmod +x "$app/Contents/MacOS/Grabby"
+    xattr -cr "$app" 2>/dev/null || true
+    codesign --force --deep --sign - "$app"
 
-  log "creating disk image"
-  mkdir -p "$DIST/dmg"
-  cp -R "$DIST/$APP_NAME.app" "$DIST/dmg/"
-  ln -s /Applications "$DIST/dmg/Applications"
-  local dmg="$DIST/Grabby-${VERSION}-macOS-universal.dmg"
-  rm -f "$dmg"
-  hdiutil create -quiet -volname "Grabby $VERSION" -srcfolder "$DIST/dmg" -ov -format UDZO "$dmg"
-  rm -rf "$DIST/dmg" "$universal"
-  log "done: $dmg"
+    log "creating disk image ($arch)"
+    mkdir -p "$stage"
+    cp -R "$app" "$stage/"
+    ln -s /Applications "$stage/Applications"
+    local dmg="$DIST/Grabby-${VERSION}-macOS-${arch}.dmg"
+    rm -f "$dmg"
+    hdiutil create -quiet -volname "Grabby $VERSION" -srcfolder "$stage" -ov -format UDZO "$dmg"
+    rm -rf "$work" "$stage"
+    log "done: $dmg"
+  done
 }
 
 package_windows() {
@@ -143,7 +147,7 @@ Grabby — 本地优先的浏览器采集 + AI 阅读台
 运行 ./grabby 启动。程序已包含 HTTP / WebSocket / MCP 服务与桌面界面，
 不需要再安装 Go、Node 或单独启动服务端。
 
-系统依赖：GTK 3 与 WebKitGTK 4.1（libwebkit2gtk-4.1-0）。
+系统依赖：GTK 4.14+ 与 WebKitGTK 6.0（libwebkitgtk-6.0-4）。
 EOF
     chmod +x "$stage/grabby"
     tar -czf "$DIST/Grabby-${VERSION}-Linux-${arch}.tar.gz" -C "$DIST" "Grabby-${VERSION}-Linux-${arch}"
@@ -169,7 +173,7 @@ Priority: optional
 Architecture: ${arch}
 Maintainer: Grabby Contributors <noreply@users.noreply.github.com>
 Installed-Size: $(du -sk "$deb/opt" | cut -f1)
-Depends: libgtk-3-0, libwebkit2gtk-4.1-0, libayatana-appindicator3-1
+Depends: libgtk-4-1 (>= 4.14), libwebkitgtk-6.0-4
 Recommends: libnotify4
 Description: Local-first web capture and AI reading desk
  Grabby captures web pages through a real browser and organises them with AI.

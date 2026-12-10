@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -20,7 +21,7 @@ func (a *App) ensurePluginsLoaded() {
 		if err != nil {
 			return
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.plugins = resp.Plugins
 			a.pluginsDir = resp.PluginsDir
 			a.pluginSampleCode = resp.SampleTemplate
@@ -31,11 +32,11 @@ func (a *App) ensurePluginsLoaded() {
 func (a *App) refreshPluginsAndProviders() {
 	resp, err := a.client.reloadPlugins()
 	if err != nil {
-		a.win.Update(func() { a.notifyErr(err.Error()) })
+		a.post(func() { a.notifyErr(err.Error()) })
 		return
 	}
 	provs, _ := a.client.sourceProviders()
-	a.win.Update(func() {
+	a.post(func() {
 		a.plugins = resp.Plugins
 		a.pluginsDir = resp.PluginsDir
 		if provs != nil {
@@ -68,7 +69,7 @@ func (a *App) pickInstallPluginFiles() {
 		installed++
 	}
 	a.refreshPluginsAndProviders()
-	a.win.Update(func() {
+	a.post(func() {
 		if lastErr != nil && installed == 0 {
 			a.notifyErr(lastErr.Error())
 			return
@@ -86,38 +87,37 @@ func (a *App) pickInstallPluginFiles() {
 	})
 }
 
-func (a *App) pluginsSettingsTab(c *ui.Context) {
+func (a *App) pluginsSettingsTab() {
 	a.ensurePluginsLoaded()
-	t := c.Theme()
 
-	a.settingsSection(c, tr("Data Source Plugins"), tr("Select a .js plugin file to install, drop files into the plugins folder, or write one directly. Enabled plugins automatically appear in the RSS Feeds type list."), func() {
+	a.settingsSection(tr("Data Source Plugins"), tr("Select a .js plugin file to install, drop files into the plugins folder, or write one directly. Enabled plugins automatically appear in the RSS Feeds type list."), func() {
 		if a.pluginsDir != "" {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, tr("Plugins folder")).FontSize(12).TextColor(textSoft(c))
-				ui.Text(c, a.pluginsDir).FontSize(11.5).Font("monospace").TextColor(textFaint(c)).Grow(1).MaxLines(1)
-				if quietButton(c, tr("Open folder")).FontSize(11).Clicked() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				ui.Text(tr("Plugins folder")).Style(s.FontSize(12), s.TextColor(textSoft()))
+				ui.Text(a.pluginsDir).Style(s.FontSize(11.5), s.Font("monospace"), s.TextColor(textFaint()), s.Grow(1), s.MaxLines(1))
+				quietButton(tr("Open folder")).Style(s.FontSize(11)).OnClick(a.action(func() {
 					_ = openExternal(a.pluginsDir)
-				}
+				}))
 			})
 		}
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if primaryButton(c, tr("Install from file"), false).Clicked() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			primaryButton(tr("Install from file"), false).OnClick(a.action(func() {
 				go a.pickInstallPluginFiles()
-			}
-			if quietButton(c, tr("New JS plugin")).Clicked() {
+			}))
+			quietButton(tr("New JS plugin")).OnClick(a.action(func() {
 				a.pluginDraftFile = "my_source.js"
 				a.pluginDraftCode = a.pluginSampleCode
 				a.pluginEditorOpen = true
-			}
-			if quietButton(c, tr("Rescan folder")).Clicked() {
+			}))
+			quietButton(tr("Rescan folder")).OnClick(a.action(func() {
 				a.runAsync(tr("Plugins reloaded"), func() error {
 					a.refreshPluginsAndProviders()
 					return nil
 				})
-			}
+			}))
 			if len(a.plugins) == 0 && a.pluginSampleCode != "" {
-				if quietButton(c, tr("Install sample plugin")).Clicked() {
+				quietButton(tr("Install sample plugin")).OnClick(a.action(func() {
 					code := a.pluginSampleCode
 					a.runAsync(tr("Sample plugin installed"), func() error {
 						if _, err := a.client.installPlugin("v2ex_hot.js", code, true); err != nil {
@@ -126,29 +126,29 @@ func (a *App) pluginsSettingsTab(c *ui.Context) {
 						a.refreshPluginsAndProviders()
 						return nil
 					})
-				}
+				}))
 			}
 		})
 
 		if len(a.plugins) == 0 {
-			hint(c, tr("No JS plugins installed yet. Click “New JS plugin” or “Install sample plugin” to try it out."))
+			hint(tr("No JS plugins installed yet. Click “New JS plugin” or “Install sample plugin” to try it out."))
 		} else {
-			flatPanel(c, func() {
+			flatPanel(func() {
 				for i, p := range a.plugins {
 					pl := p
 					if i > 0 {
-						ui.Divider(c)
+						ui.Divider()
 					}
-					ui.Column(c).Padding(12, 16).Gap(6).Children(func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Text(c, orDefault(pl.Manifest.Name, pl.FileName)).FontSize(13.5).FontWeight(650).Grow(1).MaxLines(1)
-							softChip(c, pl.Type)
+					ui.Column().Style(s.Padding(12, 16), s.Gap(6)).Children(func() {
+						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+							ui.Text(orDefault(pl.Manifest.Name, pl.FileName)).Style(s.FontSize(13.5), s.FontWeight(650), s.Grow(1), s.MaxLines(1))
+							softChip(pl.Type)
 							if pl.Manifest.Version != "" {
-								softChip(c, "v"+pl.Manifest.Version)
+								softChip("v" + pl.Manifest.Version)
 							}
 							if pl.LoadError == "" {
 								on := pl.Enabled
-								if ui.Switch(c, &on).Changed() {
+								switchInput(&on).OnChange(a.action(func() {
 									target := on
 									a.runAsync(tr("Plugin updated"), func() error {
 										if _, err := a.client.togglePlugin(pl.Type, target); err != nil {
@@ -157,22 +157,22 @@ func (a *App) pluginsSettingsTab(c *ui.Context) {
 										a.refreshPluginsAndProviders()
 										return nil
 									})
-								}
+								}))
 							}
 						})
 						if pl.Manifest.Description != "" {
-							ui.Text(c, pl.Manifest.Description).FontSize(12).TextColor(textSoft(c)).MaxLines(2)
+							ui.Text(pl.Manifest.Description).Style(s.FontSize(12), s.TextColor(textSoft()), s.MaxLines(2))
 						}
 						if pl.LoadError != "" {
-							ui.Text(c, pl.LoadError).FontSize(11.5).TextColor(t.Danger).MaxLines(2)
+							ui.Text(pl.LoadError).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger), s.MaxLines(2))
 						}
-						ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 							for _, perm := range pl.Manifest.Permissions {
-								accentChip(c, perm)
+								accentChip(perm)
 							}
-							ui.Spacer(c).Grow(1)
+							ui.Spacer().Style(s.Grow(1))
 							if pl.LoadError == "" {
-								if quietButton(c, tr("Test run")).FontSize(11).Clicked() {
+								quietButton(tr("Test run")).Style(s.FontSize(11)).OnClick(a.action(func() {
 									a.pluginDryRunTarget = pl.Type
 									a.pluginDryRunResult = nil
 									a.runAsync(tr("Dry run finished"), func() error {
@@ -180,14 +180,14 @@ func (a *App) pluginsSettingsTab(c *ui.Context) {
 										if err != nil {
 											return err
 										}
-										a.win.Update(func() {
+										a.post(func() {
 											a.pluginDryRunResult = &res
 										})
 										return nil
 									})
-								}
+								}))
 							}
-							if quietButton(c, tr("Delete")).FontSize(11).TextColor(t.Danger).Clicked() {
+							quietButton(tr("Delete")).Style(s.FontSize(11), s.TextColor(s.Palette.Danger)).OnClick(a.action(func() {
 								a.runAsync(tr("Plugin deleted"), func() error {
 									if err := a.client.deletePlugin(pl.Type); err != nil {
 										return err
@@ -195,7 +195,7 @@ func (a *App) pluginsSettingsTab(c *ui.Context) {
 									a.refreshPluginsAndProviders()
 									return nil
 								})
-							}
+							}))
 						})
 					})
 				}
@@ -204,27 +204,27 @@ func (a *App) pluginsSettingsTab(c *ui.Context) {
 
 		if a.pluginDryRunResult != nil {
 			res := a.pluginDryRunResult
-			cardSurface(c, 12).Children(func() {
-				ui.Column(c).Padding(14, 16).Gap(8).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, fmt.Sprintf(tr("Test result · %s (%d ms)"), a.pluginDryRunTarget, res.DurationMs)).FontSize(13).FontWeight(650).Grow(1)
-						if quietButton(c, tr("Close")).FontSize(11).Clicked() {
+			cardSurface(12).Children(func() {
+				ui.Column().Style(s.Padding(14, 16), s.Gap(8)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Textf(tr("Test result · %s (%d ms)"), a.pluginDryRunTarget, res.DurationMs).Style(s.FontSize(13), s.FontWeight(650), s.Grow(1))
+						quietButton(tr("Close")).Style(s.FontSize(11)).OnClick(a.action(func() {
 							a.pluginDryRunResult = nil
-						}
+						}))
 					})
 					if res.Error != "" {
-						ui.Text(c, res.Error).FontSize(12).TextColor(t.Danger)
+						ui.Text(res.Error).Style(s.FontSize(12), s.TextColor(s.Palette.Danger))
 					} else {
-						ui.Text(c, fmt.Sprintf(tr("Returned %d items"), len(res.Items))).FontSize(12).TextColor(textSoft(c))
+						ui.Textf(tr("Returned %d items"), len(res.Items)).Style(s.FontSize(12), s.TextColor(textSoft()))
 						for i, it := range res.Items {
 							if i >= 3 {
 								break
 							}
-							ui.Text(c, fmt.Sprintf("%d. %s — %s", i+1, it.Title, it.URL)).FontSize(11.5).MaxLines(1)
+							ui.Textf("%d. %s — %s", i+1, it.Title, it.URL).Style(s.FontSize(11.5), s.MaxLines(1))
 						}
 					}
 					if len(res.Logs) > 0 {
-						ui.Text(c, strings.Join(res.Logs, "\n")).FontSize(11).Font("monospace").TextColor(textFaint(c))
+						ui.Text(strings.Join(res.Logs, "\n")).Style(s.FontSize(11), s.Font("monospace"), s.TextColor(textFaint()))
 					}
 				})
 			})
@@ -232,25 +232,25 @@ func (a *App) pluginsSettingsTab(c *ui.Context) {
 	})
 }
 
-func (a *App) pluginEditorDialog(c *ui.Context) {
+func (a *App) pluginEditorDialog() {
 	if !a.pluginEditorOpen {
 		return
 	}
-	ui.Modal(c, &a.pluginEditorOpen, func() {
-		ui.Column(c).MinWidth(580).MaxWidth(680).Padding(6).Gap(12).Children(func() {
-			ui.Text(c, tr("Install JS Plugin")).FontSize(18).FontWeight(700)
-			hint(c, tr("Export manifest and fetch(ctx). Once saved, the new source type is immediately available under RSS Feeds."))
-			ui.Field(c, tr("File name"), func() {
-				ui.TextInput(c, &a.pluginDraftFile).Placeholder("my_source.js").Font("monospace").MaxWidth(260)
+	a.modal(&a.pluginEditorOpen, func() {
+		ui.Column().Style(s.MinWidth(580), s.MaxWidth(680), s.Padding(6), s.Gap(12)).Children(func() {
+			ui.Text(tr("Install JS Plugin")).Style(s.FontSize(18), s.FontWeight(700))
+			hint(tr("Export manifest and fetch(ctx). Once saved, the new source type is immediately available under RSS Feeds."))
+			ui.Field(tr("File name"), func() {
+				textInput(&a.pluginDraftFile).Placeholder("my_source.js").Style(s.Font("monospace"), s.MaxWidth(260))
 			})
-			ui.Field(c, tr("JavaScript code"), func() {
-				ui.TextArea(c, &a.pluginDraftCode).Height(320).Font("monospace").MaxWidth(640)
+			ui.Field(tr("JavaScript code"), func() {
+				textArea(&a.pluginDraftCode).Style(s.Height(320), s.Font("monospace"), s.MaxWidth(640))
 			})
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if quietButton(c, tr("Cancel")).Clicked() {
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				quietButton(tr("Cancel")).OnClick(a.action(func() {
 					a.pluginEditorOpen = false
-				}
-				if primaryButton(c, tr("Install & Enable"), false).Clicked() {
+				}))
+				primaryButton(tr("Install & Enable"), false).OnClick(a.action(func() {
 					file := strings.TrimSpace(a.pluginDraftFile)
 					code := a.pluginDraftCode
 					if strings.TrimSpace(code) == "" {
@@ -265,7 +265,7 @@ func (a *App) pluginEditorDialog(c *ui.Context) {
 						a.refreshPluginsAndProviders()
 						return nil
 					})
-				}
+				}))
 			})
 		})
 	})

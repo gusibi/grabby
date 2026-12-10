@@ -4,7 +4,7 @@ go 1.27.3
 
 require (
 	github.com/PuerkitoBio/goquery v1.8.0
-	github.com/egoist/mygo v0.8.3
+	github.com/egoist/mygo v1.0.0-beta.7
 	github.com/firebase/genkit/go v1.8.0
 	github.com/glebarez/go-sqlite v1.21.2
 	github.com/glebarez/sqlite v1.11.0

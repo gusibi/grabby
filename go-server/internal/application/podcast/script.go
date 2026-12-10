@@ -57,6 +57,13 @@ func ParseReportContent(content string) *ParsedReport {
 	if len(parsed.Sections) == 0 {
 		return nil
 	}
+	for _, section := range parsed.Sections {
+		for i := range section.Items {
+			item := &section.Items[i]
+			item.Summary = domainai.StripDigestPersonalization(item.Summary)
+			item.Comment = domainai.StripDigestPersonalization(item.Comment)
+		}
+	}
 	return &parsed
 }
 
@@ -144,7 +151,7 @@ func BuildScriptWithTemplate(report domainai.AIDailyReport, customTemplate strin
 func buildNewsBody(report domainai.AIDailyReport) string {
 	parsed := ParseReportContent(report.Content)
 	if parsed == nil {
-		return cleanMarkdownForSpeech(report.Content)
+		return cleanMarkdownForSpeech(domainai.StripDigestPersonalization(report.Content))
 	}
 
 	var b strings.Builder
@@ -234,7 +241,7 @@ func formatSpokenDateTime(report domainai.AIDailyReport) (dateStr, timeStr, week
 func BuildEpisodeSummary(report domainai.AIDailyReport) string {
 	parsed := ParseReportContent(report.Content)
 	if parsed == nil {
-		plain := cleanMarkdownForSpeech(report.Content)
+		plain := cleanMarkdownForSpeech(domainai.StripDigestPersonalization(report.Content))
 		runes := []rune(plain)
 		if len(runes) > 160 {
 			return string(runes[:160]) + "…"
@@ -268,7 +275,7 @@ func BuildEpisodeSummary(report domainai.AIDailyReport) string {
 func RenderMarkdown(report domainai.AIDailyReport) string {
 	parsed := ParseReportContent(report.Content)
 	if parsed == nil {
-		return report.Content
+		return domainai.StripDigestPersonalization(report.Content)
 	}
 	var b strings.Builder
 	title := parsed.Title

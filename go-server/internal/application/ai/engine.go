@@ -878,6 +878,14 @@ func (e *AIEngine) CompleteForPlugin(ctx context.Context, prompt string, jsonSch
 // buildPersonalizationContext compiles the user's interest profile and recent
 // feedback into a concise editorial brief injected into analysis & daily prompts.
 func (e *AIEngine) buildPersonalizationContext() string {
+	signals := e.personalizationSignals()
+	if signals == "" {
+		return ""
+	}
+	return "【读者个人兴趣画像与偏好（请据此额外输出 relevance_score 1-10 整数，并在 comment 中说明与读者的关系）】：\n" + signals
+}
+
+func (e *AIEngine) personalizationSignals() string {
 	if e.db == nil {
 		return ""
 	}
@@ -920,8 +928,5 @@ func (e *AIEngine) buildPersonalizationContext() string {
 		lines = append(lines, "- 近期用户踩/不感兴趣的内容："+strings.Join(disliked, "；"))
 	}
 
-	if len(lines) == 0 {
-		return ""
-	}
-	return "【读者个人兴趣画像与偏好（请据此额外输出 relevance_score 1-10 整数，并在 comment 中说明与读者的关系）】：\n" + strings.Join(lines, "\n")
+	return strings.Join(lines, "\n")
 }

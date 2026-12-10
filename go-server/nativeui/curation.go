@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	appcur "go-server/internal/application/curation"
@@ -13,46 +14,44 @@ import (
 
 // --- Sidebar Custom Channels ---
 
-func (a *App) sidebarChannels(c *ui.Context) {
+func (a *App) sidebarChannels() {
 	if len(a.customFeeds) == 0 {
 		return
 	}
-	t := c.Theme()
-	a.navSection(c, tr("Channels"), func() {
+
+	a.navSection(tr("Channels"), func() {
 		for _, cf := range a.customFeeds {
 			feed := cf
 			active := a.view == "library" && a.activeCustomFeedID == feed.ID
-			row := ui.Row(c).AlignItems(ui.Center).Gap(4).Radius(8).Padding(5, 8)
+			row := ui.Row().Style(style.Align(style.Center), style.Gap(4), style.Radius(8), style.Padding(5, 8))
 			if active {
-				row.Background(t.Accent.Alpha(0.14))
-			} else if row.Hovered() {
-				row.Background(t.SurfaceHover)
+				row.Style(style.Background(style.Palette.Accent.Alpha(0.14)))
+			} else {
+				row.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 			}
 			row.Children(func() {
-				btn := ui.ButtonBase(c).Grow(1).MinWidth(0).Padding(0).Cursor(ui.CursorPointer).Children(func() {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconRSS).Size(13, 13).TextColor(t.Accent)
-						txt := ui.Text(c, feed.Name).FontSize(12.5).MaxLines(1).Grow(1)
+				btn := ui.ButtonBase().Style(style.Grow(1), style.MinWidth(0), style.Padding(0), style.Cursor(style.CursorPointer)).Children(func() {
+					ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+						ui.Icon(iconRSS).Style(style.Width(13), style.Height(13), style.TextColor(style.Palette.Accent))
+						txt := ui.Text(feed.Name).Style(style.FontSize(12.5), style.MaxLines(1), style.Grow(1))
 						if active {
-							txt.FontWeight(650).TextColor(t.Accent)
+							txt.Style(style.FontWeight(650)).Style(style.TextColor(style.Palette.Accent))
 						} else {
-							txt.FontWeight(500).TextColor(t.Text)
+							txt.Style(style.FontWeight(500)).Style(style.TextColor(style.Palette.Text))
 						}
 					})
 				})
-				if btn.Clicked() {
+				btn.OnClick(a.action(func() {
 					a.openCustomFeed(feed)
-				}
-				if row.Hovered() {
-					del := ui.ButtonBase(c).Padding(1, 5).Radius(5).TextColor(textFaint(c)).Cursor(ui.CursorPointer).Children(func() {
-						ui.Text(c, "×").FontSize(12).FontWeight(600)
+				}))
+				{
+					del := ui.ButtonBase().Style(style.Padding(1, 5), style.Radius(5), style.TextColor(textFaint()), style.Cursor(style.CursorPointer)).Children(func() {
+						ui.Text("×").Style(style.FontSize(12), style.FontWeight(600))
 					})
-					if del.Hovered() {
-						del.TextColor(t.Danger)
-					}
-					if del.Clicked() {
+					del.Style(style.Hover(style.TextColor(style.Palette.Danger)))
+					del.OnClick(a.action(func() {
 						a.deleteCustomFeed(feed.ID)
-					}
+					}))
 				}
 			})
 		}
@@ -83,7 +82,7 @@ func (a *App) openCustomFeed(feed CustomFeed) {
 		f.Since = ""
 	}
 	a.clusterStories = feed.Filter.Cluster
-	a.selectedItemIdx = 0
+	a.selectedItemID = 0
 	a.navigate("library")
 	a.reloadItems("library")
 }
@@ -94,22 +93,22 @@ func (a *App) openSaveFeedDialog(fromView string) {
 	a.saveFeedDialogOpen = true
 }
 
-func (a *App) saveFeedDialog(c *ui.Context) {
+func (a *App) saveFeedDialog() {
 	if !a.saveFeedDialogOpen {
 		return
 	}
-	ui.Modal(c, &a.saveFeedDialogOpen, func() {
-		ui.Column(c).MinWidth(400).MaxWidth(440).Padding(6).Gap(14).Children(func() {
-			ui.Text(c, tr("Save as channel")).FontSize(18).FontWeight(700)
-			hint(c, tr("Pin the current filters to the sidebar as a one-click custom feed."))
-			ui.Field(c, tr("Channel name"), func() {
-				ui.TextInput(c, &a.saveFeedName).AutoFocus().Placeholder(tr("e.g. AI Agents / Must-Reads")).MaxWidth(360)
+	a.modal(&a.saveFeedDialogOpen, func() {
+		ui.Column().Style(style.MinWidth(400), style.MaxWidth(440), style.Padding(6), style.Gap(14)).Children(func() {
+			ui.Text(tr("Save as channel")).Style(style.FontSize(18), style.FontWeight(700))
+			hint(tr("Pin the current filters to the sidebar as a one-click custom feed."))
+			ui.Field(tr("Channel name"), func() {
+				textInput(&a.saveFeedName).Placeholder(tr("e.g. AI Agents / Must-Reads")).AutoFocus().Style(style.MaxWidth(360))
 			})
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if quietButton(c, tr("Cancel")).Clicked() {
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				quietButton(tr("Cancel")).OnClick(a.action(func() {
 					a.saveFeedDialogOpen = false
-				}
-				if primaryButton(c, tr("Save"), false).Clicked() {
+				}))
+				primaryButton(tr("Save"), false).OnClick(a.action(func() {
 					name := strings.TrimSpace(a.saveFeedName)
 					if name == "" {
 						a.notifyErr(tr("A name is required"))
@@ -144,13 +143,13 @@ func (a *App) saveFeedDialog(c *ui.Context) {
 							return err
 						}
 						feeds, _ := a.client.listCustomFeeds()
-						a.win.Update(func() {
+						a.post(func() {
 							a.customFeeds = feeds
 							a.activeCustomFeedID = cf.ID
 						})
 						return nil
 					})
-				}
+				}))
 			})
 		})
 	})
@@ -162,7 +161,7 @@ func (a *App) deleteCustomFeed(id string) {
 			return err
 		}
 		feeds, _ := a.client.listCustomFeeds()
-		a.win.Update(func() {
+		a.post(func() {
 			a.customFeeds = feeds
 			if a.activeCustomFeedID == id {
 				a.activeCustomFeedID = ""
@@ -174,46 +173,47 @@ func (a *App) deleteCustomFeed(id string) {
 
 // --- Read Later View ---
 
-func (a *App) readLaterView(c *ui.Context) ui.Element {
-	return ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(24, 30).Gap(16).Children(func() {
-			a.errorBanner(c)
+func (a *App) readLaterView() ui.Element {
+	return ui.ScrollView().TrackScroll(a.scrollState("page:readlater")).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Padding(24, 30), style.Gap(16)).Children(func() {
+			a.errorBanner()
 			items := a.readLaterItems
-			ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {
-				ui.Column(c).Gap(3).Grow(1).Children(func() {
-					ui.Text(c, tr("Read Later")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
+			ui.Row().Style(style.Gap(10), style.Align(style.End)).Children(func() {
+				ui.Column().Style(style.Gap(3), style.Grow(1)).Children(func() {
+					ui.Text(tr("Read Later")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3))
 					count := a.stats.ReadLaterCount
 					if count == 0 && !a.statsRefresh.loaded {
 						count = len(items)
 					}
-					ui.Text(c, fmt.Sprintf(trn(count, "%s item saved", "%s items saved"), formatCount(count))).FontSize(11.5).TextColor(textSoft(c))
+					ui.Textf(trn(count, "%s item saved", "%s items saved"), formatCount(count)).Style(style.FontSize(11.5), style.TextColor(textSoft()))
 				})
-				if quietButton(c, tr("Refresh")).Clicked() {
+				quietButton(tr("Refresh")).OnClick(a.action(func() {
 					a.reloadView("readlater")
-				}
+				}))
 			})
 			if len(items) == 0 {
-				emptyState(c, tr("Nothing in Read Later"), tr("Press L or click “Later” on any card to queue articles for deep reading."))
+				emptyState(tr("Nothing in Read Later"), tr("Press L or click “Later” on any card to queue articles for deep reading."))
 				return
 			}
-			a.feedPanel(c, items)
-			a.loadMoreRow(c, "readlater")
+			a.feedPanel(items)
+			a.loadMoreRow("readlater")
 		})
 	})
 }
 
 // --- Unhealthy Sources Alert Banner ---
 
-func (a *App) unhealthySourcesBanner(c *ui.Context) {
+func (a *App) unhealthySourcesBanner() {
 	if len(a.unhealthySources) == 0 {
 		return
 	}
-	t := c.Theme()
-	ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Radius(12).
-		Background(t.Danger.Alpha(0.08)).Border(1, t.Danger.Alpha(0.28)).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
+
+	ui.Row().Style(style.Padding(12, 16), style.Gap(12), style.Align(style.Center), style.Radius(12), style.Background(style.Palette.
+		Danger.Alpha(0.08)), style.BorderWidth(1), style.BorderColor(style.Palette.
+		Danger.Alpha(0.28))).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
 			title := fmt.Sprintf(trn(len(a.unhealthySources), "%d source needs attention", "%d sources need attention"), len(a.unhealthySources))
-			ui.Text(c, title).FontSize(13).FontWeight(650).TextColor(t.Danger)
+			ui.Text(title).Style(style.FontSize(13), style.FontWeight(650), style.TextColor(style.Palette.Danger))
 			names := make([]string, 0, len(a.unhealthySources))
 			for i, s := range a.unhealthySources {
 				if i >= 3 {
@@ -226,19 +226,21 @@ func (a *App) unhealthySourcesBanner(c *ui.Context) {
 				}
 				names = append(names, fmt.Sprintf("%s (%s)", s.Name, reason))
 			}
-			ui.Text(c, strings.Join(names, " · ")).FontSize(11.5).TextColor(textSoft(c)).MaxLines(2)
+			ui.Text(strings.Join(names, " · ")).Style(style.FontSize(11.5), style.TextColor(textSoft()), style.MaxLines(2))
 		})
-		if len(a.unhealthySources) == 1 && quietButton(c, tr("Retry")).FontSize(11.5).Clicked() {
-			first := a.unhealthySources[0]
-			a.runAsync(tr("Retrying source"), func() error {
-				err := a.client.runSource(first.ID)
-				a.win.Update(a.refreshAfterFetch)
-				return err
-			})
+		if len(a.unhealthySources) == 1 {
+			quietButton(tr("Retry")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
+				first := a.unhealthySources[0]
+				a.runAsync(tr("Retrying source"), func() error {
+					err := a.client.runSource(first.ID)
+					a.post(a.refreshAfterFetch)
+					return err
+				})
+			}))
 		}
-		if quietButton(c, tr("View affected sources")).FontSize(11.5).Clicked() {
+		quietButton(tr("View affected sources")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
 			a.viewAffectedSources()
-		}
+		}))
 	})
 }
 
@@ -259,7 +261,7 @@ func (a *App) setItemReadStatus(it Item, status int, message string) {
 		if err := a.client.markReadStatus(it.ID, status); err != nil {
 			return err
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.patchItemStatus(it.ID, status)
 			if status == 2 {
 				for _, saved := range a.readLaterItems {
@@ -311,7 +313,7 @@ func (a *App) submitItemFeedback(it Item, action string) {
 			return err
 		}
 		if action == "dislike" {
-			a.win.Update(func() {
+			a.post(func() {
 				a.removeItemLocally(it.ID)
 			})
 		}
@@ -348,10 +350,10 @@ func (a *App) markAllRead(view string) {
 		since = startOfToday()
 	}
 	a.runAsync(tr("Marked remaining items as read"), func() error {
-		if _, err := a.client.markReadBatch(f.SourceID, f.SourceCategory, since); err != nil {
+		if _, err := a.client.markReadBatch(f, since); err != nil {
 			return err
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.refreshContentAfterWrite()
 			if a.view == view {
 				a.reloadItems(view)
@@ -361,52 +363,37 @@ func (a *App) markAllRead(view string) {
 	})
 }
 
-func (a *App) itemQuickActions(c *ui.Context, it Item) bool {
-	t := c.Theme()
-	clicked := false
-	ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-		laterLabel := tr("Later")
+func (a *App) itemQuickActions(it Item) {
+	ui.Row().Style(style.Gap(2), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		laterLabel, laterColor := tr("Later"), textFaint()
 		if it.ReadStatus == 2 {
-			laterLabel = tr("Remove later")
+			laterLabel, laterColor = tr("Remove later"), style.Palette.Accent
 		}
-		laterBtn := ui.ButtonBase(c).Padding(2, 6).Radius(6).Cursor(ui.CursorPointer).Children(func() {
-			col := textFaint(c)
-			if it.ReadStatus == 2 {
-				col = t.Accent
-			}
-			ui.Text(c, laterLabel).FontSize(10.5).FontWeight(550).TextColor(col)
-		})
-		if laterBtn.Hovered() {
-			laterBtn.Background(t.SurfaceHover)
-		}
-		if laterBtn.Clicked() {
-			clicked = true
+		itemActionButton(iconReadLater, laterLabel, laterColor).OnClick(a.action(func() {
 			a.toggleReadLater(it)
-		}
-
-		likeBtn := ui.ButtonBase(c).Padding(2, 5).Radius(6).Cursor(ui.CursorPointer).Children(func() {
-			ui.Text(c, "👍").FontSize(10.5)
-		})
-		if likeBtn.Hovered() {
-			likeBtn.Background(t.SurfaceHover)
-		}
-		if likeBtn.Clicked() {
-			clicked = true
+		}))
+		itemActionButton(iconThumbUp, tr("Like"), textFaint()).OnClick(a.action(func() {
 			a.submitItemFeedback(it, "like")
-		}
-
-		dislikeBtn := ui.ButtonBase(c).Padding(2, 5).Radius(6).Cursor(ui.CursorPointer).Children(func() {
-			ui.Text(c, "👎").FontSize(10.5)
-		})
-		if dislikeBtn.Hovered() {
-			dislikeBtn.Background(t.SurfaceHover)
-		}
-		if dislikeBtn.Clicked() {
-			clicked = true
+		}))
+		itemActionButton(iconThumbDown, tr("Dislike"), textFaint()).OnClick(a.action(func() {
 			a.submitItemFeedback(it, "dislike")
+		}))
+		starLabel, starColor := tr("Star"), textFaint()
+		if it.Starred == 1 {
+			starLabel, starColor = tr("Unstar"), style.Hex("#e5a83b")
 		}
+		itemActionButton(starIcon(it.Starred == 1), starLabel, starColor).OnClick(a.action(func() {
+			a.toggleStar(it)
+		}))
 	})
-	return clicked
+}
+
+func itemActionButton(icon *ui.SVG, label string, color style.Color) ui.Element {
+	return ui.ButtonBase().Label(label).Tooltip(label).
+		Style(style.Width(24), style.Height(24), style.Padding(0), style.NoShrink(true),
+			style.Align(style.Center), style.Justify(style.Center), style.Radius(6),
+			style.TextColor(color), style.Hover(style.Background(style.Palette.SurfaceHover))).
+		Children(func() { ui.Icon(icon).Style(style.Width(14), style.Height(14)) })
 }
 
 // --- Cross-Source Story Clustering ---
@@ -464,7 +451,7 @@ func (a *App) ensureCurationLoaded() {
 	go func() {
 		profile, _ := a.client.getInterestProfile()
 		rules, _ := a.client.listCurationRules()
-		a.win.Update(func() {
+		a.post(func() {
 			a.interestFocus = strings.Join(profile.FocusTopics, ", ")
 			a.interestTracking = strings.Join(profile.TrackingEvents, ", ")
 			a.interestMuted = strings.Join(profile.MutedTopics, ", ")
@@ -487,26 +474,26 @@ func splitCommaTopics(raw string) []string {
 	return out
 }
 
-func (a *App) interestsSettingsTab(c *ui.Context) {
+func (a *App) interestsSettingsTab() {
 	a.ensureCurationLoaded()
 
-	a.settingsSection(c, tr("Personal Interest Profile"), tr("Guides AI relevance scoring and daily digest selection so Grabby acts like your personal editor."), func() {
-		ui.Form(c, func() {
-			ui.Field(c, tr("Focus topics"), func() {
-				ui.TextInput(c, &a.interestFocus).Placeholder(tr("e.g. AI Agents, Go, Indie Hacking")).MaxWidth(520)
+	a.settingsSection(tr("Personal Interest Profile"), tr("Guides AI relevance scoring and daily digest selection so Grabby acts like your personal editor."), func() {
+		ui.Form(func() {
+			ui.Field(tr("Focus topics"), func() {
+				textInput(&a.interestFocus).Placeholder(tr("e.g. AI Agents, Go, Indie Hacking")).Style(style.MaxWidth(520))
 			})
-			ui.Field(c, tr("Tracking events"), func() {
-				ui.TextInput(c, &a.interestTracking).Placeholder(tr("e.g. Claude 4.5, WWDC, Q4 Earnings")).MaxWidth(520)
+			ui.Field(tr("Tracking events"), func() {
+				textInput(&a.interestTracking).Placeholder(tr("e.g. Claude 4.5, WWDC, Q4 Earnings")).Style(style.MaxWidth(520))
 			})
-			ui.Field(c, tr("Muted topics"), func() {
-				ui.TextInput(c, &a.interestMuted).Placeholder(tr("e.g. Crypto scams, Celebrity gossip")).MaxWidth(520)
+			ui.Field(tr("Muted topics"), func() {
+				textInput(&a.interestMuted).Placeholder(tr("e.g. Crypto scams, Celebrity gossip")).Style(style.MaxWidth(520))
 			})
-			ui.Field(c, tr("Editorial preference"), func() {
-				ui.TextArea(c, &a.interestPref).Height(72).Placeholder(tr("e.g. Prefer primary sources, benchmarks, and technical deep dives over PR announcements.")).MaxWidth(520)
+			ui.Field(tr("Editorial preference"), func() {
+				textArea(&a.interestPref).Placeholder(tr("e.g. Prefer primary sources, benchmarks, and technical deep dives over PR announcements.")).Style(style.Height(72), style.MaxWidth(520))
 			})
 		})
-		ui.Row(c).Gap(8).Children(func() {
-			if primaryButton(c, tr("Save profile"), false).Clicked() {
+		ui.Row().Style(style.Gap(8)).Children(func() {
+			primaryButton(tr("Save profile"), false).OnClick(a.action(func() {
 				profile := UserInterestProfile{
 					FocusTopics:     splitCommaTopics(a.interestFocus),
 					TrackingEvents:  splitCommaTopics(a.interestTracking),
@@ -516,11 +503,11 @@ func (a *App) interestsSettingsTab(c *ui.Context) {
 				a.runAsync(tr("Interest profile saved"), func() error {
 					return a.client.saveInterestProfile(profile)
 				})
-			}
+			}))
 		})
 	})
 
-	a.settingsSection(c, tr("Curation Rules"), tr("Deterministic rules evaluated before AI: mute noisy keywords to save tokens, or mark VIP sources as must-read."), func() {
+	a.settingsSection(tr("Curation Rules"), tr("Deterministic rules evaluated before AI: mute noisy keywords to save tokens, or mark VIP sources as must-read."), func() {
 		matchTypes := []string{"keyword", "source_id", "author", "domain"}
 		matchLabels := []string{tr("Keyword"), tr("Source ID"), tr("Author"), tr("Domain")}
 		if a.newRuleMatchType == "" {
@@ -545,26 +532,26 @@ func (a *App) interestsSettingsTab(c *ui.Context) {
 			}
 		}
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if ui.Select(c, &matchLabel, matchLabels).MaxWidth(130).Changed() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			selectInput(&matchLabel, matchLabels).Style(style.MaxWidth(130)).OnChange(a.action(func() {
 				for i, l := range matchLabels {
 					if l == matchLabel {
 						a.newRuleMatchType = matchTypes[i]
 					}
 				}
-			}
-			ui.TextInput(c, &a.newRuleMatchValue).Placeholder(tr("Match value")).MaxWidth(180)
-			if ui.Select(c, &actionLabel, actionLabels).MaxWidth(150).Changed() {
+			}))
+			textInput(&a.newRuleMatchValue).Placeholder(tr("Match value")).Style(style.MaxWidth(180))
+			selectInput(&actionLabel, actionLabels).Style(style.MaxWidth(150)).OnChange(a.action(func() {
 				for i, l := range actionLabels {
 					if l == actionLabel {
 						a.newRuleAction = actions[i]
 					}
 				}
-			}
+			}))
 			if a.newRuleAction == "tag" {
-				ui.TextInput(c, &a.newRuleActionValue).Placeholder(tr("Tag name")).MaxWidth(110)
+				textInput(&a.newRuleActionValue).Placeholder(tr("Tag name")).Style(style.MaxWidth(110))
 			}
-			if primaryButton(c, tr("Add rule"), false).Clicked() {
+			primaryButton(tr("Add rule"), false).OnClick(a.action(func() {
 				val := strings.TrimSpace(a.newRuleMatchValue)
 				if val == "" {
 					a.notifyErr(tr("Match value is required"))
@@ -585,38 +572,38 @@ func (a *App) interestsSettingsTab(c *ui.Context) {
 						return err
 					}
 					rules, _ := a.client.listCurationRules()
-					a.win.Update(func() { a.curationRules = rules })
+					a.post(func() { a.curationRules = rules })
 					return nil
 				})
-			}
+			}))
 		})
 
 		if len(a.curationRules) == 0 {
-			hint(c, tr("No rules yet. Add a VIP source or muted keyword above."))
+			hint(tr("No rules yet. Add a VIP source or muted keyword above."))
 		} else {
-			flatPanel(c, func() {
+			flatPanel(func() {
 				for i, r := range a.curationRules {
 					rule := r
 					if i > 0 {
-						ui.Divider(c)
+						ui.Divider()
 					}
-					ui.Row(c).Padding(10, 14).Gap(10).AlignItems(ui.Center).Children(func() {
-						accentChip(c, strings.ToUpper(rule.Action))
-						softChip(c, rule.MatchType)
-						ui.Text(c, rule.MatchValue).FontSize(12.5).FontWeight(550).Grow(1).MaxLines(1)
+					ui.Row().Style(style.Padding(10, 14), style.Gap(10), style.Align(style.Center)).Children(func() {
+						accentChip(strings.ToUpper(rule.Action))
+						softChip(rule.MatchType)
+						ui.Text(rule.MatchValue).Style(style.FontSize(12.5), style.FontWeight(550), style.Grow(1), style.MaxLines(1))
 						if rule.ActionValue != "" {
-							softChip(c, rule.ActionValue)
+							softChip(rule.ActionValue)
 						}
-						if quietButton(c, tr("Delete")).FontSize(11).TextColor(c.Theme().Danger).Clicked() {
+						quietButton(tr("Delete")).Style(style.FontSize(11), style.TextColor(style.Palette.Danger)).OnClick(a.action(func() {
 							a.runAsync(tr("Rule deleted"), func() error {
 								if err := a.client.deleteCurationRule(rule.ID); err != nil {
 									return err
 								}
 								rules, _ := a.client.listCurationRules()
-								a.win.Update(func() { a.curationRules = rules })
+								a.post(func() { a.curationRules = rules })
 								return nil
 							})
-						}
+						}))
 					})
 				}
 			})

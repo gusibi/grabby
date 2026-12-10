@@ -8,13 +8,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *App) sourcesView(c *ui.Context) ui.Element {
-	return ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(24, 30).Gap(16).Children(func() {
-			a.errorBanner(c)
+func (a *App) sourcesView() ui.Element {
+	query, saveQuery := draftSignal(&a.sourceFilterQuery)
+	return ui.ScrollView().TrackScroll(a.scrollState("page:sources")).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Padding(24, 30), style.Gap(16)).Children(func() {
+			a.errorBanner()
 			enabled, disabled := 0, 0
 			groups := map[string]struct{}{}
 			for _, s := range a.sources {
@@ -27,52 +29,59 @@ func (a *App) sourcesView(c *ui.Context) ui.Element {
 					groups[s.Category] = struct{}{}
 				}
 			}
-			statsBar(c,
+			statsBar(
 				statItem{Value: fmt.Sprint(len(a.sources)), Label: tr("All sources")},
 				statItem{Value: fmt.Sprint(enabled), Label: tr("Enabled")},
 				statItem{Value: fmt.Sprint(disabled), Label: tr("Paused")},
 				statItem{Value: fmt.Sprint(len(groups)), Label: tr("Groups")},
 			)
 
-			filtered := a.filteredSources()
 			fromAlert := len(a.alertSourceIDs) > 0
 
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				title := tr("Sources")
-				if fromAlert {
-					title = tr("Affected sources")
-				} else if len(filtered) != len(a.sources) {
-					title = fmt.Sprintf(tr("Sources (%d / %d)"), len(filtered), len(a.sources))
-				}
-				ui.Text(c, title).FontSize(17).FontWeight(650).LetterSpacing(-0.3).Grow(1)
-				if !fromAlert && quietButton(c, tr("Run all")).Clicked() {
-					a.runAllSources()
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(func() string {
+					query.Get()
+					if fromAlert {
+						return tr("Affected sources")
+					}
+					if count := len(a.filteredSources()); count != len(a.sources) {
+						return tr("Sources (%d / %d)", count, len(a.sources))
+					}
+					return tr("Sources")
+				}).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3), style.Grow(1))
+				if !fromAlert {
+					quietButton(tr("Run all")).OnClick(a.action(func() {
+						a.runAllSources()
+					}))
 				}
 			})
 
-			if fromAlert && len(filtered) == 0 && a.win != nil && a.loadedView != "sources" {
-				ui.Text(c, tr("Loading…")).TextColor(textSoft(c))
+			if fromAlert && len(a.filteredSources()) == 0 && a.win != nil && a.loadedView != "sources" {
+				ui.Text(tr("Loading…")).Style(style.TextColor(textSoft()))
 				return
 			}
 			if !fromAlert && len(a.sources) == 0 {
-				emptyState(c, tr("No sources yet"), tr("Click “Add source” to create an RSS, API or web-scrape source."))
+				emptyState(tr("No sources yet"), tr("Click “Add source” to create an RSS, API or web-scrape source."))
 				return
 			}
 
-			a.sourcesFilterBar(c)
+			a.sourcesFilterBar(query, saveQuery)
 
-			if len(filtered) == 0 {
-				emptyState(c, tr("No matching sources"), tr("Try another group, type, status, or clear the filters."))
-				return
-			}
-
-			flatPanel(c, func() {
-				for i, s := range filtered {
-					if i > 0 {
-						ui.Divider(c)
-					}
-					a.sourceRow(c, s, fromAlert)
+			ui.Dynamic(func() {
+				query.Get()
+				filtered := a.filteredSources()
+				if len(filtered) == 0 {
+					emptyState(tr("No matching sources"), tr("Try another group, type, status, or clear the filters."))
+					return
 				}
+				flatPanel(func() {
+					for i, source := range filtered {
+						if i > 0 {
+							ui.Divider()
+						}
+						a.sourceRow(source, fromAlert)
+					}
+				})
 			})
 		})
 	})
@@ -171,7 +180,7 @@ func (a *App) filteredSources() []Source {
 	return out
 }
 
-func (a *App) sourcesFilterBar(c *ui.Context) {
+func (a *App) sourcesFilterBar(query *ui.Signal[string], saveQuery func()) {
 	// Collect unique groups and types present in current sources.
 	catSet := map[string]struct{}{}
 	hasUngrouped := false
@@ -198,11 +207,11 @@ func (a *App) sourcesFilterBar(c *ui.Context) {
 	}
 	sort.Strings(types)
 
-	ui.Column(c).Gap(10).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.TextInput(c, &a.sourceFilterQuery).
+	ui.Column().Style(style.Gap(10)).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			ui.TextInput(query).OnChange(saveQuery).
 				Placeholder(tr("Search sources by name, URL, group or type…")).
-				Grow(1).MinWidth(180)
+				Style(style.Grow(1), style.MinWidth(180)).Label(tr("Search"))
 
 			statusValues := []string{"", "enabled", "paused", "error"}
 			statusLabels := []string{tr("All"), tr("Enabled"), tr("Paused"), tr("Issues")}
@@ -213,12 +222,12 @@ func (a *App) sourcesFilterBar(c *ui.Context) {
 					break
 				}
 			}
-			if ui.Segmented(c, &statusIdx, statusLabels...).Changed() {
+			segmentedInput(&statusIdx, statusLabels...).OnChange(a.action(func() {
 				a.sourceFilterStatus = statusValues[statusIdx]
-			}
+			}))
 		})
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 			// Group dropdown
 			catValues := []string{""}
 			catLabels := []string{tr("All groups")}
@@ -237,14 +246,14 @@ func (a *App) sourcesFilterBar(c *ui.Context) {
 					break
 				}
 			}
-			if ui.Select(c, &curCatLabel, catLabels).MaxWidth(200).Changed() {
+			selectInput(&curCatLabel, catLabels).Style(style.MaxWidth(200)).OnChange(a.action(func() {
 				for i, l := range catLabels {
 					if l == curCatLabel {
 						a.sourceFilterCategory = catValues[i]
 						break
 					}
 				}
-			}
+			}))
 
 			// Type dropdown
 			typeValues := []string{""}
@@ -260,26 +269,26 @@ func (a *App) sourcesFilterBar(c *ui.Context) {
 					break
 				}
 			}
-			if ui.Select(c, &curTypeLabel, typeLabels).MaxWidth(180).Changed() {
+			selectInput(&curTypeLabel, typeLabels).Style(style.MaxWidth(180)).OnChange(a.action(func() {
 				for i, l := range typeLabels {
 					if l == curTypeLabel {
 						a.sourceFilterType = typeValues[i]
 						break
 					}
 				}
-			}
+			}))
 
-			if a.hasSourceFilters() {
-				if quietButton(c, tr("Clear filters")).FontSize(11.5).Clicked() {
-					a.clearSourceFilters()
-				}
-			}
+			ui.Show(func() bool {
+				query.Get()
+				return a.hasSourceFilters()
+			}, func() {
+				quietButton(tr("Clear filters")).Style(style.FontSize(11.5)).OnClick(a.action(a.clearSourceFilters))
+			})
 		})
 	})
 }
 
-func (a *App) sourceRow(c *ui.Context, s Source, fromAlert bool) {
-	t := c.Theme()
+func (a *App) sourceRow(s Source, fromAlert bool) {
 	meta := joinNonEmpty(tr("Schedule %s", orDefault(s.Schedule, "—")), tr("Default type %s", orDefault(s.DefaultCategory, "auto")))
 	if total, unread := a.sourceContentCount(s.ID); total > 0 {
 		if unread > 0 {
@@ -295,81 +304,86 @@ func (a *App) sourceRow(c *ui.Context, s Source, fromAlert bool) {
 		}
 		meta = joinNonEmpty(meta, tr("Last fetch %s", timeAgo(*s.LastFetchAt)), status)
 	}
-	row := ui.Column(c).Padding(12, 16).Gap(4)
-	hovered := row.Hovered()
+	row := ui.Column().Style(style.Padding(12, 16), style.Gap(4))
+	hovered := ui.NewSignal(false)
+	row.OnHover(hovered.Set)
 	// The row's actions show on hover, so a list of sources reads as names and
 	// schedules rather than a grid of repeated buttons. They keep their place
 	// while hidden, so nothing moves as the pointer arrives.
 	action := func(label string, danger bool, fn func()) {
-		b := quietButton(c, label).FontSize(11)
+		b := quietButton(label).Style(style.FontSize(11))
 		if danger {
-			b.TextColor(t.Danger)
+			b.Style(style.TextColor(style.Palette.Danger))
 		}
-		if !hovered && !fromAlert {
-			b.Opacity(0.55)
-		}
-		if b.Clicked() {
+		b.Style(style.Opacity(func() float32 {
+			if fromAlert || hovered.Get() {
+				return 1
+			}
+			return 0.55
+		}))
+		b.OnClick(a.action(func() {
 			fn()
-		}
+		}))
 	}
 	row.Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, s.Name).FontSize(13.5).FontWeight(600).Grow(1).MaxLines(1)
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			ui.Text(s.Name).Style(style.FontSize(13.5), style.FontWeight(600), style.Grow(1), style.MaxLines(1))
 			if s.Category != "" {
-				catBtn := ui.ButtonBase(c).Padding(0).Cursor(ui.CursorPointer).Children(func() {
+				catBtn := ui.ButtonBase().Style(style.Padding(0), style.Cursor(style.CursorPointer)).Children(func() {
 					if a.sourceFilterCategory == s.Category {
-						accentChip(c, categoryDisplay(s.Category))
+						accentChip(categoryDisplay(s.Category))
 					} else {
-						softChip(c, categoryDisplay(s.Category))
+						softChip(categoryDisplay(s.Category))
 					}
 				})
-				if catBtn.Clicked() {
+				catBtn.OnClick(a.action(func() {
 					if a.sourceFilterCategory == s.Category {
 						a.sourceFilterCategory = ""
 					} else {
 						a.sourceFilterCategory = s.Category
 					}
-				}
+				}))
 			}
-			typeBtn := ui.ButtonBase(c).Padding(0).Cursor(ui.CursorPointer).Children(func() {
+			typeBtn := ui.ButtonBase().Style(style.Padding(0), style.Cursor(style.CursorPointer)).Children(func() {
 				if strings.EqualFold(a.sourceFilterType, s.Type) {
-					accentChip(c, sourceTypeLabel(s.Type))
+					accentChip(sourceTypeLabel(s.Type))
 				} else {
-					softChip(c, sourceTypeLabel(s.Type))
+					softChip(sourceTypeLabel(s.Type))
 				}
 			})
-			if typeBtn.Clicked() {
+			typeBtn.OnClick(a.action(func() {
 				if strings.EqualFold(a.sourceFilterType, s.Type) {
 					a.sourceFilterType = ""
 				} else {
 					a.sourceFilterType = s.Type
 				}
-			}
+			}))
 			on := a.sourceEnabled(s)
 			_, saving := a.sourceToggles[s.ID]
-			if ui.Switch(c, &on).Label(tr("Enable source %s", s.Name)).Disabled(saving).DimDisabled(false).Changed() && !saving {
+			switchInput(&on).Label(tr("Enable source %s", s.Name)).Disabled(saving).DimDisabled(false).OnChange(a.action(func() {
+				if saving {
+					return
+				}
 				a.toggleSource(s.ID, on)
-			}
+			}))
 		})
-		ui.Text(c, s.URL).FontSize(10.5).TextColor(textFaint(c)).MaxLines(1).Font("monospace")
+		ui.Text(s.URL).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.MaxLines(1), style.Font("monospace"))
 		if fromAlert && s.HealthState != "" && s.HealthState != "ok" {
-			ui.Text(c, joinNonEmpty(sourceHealthLabel(s.HealthState), s.HealthMessage)).
-				FontSize(11.5).TextColor(t.Danger).MaxLines(2)
+			ui.Text(joinNonEmpty(sourceHealthLabel(s.HealthState), s.HealthMessage)).
+				Style(style.FontSize(11.5), style.TextColor(style.Palette.Danger), style.MaxLines(2))
 		}
-		ui.Row(c).Gap(2).AlignItems(ui.Center).Padding(0, 0, 2, 0).Children(func() {
-			ui.Text(c, meta).FontSize(10.5).TextColor(textFaint(c)).Grow(1).MaxLines(1)
+		ui.Row().Style(style.Gap(2), style.Align(style.Center), style.Padding(0, 0, 2, 0)).Children(func() {
+			ui.Text(meta).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.Grow(1), style.MaxLines(1))
 			action(tr("View items"), false, func() {
-				f := newFilter()
-				f.SourceID = s.ID
-				a.filters["library"] = f
-				a.searchDraft = ""
-				a.navigate("library")
-				a.reloadView("library")
+				if !a.expandedSubscriptionGroups[s.Category] {
+					a.toggleSubscriptionGroup(s.Category)
+				}
+				a.openSubscription(nil, s.ID)
 			})
 			action(tr("Fetch now"), false, func() {
 				a.runAsync(tr("Fetch finished"), func() error {
 					err := a.client.runSource(s.ID)
-					a.win.Update(a.refreshAfterFetch)
+					a.post(a.refreshAfterFetch)
 					return err
 				})
 			})
@@ -380,7 +394,7 @@ func (a *App) sourceRow(c *ui.Context, s Source, fromAlert bool) {
 					if err := a.client.deleteSource(s.ID); err != nil {
 						return err
 					}
-					a.win.Update(func() { a.reloadView("sources") })
+					a.post(func() { a.reloadView("sources") })
 					return nil
 				})
 			})
@@ -402,7 +416,7 @@ func (a *App) toggleSource(id string, enabled bool) {
 	a.sourceToggles[id] = enabled
 	go func() {
 		err := a.client.toggleSource(id, enabled)
-		a.win.Update(func() {
+		a.post(func() {
 			delete(a.sourceToggles, id)
 			if err != nil {
 				a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
@@ -470,7 +484,7 @@ func (a *App) runAllSources() {
 				firstErr = err
 			}
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.refreshAfterFetch()
 			if firstErr != nil {
 				a.toasts = append(a.toasts, toastMsg{Text: firstErr.Error(), Error: true})
@@ -609,7 +623,7 @@ func isLegacySourceType(typ string) bool {
 	return false
 }
 
-func (a *App) renderDynamicProviderFields(c *ui.Context, desc *ProviderDescriptor, advancedOnly bool) {
+func (a *App) renderDynamicProviderFields(desc *ProviderDescriptor, advancedOnly bool) {
 	if desc == nil {
 		return
 	}
@@ -618,12 +632,12 @@ func (a *App) renderDynamicProviderFields(c *ui.Context, desc *ProviderDescripto
 			continue
 		}
 		f := field
-		ui.Field(c, tr(f.Label), func() {
-			ui.Column(c).Gap(4).Children(func() {
+		ui.Field(tr(f.Label), func() {
+			ui.Column().Style(style.Gap(4)).Children(func() {
 				switch f.Type {
 				case "bool":
 					ptr := a.dynBoolPtr(f.Key, f.Default)
-					ui.Switch(c, ptr)
+					switchInput(ptr)
 				case "select":
 					ptr := a.dynStringPtr(f.Key, f.Default)
 					if *ptr == "" && len(f.Options) > 0 {
@@ -640,24 +654,24 @@ func (a *App) renderDynamicProviderFields(c *ui.Context, desc *ProviderDescripto
 					if curLabel == "" && len(labels) > 0 {
 						curLabel = labels[0]
 					}
-					if ui.Select(c, &curLabel, labels).MaxWidth(240).Changed() {
+					selectInput(&curLabel, labels).Style(style.MaxWidth(240)).OnChange(a.action(func() {
 						for i, l := range labels {
 							if l == curLabel && i < len(f.Options) {
 								*ptr = f.Options[i].Value
 								break
 							}
 						}
-					}
+					}))
 				default:
 					ptr := a.dynStringPtr(f.Key, f.Default)
 					w := float32(420)
 					if f.Type == "int" {
 						w = 140
 					}
-					ui.TextInput(c, ptr).Placeholder(tr(f.Placeholder)).MaxWidth(w)
+					textInput(ptr).Placeholder(tr(f.Placeholder)).Style(style.MaxWidth(w))
 				}
 				if f.HelpText != "" {
-					hint(c, tr(f.HelpText))
+					hint(tr(f.HelpText))
 				}
 			})
 		})
@@ -739,21 +753,22 @@ func (a *App) buildSourceConfig() string {
 	return string(b)
 }
 
-func (a *App) sourceDialog(c *ui.Context) {
+func (a *App) sourceDialog() {
+	c := ui.Current()
 	if a.sourceEditing == nil {
 		return
 	}
 	f := a.sourceEditing
 	editing := a.sourceIsEdit
 	wasOpen := a.sourceDialogOpen
-	ui.Modal(c, &a.sourceDialogOpen, func() {
-		ui.Column(c).MinWidth(560).MaxWidth(640).Padding(6).Gap(16).Children(func() {
-			ui.Text(c, map[bool]string{true: tr("Edit source"), false: tr("Add source")}[editing]).FontSize(20).FontWeight(700).LetterSpacing(-0.3)
-			hint(c, tr("A name and URL are all you need to save. Captured items land in the library and trigger AI analysis."))
+	a.modal(&a.sourceDialogOpen, func() {
+		ui.Column().Style(style.MinWidth(560), style.MaxWidth(640), style.Padding(6), style.Gap(16)).Children(func() {
+			ui.Text(map[bool]string{true: tr("Edit source"), false: tr("Add source")}[editing]).Style(style.FontSize(20), style.FontWeight(700), style.LetterSpacing(-0.3))
+			hint(tr("A name and URL are all you need to save. Captured items land in the library and trigger AI analysis."))
 
 			renderForm := func() {
-				ui.Field(c, tr("Name"), func() {
-					ui.TextInput(c, &f.Name).AutoFocus().Placeholder(tr("e.g. The Verge")).MaxWidth(420)
+				ui.Field(tr("Name"), func() {
+					textInput(&f.Name).Placeholder(tr("e.g. The Verge")).AutoFocus().Style(style.MaxWidth(420))
 				})
 				typeValues := []string{"rss", "twitter", "podcast", "youtube", "reddit", "xiaohongshu", "api", "web_scrape"}
 				typeLabels := []string{"RSS", tr("Twitter / X"), tr("Podcast"), tr("Video"), "Reddit", tr("Xiaohongshu"), "API", tr("Web page / article")}
@@ -773,20 +788,20 @@ func (a *App) sourceDialog(c *ui.Context) {
 					}
 				}
 				typeLabel := typeLabels[typeIdx]
-				ui.Field(c, tr("Type"), func() {
-					if ui.Select(c, &typeLabel, typeLabels).MaxWidth(220).Changed() {
+				ui.Field(tr("Type"), func() {
+					selectInput(&typeLabel, typeLabels).Style(style.MaxWidth(220)).OnChange(a.action(func() {
 						f.Type = typeValues[typeIdxFor(typeLabel, typeLabels)]
 						if f.Type == "twitter" && strings.TrimSpace(f.URL) == "" {
 							f.URL = "https://x.com/home"
 						}
-					}
+					}))
 				})
 				activeDesc := a.providerByType(f.Type)
 				urlLabel := "URL"
 				if activeDesc != nil && !activeDesc.URLRequired {
 					urlLabel = tr("URL (optional)")
 				}
-				ui.Field(c, urlLabel, func() {
+				ui.Field(urlLabel, func() {
 					placeholder := "https://example.com/feed.xml"
 					if activeDesc != nil && activeDesc.URLPlaceholder != "" {
 						placeholder = tr(activeDesc.URLPlaceholder)
@@ -802,65 +817,65 @@ func (a *App) sourceDialog(c *ui.Context) {
 							placeholder = tr("https://example.com/news or a single article URL")
 						}
 					}
-					ui.TextInput(c, &f.URL).Placeholder(placeholder).MaxWidth(420)
+					textInput(&f.URL).Placeholder(placeholder).Style(style.MaxWidth(420))
 				})
 				if !isLegacySourceType(f.Type) && activeDesc != nil {
-					a.renderDynamicProviderFields(c, activeDesc, false)
+					a.renderDynamicProviderFields(activeDesc, false)
 				}
 				if f.Type == "twitter" {
-					ui.Field(c, tr("Filters"), func() {
-						ui.Column(c).Gap(6).Children(func() {
-							ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, tr("Likes ≥")).FontSize(12).TextColor(textSoft(c))
-								ui.TextInput(c, &a.sourceMinLikes).Placeholder(tr("e.g. 20")).MaxWidth(96)
-								ui.Text(c, tr("Views ≥")).FontSize(12).TextColor(textSoft(c))
-								ui.TextInput(c, &a.sourceMinViews).Placeholder(tr("e.g. 100")).MaxWidth(110)
+					ui.Field(tr("Filters"), func() {
+						ui.Column().Style(style.Gap(6)).Children(func() {
+							ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+								ui.Text(tr("Likes ≥")).Style(style.FontSize(12), style.TextColor(textSoft()))
+								textInput(&a.sourceMinLikes).Placeholder(tr("e.g. 20")).Style(style.MaxWidth(96))
+								ui.Text(tr("Views ≥")).Style(style.FontSize(12), style.TextColor(textSoft()))
+								textInput(&a.sourceMinViews).Placeholder(tr("e.g. 100")).Style(style.MaxWidth(110))
 							})
-							hint(c, tr("Leave blank for no limit. When both are set a post must meet both, or it is skipped."))
+							hint(tr("Leave blank for no limit. When both are set a post must meet both, or it is skipped."))
 						})
 					})
 				}
-				ui.Field(c, tr("Topic group"), func() {
-					ui.TextInput(c, &f.Category).Placeholder(tr("AI / Tech news / Design")).MaxWidth(420)
+				ui.Field(tr("Topic group"), func() {
+					textInput(&f.Category).Placeholder(tr("AI / Tech news / Design")).Style(style.MaxWidth(420))
 				})
 				if f.Type == "rss" {
-					ui.Field(c, tr("Fetch full text"), func() {
-						ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-							ui.Switch(c, &a.sourceFullContent)
-							hint(c, tr("When the feed only carries a summary, open the original and save its body. Existing text is not fetched twice."))
+					ui.Field(tr("Fetch full text"), func() {
+						ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+							switchInput(&a.sourceFullContent)
+							hint(tr("When the feed only carries a summary, open the original and save its body. Existing text is not fetched twice."))
 						})
 					})
 				}
 				if f.Type == "web_scrape" {
-					ui.Field(c, tr("Follow links on the page"), func() {
-						ui.Column(c).Gap(4).Children(func() {
-							ui.Switch(c, &a.sourceCrawlLinks)
-							hint(c, tr("Saves each link in the page body as its own article. Navigation, category and image links are skipped."))
+					ui.Field(tr("Follow links on the page"), func() {
+						ui.Column().Style(style.Gap(4)).Children(func() {
+							switchInput(&a.sourceCrawlLinks)
+							hint(tr("Saves each link in the page body as its own article. Navigation, category and image links are skipped."))
 						})
 					})
 				}
-				sourceScheduleFields(c, &f.Schedule, &a.sourceScheduleByField)
-				ui.Collapsible(c, tr("Advanced (rarely needed)"), &a.sourceAdvancedOpen, func() {
-					ui.Field(c, tr("Content type"), func() {
-						ui.TextInput(c, &f.DefaultCategory).Placeholder("auto / article / blog / podcast / youtube").MaxWidth(420)
+				sourceScheduleFields(&f.Schedule, &a.sourceScheduleByField)
+				collapsibleInput(tr("Advanced (rarely needed)"), &a.sourceAdvancedOpen, func() {
+					ui.Field(tr("Content type"), func() {
+						textInput(&f.DefaultCategory).Placeholder("auto / article / blog / podcast / youtube").Style(style.MaxWidth(420))
 					})
 					if f.Type == "rss" {
-						ui.Field(c, tr("Backfill limit"), func() {
-							ui.TextInput(c, &a.sourceMaxBackfill).Placeholder(tr("Default 15")).MaxWidth(120)
+						ui.Field(tr("Backfill limit"), func() {
+							textInput(&a.sourceMaxBackfill).Placeholder(tr("Default 15")).Style(style.MaxWidth(120))
 						})
 					}
 					if f.Type == "web_scrape" {
-						ui.Field(c, tr("List container"), func() {
-							ui.TextInput(c, &a.sourceListSelector).Placeholder(tr("Optional CSS selector, e.g. main or .post-list")).MaxWidth(420)
+						ui.Field(tr("List container"), func() {
+							textInput(&a.sourceListSelector).Placeholder(tr("Optional CSS selector, e.g. main or .post-list")).Style(style.MaxWidth(420))
 						})
-						ui.Field(c, tr("Article links"), func() {
-							ui.TextInput(c, &a.sourceArticleSelector).Placeholder(tr("Optional CSS selector, e.g. a.post-link")).MaxWidth(420)
+						ui.Field(tr("Article links"), func() {
+							textInput(&a.sourceArticleSelector).Placeholder(tr("Optional CSS selector, e.g. a.post-link")).Style(style.MaxWidth(420))
 						})
-						ui.Field(c, tr("Link pattern"), func() {
-							ui.TextInput(c, &a.sourceArticlePattern).Placeholder(tr("Optional regex, e.g. /news/[^/]+$")).MaxWidth(420)
+						ui.Field(tr("Link pattern"), func() {
+							textInput(&a.sourceArticlePattern).Placeholder(tr("Optional regex, e.g. /news/[^/]+$")).Style(style.MaxWidth(420))
 						})
-						ui.Field(c, tr("Items per run"), func() {
-							ui.TextInput(c, &a.sourceMaxItems).Placeholder(tr("Default 20")).MaxWidth(120)
+						ui.Field(tr("Items per run"), func() {
+							textInput(&a.sourceMaxItems).Placeholder(tr("Default 20")).Style(style.MaxWidth(120))
 						})
 					}
 					if f.Type == "youtube" || f.Type == "podcast" || f.Type == "twitter" {
@@ -868,35 +883,35 @@ func (a *App) sourceDialog(c *ui.Context) {
 						if f.Type == "twitter" {
 							maxPlaceholder = tr("Default 40")
 						}
-						ui.Field(c, tr("Items per run"), func() {
-							ui.TextInput(c, &a.sourceMaxItems).Placeholder(maxPlaceholder).MaxWidth(120)
+						ui.Field(tr("Items per run"), func() {
+							textInput(&a.sourceMaxItems).Placeholder(maxPlaceholder).Style(style.MaxWidth(120))
 						})
 					}
 					if !isLegacySourceType(f.Type) && activeDesc != nil {
-						a.renderDynamicProviderFields(c, activeDesc, true)
+						a.renderDynamicProviderFields(activeDesc, true)
 					}
-					ui.Field(c, "ID", func() {
+					ui.Field("ID", func() {
 						if editing {
-							ui.TextInput(c, &f.ID).ReadOnly(true).MaxWidth(420)
+							textInput(&f.ID).ReadOnly(true).Style(style.MaxWidth(420))
 						} else {
-							ui.TextInput(c, &f.ID).Placeholder(tr("Leave blank to derive it from the name")).MaxWidth(420)
+							textInput(&f.ID).Placeholder(tr("Leave blank to derive it from the name")).Style(style.MaxWidth(420))
 						}
 					})
 				})
 			}
-			_, windowHeight := c.Size()
-			ui.Scroll(c).MaxHeight(windowHeight - 180).Children(func() {
-				ui.Form(c, renderForm)
+			ui.ScrollView().TrackScroll(a.scrollState("source:edit")).
+				Style(style.MaxHeight(func() float32 { return c.Size().Get().Height - 180 })).Children(func() {
+				ui.Form(renderForm)
 			})
 			if f.Type == "" {
 				f.Type = "rss"
 			}
 
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if quietButton(c, tr("Cancel")).Clicked() {
+			ui.Row().Style(style.Gap(8), style.Justify(style.End)).Children(func() {
+				quietButton(tr("Cancel")).OnClick(a.action(func() {
 					a.sourceDialogOpen = false
-				}
-				if primaryButton(c, tr("Save"), false).Clicked() {
+				}))
+				primaryButton(tr("Save"), false).OnClick(a.action(func() {
 					urlReq := true
 					if desc := a.providerByType(f.Type); desc != nil {
 						urlReq = desc.URLRequired
@@ -927,13 +942,13 @@ func (a *App) sourceDialog(c *ui.Context) {
 						if err := a.client.saveSource(form, wasEditing); err != nil {
 							return err
 						}
-						a.win.Update(func() {
+						a.post(func() {
 							a.reloadView("sources")
 							a.reloadView("news")
 						})
 						return nil
 					})
-				}
+				}))
 			})
 		})
 	})
@@ -993,14 +1008,24 @@ func (a *App) openSourceLogs(s Source) {
 	a.sourceLogOpen = true
 }
 
-func (a *App) refreshSourceLogs(c *ui.Context, update func(func())) {
+func (a *App) refreshSourceLogs(update func(func())) {
+	a.logsDispatch = update
 	if !a.sourceLogOpen || a.sourceLogsID == "" {
+		if a.sourceLogsRefresh.cancel != nil {
+			a.sourceLogsRefresh.cancel()
+			a.sourceLogsRefresh.cancel = nil
+		}
 		return
 	}
 	id := a.sourceLogsID
-	refreshSidebarData(c, &a.sourceLogsRefresh, 5*time.Second, update,
+	refreshSidebarData(&a.sourceLogsRefresh, 5*time.Second, update,
 		func() ([]FetchLog, error) { return a.client.logs(id) },
-		func(logs []FetchLog) { a.sourceLogs = logs },
+		func(logs []FetchLog) {
+			if a.sourceLogOpen && a.sourceLogsID == id {
+				a.sourceLogs = logs
+			}
+		},
+		func() { a.refreshSourceLogs(update) },
 	)
 }
 
@@ -1010,7 +1035,7 @@ func (a *App) openLogDetail(id int64) {
 	sourceID := a.sourceLogsID
 	go func() {
 		detail, err := a.client.logDetail(id)
-		a.win.Update(func() {
+		a.post(func() {
 			if !a.sourceLogOpen || a.sourceLogsID != sourceID || a.sourceLogLoading != id {
 				return
 			}
@@ -1058,7 +1083,7 @@ func logStatusLabel(status string) string {
 	return status
 }
 
-func logStatusColor(status string, t *ui.Theme) ui.Color {
+func logStatusColor(status string, t *ui.Theme) style.Color {
 	switch status {
 	case "success", "stored", "updated":
 		return t.Success
@@ -1081,126 +1106,136 @@ func triggerLabel(trigger string) string {
 	return orDefault(trigger, tr("Manual"))
 }
 
-func (a *App) sourceLogsDialog(c *ui.Context) {
+func (a *App) sourceLogsDialog() {
 	if !a.sourceLogOpen {
 		return
 	}
+	c := ui.Current()
 	t := c.Theme()
-	ui.Modal(c, &a.sourceLogOpen, func() {
+	ui.Dialog(a.dialogOpen(&a.sourceLogOpen), func(panel ui.Element) {
+		title := tr("Fetch log · %s", a.sourceLogTitle)
 		if a.sourceLogDetail != nil {
-			a.sourceLogDetailView(c, t)
-			return
+			title = tr("Fetch details #%d", a.sourceLogDetail.Log.ID)
 		}
-		ui.Column(c).Width(720).MaxHeight(560).Gap(10).Children(func() {
-			ui.Text(c, tr("Fetch log · %s", a.sourceLogTitle)).FontSize(18).FontWeight(700).LetterSpacing(-0.2)
-			hint(c, tr("Every manual or scheduled run records its result. Open “Details” to see where each item's text came from, and why items were skipped or failed."))
-			if a.sourceLogsRefresh.failed {
-				hint(c, tr("Fetch logs may be out of date"))
-			}
-			if len(a.sourceLogs) == 0 {
-				hint(c, tr("No logs yet"))
-			} else {
-				ui.Scroll(c).Height(400).Children(func() {
-					ui.Column(c).Gap(1).Children(func() {
-						for _, l := range a.sourceLogs {
-							ui.Row(c).Padding(7, 8).Gap(10).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, logStatusLabel(l.Status)).FontSize(11).FontWeight(650).
-									TextColor(logStatusColor(l.Status, t)).Width(72)
-								ui.Text(c, l.StartedAt.Local().Format("01-02 15:04")).FontSize(11).TextColor(textSoft(c)).Width(84)
-								ui.Text(c, triggerLabel(l.Trigger)).FontSize(11).TextColor(textSoft(c)).Width(32)
-								ui.Text(c, fmt.Sprintf("+%d / %d", l.ItemsAdded, l.ItemsFound)).FontSize(11).TextColor(textSoft(c)).Width(70)
-								ui.Text(c, truncate(firstNonEmptyStr(l.Summary, l.ErrorMessage), 70)).FontSize(11).
-									TextColor(textSoft(c)).Grow(1).MaxLines(1)
-								if a.sourceLogLoading == l.ID {
-									ui.Text(c, tr("Loading…")).FontSize(11).TextColor(textFaint(c))
-								} else if quietButton(c, tr("Details")).FontSize(11).Clicked() {
-									a.openLogDetail(l.ID)
-								}
-							})
-							ui.Divider(c)
-						}
-					})
-				})
-			}
-			ui.Row(c).Justify(ui.End).Children(func() {
-				if quietButton(c, tr("Close")).Clicked() {
-					a.sourceLogOpen = false
-				}
-			})
-		})
-	})
-}
-
-func (a *App) sourceLogDetailView(c *ui.Context, t *ui.Theme) {
-	d := a.sourceLogDetail
-	l := d.Log
-	ui.Column(c).Width(760).MaxHeight(600).Gap(10).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			if quietButton(c, tr("← Back")).Clicked() {
-				a.sourceLogDetail = nil
-				return
-			}
-			ui.Text(c, tr("Fetch details #%d", l.ID)).FontSize(18).FontWeight(700).LetterSpacing(-0.2)
-			ui.Text(c, logStatusLabel(l.Status)).FontSize(12).FontWeight(650).TextColor(logStatusColor(l.Status, t))
-		})
-		meta := joinNonEmpty(
-			tr("%s trigger", triggerLabel(l.Trigger)),
-			tr("Started %s", l.StartedAt.Local().Format("01-02 15:04:05")),
+		panel.Label(title).Style(
+			style.Width(func() float32 { return c.Size().Get().Width - 32 }),
+			style.Height(func() float32 { return c.Size().Get().Height - 48 }),
+			style.MinWidth(0), style.MaxWidth(780), style.MaxHeight(620),
+			style.Align(style.Stretch), style.Gap(12), style.Overflow(style.Clip),
 		)
-		if l.FinishedAt != nil {
-			meta = joinNonEmpty(meta, tr("Finished %s", l.FinishedAt.Local().Format("15:04:05")))
-		}
-		meta = joinNonEmpty(meta, tr("Added %d · Completed %d · Skipped %d · Failed %d",
-			l.ItemsAdded, l.ItemsUpdated, l.ItemsSkipped, l.ItemsFailed))
-		ui.Text(c, meta).FontSize(11).TextColor(textFaint(c))
-		if l.Summary != "" {
-			ui.Text(c, l.Summary).FontSize(11.5).TextColor(textSoft(c))
-		}
-		if l.ErrorMessage != "" {
-			ui.Text(c, l.ErrorMessage).FontSize(11).TextColor(t.Danger).MaxLines(3)
-		}
-		if len(d.Items) == 0 {
-			hint(c, tr("This run has no per-item details (an older log, or no items were found)."))
+		if a.sourceLogDetail == nil {
+			a.sourceLogList(t, title)
 		} else {
-			ui.Scroll(c).Height(430).Children(func() {
-				ui.Column(c).Gap(8).Children(func() {
-					for _, it := range d.Items {
-						a.sourceLogItemRow(c, t, it)
-					}
-				})
-			})
+			a.sourceLogDetailView(t, title)
 		}
-		ui.Row(c).Justify(ui.End).Children(func() {
-			if quietButton(c, tr("Close")).Clicked() {
+		ui.Divider()
+		ui.Row().Style(style.Justify(style.End), style.NoShrink(true)).Children(func() {
+			quietButton(tr("Close")).OnClick(a.action(func() {
 				a.sourceLogOpen = false
 				a.sourceLogDetail = nil
+			}))
+		})
+	})
+}
+
+func (a *App) sourceLogList(t *ui.Theme, title string) {
+	ui.Text(title).Tooltip(title).Style(style.FontSize(18), style.FontWeight(700), style.MaxLines(2), style.NoShrink(true))
+	ui.ScrollView().TrackScroll(a.scrollState("source:logs")).
+		Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(3)).Children(func() {
+			hint(tr("Every manual or scheduled run records its result. Open “Details” to see where each item's text came from, and why items were skipped or failed."))
+			if a.sourceLogsRefresh.failed {
+				hint(tr("Fetch logs may be out of date"))
+			}
+			if len(a.sourceLogs) == 0 {
+				hint(tr("No logs yet"))
+			}
+			for _, l := range a.sourceLogs {
+				ui.Row().Style(style.Padding(8, 6), style.Gap(12), style.MinWidth(0), style.Align(style.Center)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+						ui.Row().Style(style.Gap(10), style.Wrap(true), style.Align(style.Center)).Children(func() {
+							ui.Text(logStatusLabel(l.Status)).Style(style.FontSize(11), style.FontWeight(650), style.TextColor(logStatusColor(l.Status, t)))
+							ui.Text(l.StartedAt.Local().Format("01-02 15:04")).Style(style.FontSize(11), style.TextColor(textSoft()))
+							ui.Text(triggerLabel(l.Trigger)).Style(style.FontSize(11), style.TextColor(textSoft()))
+							ui.Textf("+%d / %d", l.ItemsAdded, l.ItemsFound).Style(style.FontSize(11), style.TextColor(textSoft()))
+						})
+						if summary := firstNonEmptyStr(l.Summary, l.ErrorMessage); summary != "" {
+							ui.Text(summary).Tooltip(summary).Style(style.FontSize(11), style.TextColor(textSoft()), style.MinWidth(0), style.MaxLines(2))
+						}
+					})
+					if a.sourceLogLoading == l.ID {
+						ui.Text(tr("Loading…")).Style(style.FontSize(11), style.NoShrink(true), style.TextColor(textFaint()))
+					} else {
+						quietButton(tr("Details")).Style(style.FontSize(11), style.NoShrink(true)).
+							OnClick(a.action(func() { a.openLogDetail(l.ID) }))
+					}
+				})
+				ui.Divider()
 			}
 		})
 	})
 }
 
-func (a *App) sourceLogItemRow(c *ui.Context, t *ui.Theme, it FetchLogItem) {
-	ui.Column(c).Padding(10, 12).Gap(3).BorderWidth(1, 1, 1, 1).BorderColor(t.Border).Radius(8).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, logStatusLabel(it.Status)).FontSize(10.5).FontWeight(650).
-				TextColor(logStatusColor(it.Status, t)).Width(70)
-			ui.Text(c, firstNonEmptyStr(it.Title, it.URL)).FontSize(12.5).FontWeight(600).Grow(1).MaxLines(2)
-			if it.ItemID > 0 {
-				softChip(c, tr("Item #%d", it.ItemID))
+func (a *App) sourceLogDetailView(t *ui.Theme, title string) {
+	d := a.sourceLogDetail
+	l := d.Log
+	ui.Row().Style(style.Gap(10), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		quietButton(tr("← Back")).Style(style.NoShrink(true)).OnClick(a.action(func() {
+			a.sourceLogDetail = nil
+		}))
+		ui.Text(title).Tooltip(title).Style(style.FontSize(18), style.FontWeight(700), style.MinWidth(0), style.MaxLines(2), style.Grow(1))
+		ui.Text(logStatusLabel(l.Status)).Style(style.FontSize(12), style.FontWeight(650), style.TextColor(logStatusColor(l.Status, t)))
+	})
+	ui.ScrollView().TrackScroll(a.scrollState("source:log-detail")).
+		Style(style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(8)).Children(func() {
+			meta := joinNonEmpty(
+				tr("%s trigger", triggerLabel(l.Trigger)),
+				tr("Started %s", l.StartedAt.Local().Format("01-02 15:04:05")),
+			)
+			if l.FinishedAt != nil {
+				meta = joinNonEmpty(meta, tr("Finished %s", l.FinishedAt.Local().Format("15:04:05")))
 			}
-			if it.Category != "" {
-				softChip(c, it.Category)
+			meta = joinNonEmpty(meta, tr("Added %d · Completed %d · Skipped %d · Failed %d",
+				l.ItemsAdded, l.ItemsUpdated, l.ItemsSkipped, l.ItemsFailed))
+			ui.Text(meta).Style(style.FontSize(11), style.TextColor(textFaint()))
+			if l.Summary != "" {
+				ui.Text(l.Summary).Style(style.FontSize(11.5), style.TextColor(textSoft()))
+			}
+			if l.ErrorMessage != "" {
+				ui.Text(l.ErrorMessage).Style(style.FontSize(11), style.TextColor(t.Danger))
+			}
+			if len(d.Items) == 0 {
+				hint(tr("This run has no per-item details (an older log, or no items were found)."))
+			}
+			for _, it := range d.Items {
+				a.sourceLogItemRow(t, it)
 			}
 		})
-		if it.URL != "" {
-			ui.Text(c, it.URL).FontSize(10).TextColor(textFaint(c)).Font("monospace").MaxLines(1)
+	})
+}
+
+func (a *App) sourceLogItemRow(t *ui.Theme, it FetchLogItem) {
+	ui.Column().Style(style.Padding(10, 12), style.Gap(4), style.MinWidth(0), style.BorderColor(t.Border), style.Radius(8), style.BorderWidth(1)).Children(func() {
+		ui.Text(firstNonEmptyStr(it.Title, it.URL)).Style(style.FontSize(12.5), style.FontWeight(600), style.MinWidth(0))
+		ui.Row().Style(style.Gap(8), style.Wrap(true), style.Align(style.Center)).Children(func() {
+			ui.Text(logStatusLabel(it.Status)).Style(style.FontSize(10.5), style.FontWeight(650), style.TextColor(logStatusColor(it.Status, t)))
+			if it.ItemID > 0 {
+				softChip(tr("Item #%d", it.ItemID))
+			}
+			if it.Category != "" {
+				softChip(it.Category)
+			}
+		})
+		if it.URL != "" && it.Title != "" {
+			ui.Text(it.URL).Style(style.FontSize(10), style.TextColor(textFaint()), style.Font("monospace"), style.MinWidth(0))
 		}
 		if it.Reason != "" {
 			reason := it.Reason
 			if it.ErrorStage != "" {
 				reason = "[" + it.ErrorStage + "] " + reason
 			}
-			ui.Text(c, reason).FontSize(10.5).TextColor(textSoft(c)).MaxLines(3)
+			ui.Text(reason).Style(style.FontSize(10.5), style.TextColor(textSoft()), style.MinWidth(0))
 		}
 		for _, txt := range it.Texts {
 			parts := []string{txt.Kind + ": " + logStatusLabel(txt.Status)}
@@ -1218,9 +1253,9 @@ func (a *App) sourceLogItemRow(c *ui.Context, t *ui.Theme, it FetchLogItem) {
 				line += " · " + tr("stage %s", txt.Stage)
 			}
 			if txt.Reason != "" {
-				line += " · " + truncate(txt.Reason, 140)
+				line += " · " + txt.Reason
 			}
-			ui.Text(c, line).FontSize(10.5).TextColor(logStatusColor(txt.Status, t)).MaxLines(2)
+			ui.Text(line).Style(style.FontSize(10.5), style.TextColor(logStatusColor(txt.Status, t)), style.MinWidth(0))
 		}
 	})
 }

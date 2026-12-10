@@ -222,6 +222,7 @@ func (h *curationHandlers) listFeedback(c echo.Context) error {
 
 func (h *curationHandlers) markReadBatch(c echo.Context) error {
 	var body struct {
+		item.SubscriptionScope
 		SourceID       string `json:"source_id"`
 		SourceCategory string `json:"source_category"`
 		Since          string `json:"since"`
@@ -235,7 +236,7 @@ func (h *curationHandlers) markReadBatch(c echo.Context) error {
 			since = t
 		}
 	}
-	affected, err := h.deps.DB.MarkItemsReadBatch(body.SourceID, body.SourceCategory, since)
+	affected, err := h.deps.DB.MarkItemsReadBatch(body.SourceID, body.SourceCategory, since, body.SubscriptionScope)
 	if err != nil {
 		return detailErr(c, http.StatusInternalServerError, err.Error())
 	}

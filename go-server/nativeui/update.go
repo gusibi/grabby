@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"go-server/internal/updater"
@@ -28,39 +29,38 @@ type updateState struct {
 // and installing all happen without further prompts: that is the point of the
 // feature, because the alternative is another unsigned DMG the user has to
 // authorise in System Settings.
-func (a *App) updateSection(c *ui.Context) {
-	a.settingsSection(c, tr("About & updates"), tr("When a new version is found, Grabby downloads and verifies it, then replaces the current version and restarts — no trip through System Settings."), func() {
-		keyValue(c, tr("Current version"), displayVersionText(updater.DisplayVersion()))
+func (a *App) updateSection() {
+	a.settingsSection(tr("About & updates"), tr("When a new version is found, Grabby downloads and verifies it, then replaces the current version and restarts — no trip through System Settings."), func() {
+		keyValue(tr("Current version"), displayVersionText(updater.DisplayVersion()))
 
 		switch {
 		case a.update.busy:
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(c)
-				ui.Text(c, a.update.message).FontSize(12.5).TextColor(textSoft(c))
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Spinner()
+				ui.Text(a.update.message).Style(s.FontSize(12.5), s.TextColor(textSoft()))
 			})
 			if a.update.phase == "downloading" {
-				ui.Progress(c, a.update.progress).Width(320)
+				ui.ProgressBar(a.update.progress).Style(s.Width(320))
 			}
 		case a.update.err != "":
-			t := c.Theme()
-			ui.Text(c, a.update.err).FontSize(12).TextColor(t.Danger).LineHeight(1.5)
+			ui.Text(a.update.err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.LineHeight(1.5))
 		case a.update.message != "":
-			ui.Text(c, a.update.message).FontSize(12.5).TextColor(textSoft(c)).LineHeight(1.5)
+			ui.Text(a.update.message).Style(s.FontSize(12.5), s.TextColor(textSoft()), s.LineHeight(1.5))
 		}
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			label := tr("Check for updates")
 			if a.update.err != "" {
 				label = tr("Retry")
 			}
-			quietButtonDisabled(c, label, a.update.busy).OnClick(a.checkForUpdates)
+			quietButtonDisabled(label, a.update.busy).OnClick(a.action(a.checkForUpdates))
 			if a.update.releaseURL != "" {
-				quietButton(c, tr("View release notes")).FontSize(12).OnClick(func() {
+				quietButton(tr("View release notes")).Style(s.FontSize(12)).OnClick(a.action(func() {
 					_ = openExternal(a.update.releaseURL)
-				})
+				}))
 			}
 		})
-		hint(c, tr("The download is checked against the SHA-256 in checksums.txt on the release page. If the check fails, the current version is left alone."))
+		hint(tr("The download is checked against the SHA-256 in checksums.txt on the release page. If the check fails, the current version is left alone."))
 	})
 }
 
@@ -85,7 +85,7 @@ func (a *App) setUpdate(fn func(*updateState)) {
 		fn(&a.update)
 		return
 	}
-	a.win.Update(func() { fn(&a.update) })
+	a.post(func() { fn(&a.update) })
 }
 
 func (a *App) updateFailed(msg string) {

@@ -162,3 +162,16 @@ func TestParseReportScore(t *testing.T) {
 		}
 	}
 }
+
+func TestDailyEditorialContextKeepsPreferencesOutOfCommentInstructions(t *testing.T) {
+	const signals = "- 近期用户点赞喜欢的内容：体育"
+	context := dailyEditorialContext(signals)
+	for _, want := range []string{"内部选题与排序条件", signals, "点评只写新闻本身"} {
+		if !strings.Contains(context, want) {
+			t.Errorf("daily prompt missing %q", want)
+		}
+	}
+	if strings.Contains(context, "relevance_score") || strings.Contains(context, "说明与读者的关系") {
+		t.Fatal("daily prompt asks the editor to repeat private selection criteria")
+	}
+}

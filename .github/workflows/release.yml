@@ -168,8 +168,12 @@ jobs:
           if-no-files-found: error
 
   desktop-macos:
-    name: Build macOS app (universal DMG)
+    name: Build macOS app (${{ matrix.arch }})
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, amd64]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -178,11 +182,13 @@ jobs:
           cache: true
           cache-dependency-path: go-server/go.sum
       - name: Build DMG
+        env:
+          ARCH: ${{ matrix.arch }}
         run: bash scripts/package-desktop.sh macos "${VERSION}"
       - uses: actions/upload-artifact@v4
         with:
-          name: desktop-macos
-          path: dist/Grabby-*-macOS-*.dmg
+          name: desktop-macos-${{ matrix.arch }}
+          path: dist/Grabby-*-macOS-${{ matrix.arch }}.dmg
           if-no-files-found: error
 
   desktop-windows:
@@ -278,7 +284,7 @@ jobs:
           path: dist
       - uses: actions/download-artifact@v4
         with:
-          pattern: desktop-macos
+          pattern: desktop-macos-*
           path: dist
           merge-multiple: true
       - uses: actions/download-artifact@v4

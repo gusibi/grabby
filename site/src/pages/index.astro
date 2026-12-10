@@ -39,12 +39,13 @@ const jsonLdApp = JSON.stringify({
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "featureList": [
     "Real-browser web capture to clean Markdown",
-    "RSS and platform feed collection",
-    "AI scoring, categorization and summaries",
-    "Speech-to-text for videos without captions",
-    "AI morning / evening daily briefing",
-    "HTTP API, MCP tools and WebSocket protocol",
-    "Local SQLite storage"
+    "RSS, platform feeds and JS data-source plugins",
+    "Personal interest profile, curation rules, Read Later and custom channels",
+    "AI scoring, categorization, summaries, translation and in-app reader chat",
+    "Speech-to-text (ASR) for videos and podcasts without captions",
+    "AI morning / evening daily briefing and auto-generated MP3 daily podcast",
+    "Cloudflare R2 publishing with Astro web site and Podcast RSS 2.0 feed",
+    "Persistent execution logs, HTTP API, MCP tools and local SQLite storage"
   ],
   "author": { "@type": "Person", "name": "gusibi", "url": "https://github.com/gusibi" }
 });
@@ -87,8 +88,7 @@ const jsonLdSite = JSON.stringify({
               class="text-lg text-mute dark:text-[#888] max-w-xl mb-10 leading-relaxed"
               data-i18n="home.heroDesc"
             >
-              Grabby 用真实 Chrome 浏览器抓取任意网页，保留登录态；也能订阅 RSS、采集 X / Reddit / 小红书等平台内容。
-              AI 负责评分、分类、摘要和日报，数据默认只留在本机。
+              Grabby 用真实 Chrome 浏览器抓取任意网页并保留登录态，支持 RSS、X / Reddit / 小红书与 JS 数据源插件采集；结合个人兴趣画像、策展规则与 AI 精读，每天自动生成结构化日报和语音播客，数据默认只留在本机。
             </p>
             <div class="flex gap-4 flex-wrap">
               <a
@@ -245,28 +245,13 @@ const jsonLdSite = JSON.stringify({
                 <rect x="2" y="3" width="20" height="14" rx="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" />
               </svg>
             </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f1Title">真实浏览器抓取</h3>
+            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f1Title">真实浏览器抓取与转写</h3>
             <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f1Desc">
-              在 Chrome 中实际加载页面，JS 渲染、SPA、懒加载内容全都能拿到；保留登录态，支持整页截图。
+              在真实 Chrome 中加载 JS / SPA 页面并保留登录态，自动清洗出干净 Markdown 与整页截图；无字幕 YouTube 与播客自动语音转写。
             </p>
           </div>
 
-          <!-- Feature 2: Smart Content Extraction -->
-          <div
-            class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
-          >
-            <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
-              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" />
-              </svg>
-            </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f2Title">干净的 Markdown</h3>
-            <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f2Desc">
-              自动识别文章正文，过滤广告和导航，输出可直接阅读或交给 AI 的 Markdown，支持代码块、表格和公式。
-            </p>
-          </div>
-
-          <!-- Feature 3: Screenshots -->
+          <!-- Feature 2: RSS, Platforms & JS Plugins -->
           <div
             class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
           >
@@ -275,43 +260,58 @@ const jsonLdSite = JSON.stringify({
                 <path d="M4 11a9 9 0 0 1 9 9" /><path d="M4 4a16 16 0 0 1 16 16" /><circle cx="5" cy="19" r="1" />
               </svg>
             </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f3Title">RSS 与平台订阅</h3>
+            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f2Title">多平台订阅与 JS 插件</h3>
+            <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f2Desc">
+              RSS、网页源、X、Reddit、小红书统一入库；内置轻量 JS 数据源插件系统，支持自定义扩展来源、源健康监测与登录态过期提醒。
+            </p>
+          </div>
+
+          <!-- Feature 3: Interest Profile & Curation Rules -->
+          <div
+            class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
+          >
+            <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
+              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+              </svg>
+            </div>
+            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f3Title">兴趣画像与策展规则</h3>
             <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f3Desc">
-              RSS / API / 网页源定时采集，X、Reddit、小红书按关键词或板块追踪；YouTube 没有字幕时自动转写，统一收进内容库。
+              用个人兴趣画像指导 AI 相关性评分，配合关键词与域名策展规则实现提权、降权或静音；支持稍后读、自定义侧栏频道与偏好反馈。
             </p>
           </div>
 
-          <!-- Feature 4: MCP Protocol -->
+          <!-- Feature 4: AI Reader, Digest & Daily Podcast -->
           <div
             class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
           >
             <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
               <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" /><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" />
               </svg>
             </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f4Title">AI 自动分析</h3>
+            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f4Title">AI 精读、日报与播客</h3>
             <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f4Desc">
-              新内容自动评分、分类、生成摘要与点评，按阈值筛出「AI 优质」；在线模型目录可选模型，支持多家服务商、轮询与故障转移。
+              支持在线模型目录、多服务商轮询与故障转移；应用内一键全文翻译和 AI 追问，定时生成早晚报并自动转为 MP3 播客与 Podcast RSS。
             </p>
           </div>
 
-          <!-- Feature 5: Session Sharing -->
+          <!-- Feature 5: Execution Logs & Observability -->
           <div
             class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
           >
             <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
               <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="3" y="4" width="18" height="18" rx="2" /><line x1="16" y1="2" x2="16" y2="6" /><line x1="8" y1="2" x2="8" y2="6" /><line x1="3" y1="10" x2="21" y2="10" />
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" />
               </svg>
             </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f5Title">AI 日报</h3>
+            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f5Title">全链路执行记录</h3>
             <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f5Desc">
-              早报 / 晚报定时生成，只挑当天真正不能错过的内容，正文上限 20 条；支持回看、补生成和 RSS 订阅。
+              自动持久化保存日报生成、播客合成、Cloudflare R2 发布与音频转写的执行记录，随时核对耗时、状态与报错，支持一键导出诊断包。
             </p>
           </div>
 
-          <!-- Feature 6: Dual Backend -->
+          <!-- Feature 6: Local-first + API / MCP / i18n -->
           <div
             class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
           >
@@ -322,8 +322,86 @@ const jsonLdSite = JSON.stringify({
             </div>
             <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f6Title">本地优先 + API / MCP</h3>
             <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f6Desc">
-              Go 单二进制内置 HTTP / WebSocket / MCP 和 SQLite，桌面 App 打开即用；数据默认不出本机。
+              Go 单二进制内置 HTTP / WebSocket / MCP 与 SQLite，支持中英双语界面、AI 隐私授权开关与配置备份导出，数据默认只留在本机。
             </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Daily Podcast & Grabby News Showcase -->
+    <section id="podcast" class="py-24 border-t border-bord dark:border-[#222]">
+      <div class="max-w-6xl mx-auto px-8">
+        <div class="grid lg:grid-cols-12 gap-12 lg:gap-16 items-start fade-in">
+          <div class="lg:col-span-6">
+            <h2 class="font-mono font-semibold text-3xl sm:text-4xl tracking-tight mb-5" data-i18n="home.podcastTitle">
+              把每日日报变成你的专属播客
+            </h2>
+            <p class="text-base text-mute dark:text-[#888] leading-relaxed mb-6 max-w-[60ch]" data-i18n="home.podcastDesc">
+              Grabby 生成每日 AI 日报后，可自动按晚报口吻合成 MP3 语音播客并同步到 Cloudflare R2。你可以在自己的 Astro 站点在线阅读与收听，也能通过标准 Podcast RSS 2.0 订阅到 Apple Podcasts、小宇宙、Overcast 或 Pocket Casts。
+            </p>
+
+            <ul class="space-y-3 text-base text-[#1a1a1a] dark:text-[#e0e0e0] mb-8">
+              <li class="flex items-start gap-3">
+                <span class="mt-2 w-1.5 h-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+                <span data-i18n="home.podcastPoint1">优先使用免费小米 MiMo-V2.5-TTS（内置 9 种官方中英文音色下拉选择），未填 Key 时自动回退免密钥 Edge TTS，也支持 OpenAI 与自定义接口。</span>
+              </li>
+              <li class="flex items-start gap-3">
+                <span class="mt-2 w-1.5 h-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+                <span data-i18n="home.podcastPoint2">支持在设置页直接修改播客口播稿模板，去掉冗余寒暄，开头报出日期时间即可直奔新闻正文。</span>
+              </li>
+              <li class="flex items-start gap-3">
+                <span class="mt-2 w-1.5 h-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+                <span data-i18n="home.podcastPoint3">每次发布自动保存结构化 JSON、Markdown 原文、MP3 音频、站点主索引 index.json 与标准 podcast.xml，前端站点实时刷新无需重新构建。</span>
+              </li>
+            </ul>
+
+            <div class="flex flex-wrap items-center gap-6">
+              <a
+                href="https://grabby-news.onlinestool.com/"
+                target="_blank"
+                rel="noopener"
+                class="inline-flex items-center gap-2 px-7 py-3.5 bg-accent text-white rounded-lg font-mono text-sm font-semibold hover:bg-accent-hover transition-colors"
+                data-i18n="home.podcastDemoBtn"
+              >
+                访问播客站点 Demo →
+              </a>
+              <a
+                href="https://grabby-news.onlinestool.com/podcast.xml"
+                target="_blank"
+                rel="noopener"
+                class="font-mono text-sm text-mute dark:text-[#888] underline underline-offset-4 hover:text-accent transition-colors"
+                data-i18n="home.podcastRssLink"
+              >
+                查看 Demo Podcast RSS
+              </a>
+            </div>
+          </div>
+
+          <div class="lg:col-span-6 border-t lg:border-t-0 lg:border-l border-bord dark:border-[#222] pt-8 lg:pt-0 lg:pl-12">
+            <h3 class="font-mono font-semibold text-xl mb-6" data-i18n="home.podcastHowTitle">
+              如何使用每日播客
+            </h3>
+            <ol class="divide-y divide-bord dark:divide-[#222]">
+              <li class="pb-6">
+                <p class="font-mono font-semibold text-base mb-1.5" data-i18n="home.podcastStep1Title">1. 配置语音合成与口播模板</p>
+                <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.podcastStep1Desc">
+                  在桌面端「设置 → 阅读与转写」开启自动合成播客，填入小米 MiMo API Key 并下拉挑选音色（留空即使用免费 Edge TTS）；在「提示词与日报」可按需自定义播客口播模板。
+                </p>
+              </li>
+              <li class="py-6">
+                <p class="font-mono font-semibold text-base mb-1.5" data-i18n="home.podcastStep2Title">2. 绑定 Cloudflare R2 自动发布</p>
+                <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.podcastStep2Desc">
+                  在「设置 → 提示词与日报」填写 R2 Account ID、Bucket、API 令牌与公开域名，点击测试通过后，在「AI 日报」页一键生成播客并发布到 R2（也可随每日定时日报全自动执行）。
+                </p>
+              </li>
+              <li class="pt-6">
+                <p class="font-mono font-semibold text-base mb-1.5" data-i18n="home.podcastStep3Title">3. 部署 Astro 站点或客户端订阅</p>
+                <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.podcastStep3Desc">
+                  将仓库内置的 cloudflare-grabby-news 目录部署到 Cloudflare Pages 并绑定同一个 R2 存储桶，即可拥有像 grabby-news.onlinestool.com 一样的个人日报与播客网站，并把 /podcast.xml 添加到任意播客客户端。
+                </p>
+              </li>
+            </ol>
           </div>
         </div>
       </div>

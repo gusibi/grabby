@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -39,10 +40,10 @@ func adapterByID(id string) adapterInfo {
 	return adapters[0]
 }
 
-func (a *App) news(c *ui.Context) ui.Element {
-	return ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(24, 30).Gap(16).Children(func() {
-			a.errorBanner(c)
+func (a *App) news() ui.Element {
+	return ui.ScrollView().TrackScroll(a.scrollState("page:news")).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Padding(24, 30), style.Gap(16)).Children(func() {
+			a.errorBanner()
 
 			groups := map[string][]Source{}
 			for _, s := range a.sources {
@@ -53,43 +54,43 @@ func (a *App) news(c *ui.Context) ui.Element {
 				groups[g] = append(groups[g], s)
 			}
 
-			ui.Text(c, tr("Source groups")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
+			ui.Text(tr("Source groups")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3))
 			if len(groups) == 0 {
-				emptyState(c, tr("No groups yet"), tr("Give your feeds a topic group on the RSS Feeds page first."))
+				emptyState(tr("No groups yet"), tr("Give your feeds a topic group on the RSS Feeds page first."))
 			} else {
-				cols := int((a.contentWidth(c) - 64) / 250)
+				cols := int((a.contentWidth() - 64) / 250)
 				if cols < 2 {
 					cols = 2
 				}
 				if cols > 4 {
 					cols = 4
 				}
-				ui.Grid(c).Columns(cols).Gap(16).Children(func() {
+				ui.Box().Style(style.Columns(style.Repeat(cols, style.Fr(1))), style.Gap(16)).Children(func() {
 					for _, name := range groupNames(groups) {
-						a.groupCard(c, name, groups[name])
+						a.groupCard(name, groups[name])
 					}
 				})
 			}
 
-			a.platformCapture(c)
+			a.platformCapture()
 
-			ui.Text(c, tr("Recent page captures")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
+			ui.Text(tr("Recent page captures")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3))
 			if len(a.captures) == 0 {
-				hint(c, tr("Nothing captured yet. Run “Extract page as Markdown” and results appear here."))
+				hint(tr("Nothing captured yet. Run “Extract page as Markdown” and results appear here."))
 			} else {
-				flatPanel(c, func() {
+				flatPanel(func() {
 					for i, cap := range a.captures {
 						if i > 0 {
-							ui.Divider(c)
+							ui.Divider()
 						}
-						ui.Row(c).Padding(11, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-							ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-								ui.Text(c, orDefault(cap.Title, cap.URL)).FontSize(12.5).FontWeight(550).MaxLines(1)
-								ui.Text(c, cap.URL).FontSize(10.5).TextColor(textSoft(c)).Font("monospace").MaxLines(1)
+						ui.Row().Style(style.Padding(11, 16), style.Gap(12), style.Align(style.Center)).Children(func() {
+							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(3)).Children(func() {
+								ui.Text(orDefault(cap.Title, cap.URL)).Style(style.FontSize(12.5), style.FontWeight(550), style.MaxLines(1))
+								ui.Text(cap.URL).Style(style.FontSize(10.5), style.TextColor(textSoft()), style.Font("monospace"), style.MaxLines(1))
 							})
-							softChip(c, fmt.Sprintf(tr("%d characters"), cap.Chars))
+							softChip(fmt.Sprintf(tr("%d characters"), cap.Chars))
 							if cap.URL != "" {
-								quietButton(c, tr("Open")).FontSize(11).OnClick(func() { _ = openExternal(cap.URL) })
+								quietButton(tr("Open")).Style(style.FontSize(11)).OnClick(a.action(func() { _ = openExternal(cap.URL) }))
 							}
 						})
 					}
@@ -125,45 +126,43 @@ func groupDisplayName(name string) string {
 	return categoryDisplay(name)
 }
 
-func (a *App) groupCard(c *ui.Context, name string, list []Source) {
-	t := c.Theme()
+func (a *App) groupCard(name string, list []Source) {
+	c := ui.Current()
+	t := ui.Untrack(c.Theme)
 	names := make([]string, 0, len(list))
 	for _, s := range list {
 		names = append(names, s.Name)
 	}
-	card := ui.ButtonBase(c).Padding(0).Height(118).Background(t.Surface).Border(1, t.Border).Radius(14).
-		Cursor(ui.CursorPointer).Transition(ui.ElementTransition{Duration: 150 * time.Millisecond})
+	card := ui.ButtonBase().Style(style.Padding(0), style.Height(118), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(14), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
 	if !t.Dark {
-		card = card.Shadow(0, 6, 18, -8, ui.Hex("#000000").Alpha(0.09))
+		card = card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -8, Color: style.Hex("#000000").Alpha(0.09)}))
 	}
-	if card.Hovered() {
-		card.BorderColor(t.Text.Alpha(0.16))
-	}
+	card.Style(style.Hover(style.BorderColor(style.Palette.Text.Alpha(0.16))))
 	card.Children(func() {
-		ui.Column(c).Grow(1).Padding(15, 17).Gap(6).Children(func() {
-			ui.Text(c, groupDisplayName(name)).FontSize(14).FontWeight(650).LetterSpacing(-0.2).MaxLines(1)
-			ui.Text(c, fmt.Sprintf(trn(len(list), "%d source", "%d sources"), len(list))).FontSize(10.5).TextColor(textFaint(c))
-			ui.Text(c, truncate(strings.Join(names, tr(", ")), 44)).FontSize(11).TextColor(textSoft(c)).MaxLines(2).LineHeight(1.5)
+		ui.Column().Style(style.Grow(1), style.Padding(15, 17), style.Gap(6)).Children(func() {
+			ui.Text(groupDisplayName(name)).Style(style.FontSize(14), style.FontWeight(650), style.LetterSpacing(-0.2), style.MaxLines(1))
+			ui.Textf(trn(len(list), "%d source", "%d sources"), len(list)).Style(style.FontSize(10.5), style.TextColor(textFaint()))
+			ui.Text(truncate(strings.Join(names, tr(", ")), 44)).Style(style.FontSize(11), style.TextColor(textSoft()), style.MaxLines(2), style.LineHeight(1.5))
 		})
 	})
-	if card.Clicked() {
+	card.OnClick(a.action(func() {
 		f := newFilter()
 		f.SourceCategory = name
 		a.filters["library"] = f
 		a.navigate("library")
 		a.reloadView("library")
-	}
+	}))
 }
 
-func (a *App) platformCapture(c *ui.Context) {
+func (a *App) platformCapture() {
 	info := adapterByID(a.adapter)
-	cardSurface(c, 16).Children(func() {
-		ui.Column(c).Padding(20, 22).Gap(12).Children(func() {
-			ui.Text(c, tr("Platform capture")).FontSize(17).FontWeight(650).LetterSpacing(-0.2)
-			hint(c, tr("Grabby relays the request to your Chrome extension, which runs it in the real browser with your signed-in sessions. Make sure the extension is connected first."))
-			ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {
-				ui.Column(c).Gap(5).Width(230).Shrink(0).Children(func() {
-					ui.Text(c, tr("Action")).FontSize(11).TextColor(textSoft(c))
+	cardSurface(16).Children(func() {
+		ui.Column().Style(style.Padding(20, 22), style.Gap(12)).Children(func() {
+			ui.Text(tr("Platform capture")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.2))
+			hint(tr("Grabby relays the request to your Chrome extension, which runs it in the real browser with your signed-in sessions. Make sure the extension is connected first."))
+			ui.Row().Style(style.Gap(10), style.Align(style.End)).Children(func() {
+				ui.Column().Style(style.Gap(5), style.Width(230), style.NoShrink(true)).Children(func() {
+					ui.Text(tr("Action")).Style(style.FontSize(11), style.TextColor(textSoft()))
 					labels := make([]string, 0, len(adapters))
 					idx := 0
 					for i, ad := range adapters {
@@ -173,39 +172,42 @@ func (a *App) platformCapture(c *ui.Context) {
 						}
 					}
 					sel := labels[idx]
-					if ui.Select(c, &sel, labels).Changed() {
+					selectInput(&sel, labels).OnChange(a.action(func() {
 						for i, ad := range adapters {
 							if labels[i] == sel {
 								a.adapter = ad.ID
 								break
 							}
 						}
-					}
+					}))
 				})
-				ui.Column(c).Gap(5).Grow(1).Children(func() {
-					ui.Text(c, tr("Parameters")).FontSize(11).TextColor(textSoft(c))
-					ui.TextInput(c, &a.adapterValue).Placeholder(tr(info.Hint))
+				ui.Column().Style(style.Gap(5), style.Grow(1)).Children(func() {
+					ui.Text(tr("Parameters")).Style(style.FontSize(11), style.TextColor(textSoft()))
+					textInput(&a.adapterValue).Placeholder(tr(info.Hint))
 				})
 				btnLabel := tr("Run capture")
 				if a.adapterBusy {
 					btnLabel = tr("Capturing…")
 				}
-				b := primaryButton(c, btnLabel, a.adapterBusy)
-				if b.Clicked() && !a.adapterBusy {
+				b := primaryButton(btnLabel, a.adapterBusy)
+				b.OnClick(a.action(func() {
+					if a.adapterBusy {
+						return
+					}
 					a.runCapture()
-				}
+				}))
 			})
 			if a.adapterResult != "" {
-				ui.Divider(c)
-				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, tr("Result")).FontSize(12).FontWeight(600).Grow(1)
-					quietButton(c, tr("Copy")).FontSize(11).OnClick(func() {
+				ui.Divider()
+				ui.Row().Style(style.Align(style.Center)).Children(func() {
+					ui.Text(tr("Result")).Style(style.FontSize(12), style.FontWeight(600), style.Grow(1))
+					quietButton(tr("Copy")).Style(style.FontSize(11)).OnClick(a.action(func() {
 						a.copyText(a.adapterResult)
-					})
-					quietButton(c, tr("Clear")).FontSize(11).OnClick(func() { a.adapterResult = "" })
+					}))
+					quietButton(tr("Clear")).Style(style.FontSize(11)).OnClick(a.action(func() { a.adapterResult = "" }))
 				})
-				ui.Scroll(c).Height(260).Children(func() {
-					ui.Text(c, a.adapterResult).Font("monospace").FontSize(11).Selectable().MaxWidth(900)
+				ui.ScrollView().TrackScroll(a.scrollState("news:result")).Style(style.Height(260)).Children(func() {
+					ui.Text(a.adapterResult).Style(style.Font("monospace"), style.FontSize(11), style.MaxWidth(900)).Selectable()
 				})
 			}
 		})
@@ -225,7 +227,7 @@ func (a *App) runCapture() {
 		} else {
 			raw, err = a.client.platformCapture(adapter, value)
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.adapterBusy = false
 			if err != nil {
 				a.adapterResult = tr("Capture failed: %s", err.Error())
@@ -255,7 +257,7 @@ func prettyJSON(raw []byte) string {
 }
 
 func (a *App) copyText(s string) {
-	a.win.Update(func() {
+	a.post(func() {
 		// Clipboard access needs the view's context; queue a one-shot field read
 		// by the view is overkill, so use the app-level clipboard module.
 		clipboardWrite(s)

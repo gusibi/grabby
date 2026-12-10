@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 // DesktopSettings holds preferences owned by the desktop app rather than the
@@ -23,7 +24,8 @@ type DesktopSettings struct {
 	AIConsent bool `json:"ai_consent"`
 	// Language overrides the interface language: "auto" follows the system,
 	// "zh" or "en" pins it. An empty value means "auto".
-	Language string `json:"language"`
+	Language                   string   `json:"language"`
+	ExpandedSubscriptionGroups []string `json:"expanded_subscription_groups,omitempty"`
 }
 
 const desktopSettingsFile = "desktop-settings.json"
@@ -68,7 +70,20 @@ func LoadDesktopSettings() DesktopSettings {
 	return s
 }
 
-func SaveDesktopSettings(s DesktopSettings) error {
+var desktopSettingsWrite sync.Mutex
+
+// UpdateDesktopSettings serializes preference edits in the embedded server and UI.
+func UpdateDesktopSettings(update func(*DesktopSettings) error) (DesktopSettings, error) {
+	desktopSettingsWrite.Lock()
+	defer desktopSettingsWrite.Unlock()
+	settings := LoadDesktopSettings()
+	if err := update(&settings); err != nil {
+		return settings, err
+	}
+	return settings, saveDesktopSettings(settings)
+}
+
+func saveDesktopSettings(s DesktopSettings) error {
 	s.Version = 1
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {

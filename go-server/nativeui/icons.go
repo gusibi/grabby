@@ -10,6 +10,8 @@ func mustFillIcon(paths string) *ui.SVG {
 	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor">` + paths + `</svg>`))
 }
 
+const thumbOutline = `<path d="M6.5 8.25v9.25h-4v-9.25zM6.5 9l3.1-4.75V2.5h1.1a1.8 1.8 0 0 1 1.8 1.8v3.2h3.2a1.7 1.7 0 0 1 1.65 2.1l-1.45 6.45a1.85 1.85 0 0 1-1.8 1.45h-4.55a3.1 3.1 0 0 1-1.6-.45l-1.45-.9"/>`
+
 var (
 	iconToday     = mustIcon(`<rect x="2.5" y="3.5" width="15" height="13" rx="2.5"/><path d="M2.5 8h15M6.5 2.5v2M13.5 2.5v2"/>`)
 	iconLibrary   = mustIcon(`<rect x="2.5" y="3" width="6" height="14" rx="1.5"/><rect x="10.5" y="3" width="7" height="6" rx="1.5"/><rect x="10.5" y="11" width="7" height="6" rx="1.5"/>`)
@@ -28,6 +30,11 @@ var (
 	iconPlus      = mustIcon(`<path d="M10 4v12M4 10h12"/>`)
 	iconRefresh   = mustIcon(`<path d="M16.2 10a6.2 6.2 0 1 1-1.9-4.5"/><path d="M16.5 3v4.2h-4.2"/>`)
 	iconChevronL  = mustIcon(`<path d="M12.5 4.5 7 10l5.5 5.5"/>`)
+	iconFolder    = mustIcon(`<path d="M2.5 6a2 2 0 0 1 2-2h4l2 2h5a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-11a2 2 0 0 1-2-2z"/>`)
+	iconChevronD  = mustIcon(`<path d="M4.5 7.5 10 13l5.5-5.5"/>`)
+	iconThumbUp   = mustIcon(thumbOutline)
+	iconThumbDown = mustIcon(`<g transform="rotate(180 10 10)">` + thumbOutline + `</g>`)
+	iconReadLater = mustIcon(`<path d="M6 3h8a1.5 1.5 0 0 1 1.5 1.5V17L10 13.5 4.5 17V4.5A1.5 1.5 0 0 1 6 3z"/>`)
 	iconChevronR  = mustIcon(`<path d="M7.5 4.5 13 10l-5.5 5.5"/>`)
 	iconGrid      = mustIcon(`<rect x="3" y="3" width="6" height="6" rx="1"/><rect x="11" y="3" width="6" height="6" rx="1"/><rect x="3" y="11" width="6" height="6" rx="1"/><rect x="11" y="11" width="6" height="6" rx="1"/>`)
 	iconList      = mustIcon(`<path d="M3.5 5h13M3.5 10h13M3.5 15h13"/>`)

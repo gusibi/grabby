@@ -28,6 +28,13 @@ func TestModelPickerOffersCatalogCheckboxes(t *testing.T) {
 	a.view = "settings"
 	tester := ui.NewTester(a.View, 1280, 1000)
 	tester.Frame()
+	if tester.HasText("claude-haiku-5-5") {
+		t.Fatal("catalog should be collapsed initially")
+	}
+	if err := tester.Click("管理模型"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
 	for _, want := range []string{"首选模型", "claude-sonnet-5-5", "claude-haiku-5-5", "已选 1 个"} {
 		if !tester.HasText(want) {
 			t.Fatalf("model tab misses %q", want)
@@ -66,6 +73,7 @@ func TestToggleProfileModelKeepsPreferredModel(t *testing.T) {
 func TestManualModelEntryAddsModel(t *testing.T) {
 	a := pickerFixture()
 	a.view = "settings"
+	a.aiModelPickerOpen = true
 	a.aiManualOpen = true
 	a.aiManualModel = "my-relay-model"
 	tester := ui.NewTester(a.View, 1280, 1000)
@@ -91,5 +99,30 @@ func TestCatalogProviderMatchesCustomBaseURL(t *testing.T) {
 	cp := a.catalogProviderFor(p)
 	if cp == nil || cp.ID != "deepseek" {
 		t.Fatalf("catalog provider = %+v, want deepseek", cp)
+	}
+}
+
+func TestEditingProfileKeepsSavedPreferredProfile(t *testing.T) {
+	a := pickerFixture()
+	a.view = "settings"
+	a.aiSettings.Profiles = append(a.aiSettings.Profiles, ProviderProfile{
+		ID: "other", Name: "Relay", Provider: "custom", Models: []string{"model-two"}, Priority: 2,
+	})
+	a.aiDraft = nil
+	tester := ui.NewTester(a.View, 1280, 1000)
+	tester.Frame()
+	if err := tester.Click("Relay · custom"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !tester.HasText("正在编辑 Relay · custom") || a.aiDraft.ActiveProfileID != "p1" {
+		t.Fatal("editing selection changed the preferred profile")
+	}
+	if err := tester.Click("设为首选"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if a.aiDraft.ActiveProfileID != "other" || a.aiSettings.ActiveProfileID != "p1" {
+		t.Fatal("setting the preferred profile did not stay in the draft")
 	}
 }

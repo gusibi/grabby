@@ -6,6 +6,7 @@ import (
 	"go-server/internal/config"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -60,7 +61,7 @@ func (a *App) disableAIProcessing() {
 	cp.Enabled = false
 	go func() {
 		err := a.client.saveAISettings(cp)
-		a.win.Update(func() {
+		a.post(func() {
 			if err != nil {
 				a.notifyErr(tr("Could not turn off AI processing: %s", err.Error()))
 				return
@@ -77,9 +78,11 @@ func (a *App) disableAIProcessing() {
 // fields another panel owns: the API token and external-access switch are
 // written by the settings page, the guide and consent flags by this one.
 func (a *App) saveDesktopPrefs(mut func(*config.DesktopSettings)) {
-	cfg := config.LoadDesktopSettings()
-	mut(&cfg)
-	if err := config.SaveDesktopSettings(cfg); err != nil {
+	_, err := config.UpdateDesktopSettings(func(cfg *config.DesktopSettings) error {
+		mut(cfg)
+		return nil
+	})
+	if err != nil {
 		a.notifyErr(tr("Could not save settings: %s", err.Error()))
 	}
 }
@@ -87,7 +90,7 @@ func (a *App) saveDesktopPrefs(mut func(*config.DesktopSettings)) {
 // onboardingDialog is the first-run guide. It is a modal rather than a page
 // so a new install cannot wander into an empty library before learning that
 // the Chrome extension is what fills it.
-func (a *App) onboardingDialog(c *ui.Context) {
+func (a *App) onboardingDialog() {
 	if !a.onboardingOpen {
 		return
 	}
@@ -100,25 +103,25 @@ func (a *App) onboardingDialog(c *ui.Context) {
 	}
 	a.onboardingStep = step
 
-	ui.Modal(c, &a.onboardingOpen, func() {
-		ui.Column(c).Width(520).MaxWidthPercent(92).Gap(18).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-				a.brandMark(c)
-				ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-					ui.Text(c, tr(onboardingTitles[step])).FontSize(20).FontWeight(700).LetterSpacing(-0.3)
-					ui.Text(c, tr("Step %d of %d", step+1, onboardingSteps)).FontSize(11.5).TextColor(textFaint(c))
+	a.modal(&a.onboardingOpen, func() {
+		ui.Column().Style(s.Width(520), s.MaxWidth(s.Percent(92)), s.Gap(18)).Children(func() {
+			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+				a.brandMark()
+				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Text(tr(onboardingTitles[step])).Style(s.FontSize(20), s.FontWeight(700), s.LetterSpacing(-0.3))
+					ui.Text(tr("Step %d of %d", step+1, onboardingSteps)).Style(s.FontSize(11.5), s.TextColor(textFaint()))
 				})
 			})
-			stepDots(c, step)
+			stepDots(step)
 			switch step {
 			case 0:
-				a.onboardingWelcome(c)
+				a.onboardingWelcome()
 			case 1:
-				a.onboardingExtension(c)
+				a.onboardingExtension()
 			case 2:
-				a.onboardingConnection(c)
+				a.onboardingConnection()
 			default:
-				a.onboardingAI(c)
+				a.onboardingAI()
 			}
 		})
 	})
@@ -132,125 +135,124 @@ var onboardingTitles = [onboardingSteps]string{
 }
 
 // stepDots draws the progress rail: a filled bar for each step reached.
-func stepDots(c *ui.Context, step int) {
-	t := c.Theme()
-	ui.Row(c).Gap(6).Children(func() {
+func stepDots(step int) {
+	ui.Row().Style(s.Gap(6)).Children(func() {
 		for i := 0; i < onboardingSteps; i++ {
-			color := t.Border
+			color := s.Palette.Border
 			if i <= step {
-				color = t.Accent
+				color = s.Palette.Accent
 			}
-			ui.Box(c).Grow(1).Height(3).Radius(2).Background(color)
+			ui.Box().Style(s.Grow(1), s.Height(3), s.Radius(2), s.Background(color))
 		}
 	})
 }
 
-func (a *App) onboardingWelcome(c *ui.Context) {
-	hint(c, tr("Grabby captures pages through the browser you're already signed in to, then archives them in a local SQLite database. No cloud account, and nothing is uploaded by default."))
-	hint(c, tr("Only after you set up an AI model does an item's text get sent to the provider you chose."))
-	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		quietButton(c, tr("Skip the guide")).OnClick(func() { a.finishOnboarding() })
-		if primaryButton(c, tr("Get started"), false).Clicked() {
+func (a *App) onboardingWelcome() {
+	hint(tr("Grabby captures pages through the browser you're already signed in to, then archives them in a local SQLite database. No cloud account, and nothing is uploaded by default."))
+	hint(tr("Only after you set up an AI model does an item's text get sent to the provider you chose."))
+	ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		quietButton(tr("Skip the guide")).OnClick(a.action(func() { a.finishOnboarding() }))
+		primaryButton(tr("Get started"), false).OnClick(a.action(func() {
 			a.onboardingStep = 1
-		}
+		}))
 	})
 }
 
-func (a *App) onboardingExtension(c *ui.Context) {
-	hint(c, tr("Captures run in the Chrome extension, which opens pages in your real, signed-in browser. Install it first and keep Chrome running."))
-	ui.Box(c).Padding(12, 14).Radius(10).Background(bgSubtle(c)).Children(func() {
-		ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("The extension connects to the app on this computer automatically — no address to copy.")).FontSize(12).TextColor(textSoft(c)).Grow(1).MinWidth(0)
-			if quietButton(c, tr("Open the Chrome Web Store")).Clicked() {
+func (a *App) onboardingExtension() {
+	hint(tr("Captures run in the Chrome extension, which opens pages in your real, signed-in browser. Install it first and keep Chrome running."))
+	ui.Box().Style(s.Padding(12, 14), s.Radius(10), s.Background(bgSubtle())).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(tr("The extension connects to the app on this computer automatically — no address to copy.")).Style(s.FontSize(12), s.TextColor(textSoft()), s.Grow(1), s.MinWidth(0))
+			quietButton(tr("Open the Chrome Web Store")).OnClick(a.action(func() {
 				_ = mygo.Shell.OpenExternal(chromeStoreURL)
-			}
+			}))
 		})
 	})
-	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		quietButton(c, tr("Back")).OnClick(func() { a.onboardingStep = 0 })
-		if primaryButton(c, tr("Extension installed, next"), false).Clicked() {
+	ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		quietButton(tr("Back")).OnClick(a.action(func() { a.onboardingStep = 0 }))
+		primaryButton(tr("Extension installed, next"), false).OnClick(a.action(func() {
 			a.onboardingStep = 2
 			a.checkBrowserConnection()
-		}
+		}))
 	})
 }
 
-func (a *App) onboardingConnection(c *ui.Context) {
-	hint(c, tr("The extension connects to ws://localhost:%d/ws_browser. If that port is taken, the app picks the next free one and shows it below.", a.port()))
-	t := c.Theme()
+func (a *App) onboardingConnection() {
+	hint(tr("The extension connects to ws://localhost:%d/ws_browser. If that port is taken, the app picks the next free one and shows it below.", a.port()))
+
 	online := a.onlineBrowserCount()
 	connected := a.browserConnected()
-	color, label := t.Danger, tr("Not connected")
+	color, label := s.Palette.Danger, tr("Not connected")
 	if connected {
-		color, label = t.Success, trn(online, "Connected to %d browser", "Connected to %d browsers")
+		color, label = s.Palette.Success, trn(online, "Connected to %d browser", "Connected to %d browsers")
 		label = fmt.Sprintf(label, online)
 		if online == 0 {
 			label = tr("Extension connected")
 		}
 	}
-	ui.Box(c).Padding(12, 14).Radius(10).Background(color.Alpha(0.08)).Children(func() {
-		ui.Row(c).Gap(9).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Size(7, 7).Radius(4).Background(color)
-			ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(color).Grow(1).MinWidth(0)
-			if quietButton(c, tr("Check again")).Clicked() {
+	ui.Box().Style(s.Padding(12, 14), s.Radius(10), s.Background(color.Alpha(0.08))).Children(func() {
+		ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(7), s.Height(7), s.Radius(4), s.Background(color))
+			ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(600), s.TextColor(color), s.Grow(1), s.MinWidth(0))
+			quietButton(tr("Check again")).OnClick(a.action(func() {
 				a.checkBrowserConnection()
-			}
+			}))
 		})
 	})
-	hint(c, tr("If it doesn't connect, check that the extension is enabled, Chrome is running, and the port in the extension settings matches the one shown here."))
-	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		quietButton(c, tr("Back")).OnClick(func() { a.onboardingStep = 1 })
+	hint(tr("If it doesn't connect, check that the extension is enabled, Chrome is running, and the port in the extension settings matches the one shown here."))
+	ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		quietButton(tr("Back")).OnClick(a.action(func() { a.onboardingStep = 1 }))
 		next := tr("Continue")
 		if !connected {
 			next = tr("Skip for now, next")
 		}
-		if primaryButton(c, next, false).Clicked() {
+		primaryButton(next, false).OnClick(a.action(func() {
 			a.onboardingStep = 3
-		}
+		}))
 	})
 }
 
-func (a *App) onboardingAI(c *ui.Context) {
-	hint(c, tr("Once you set up an AI provider, Grabby sends item text to it for quality scoring, summaries, translation and digests. Your API key stays in the local data folder and never goes to a Grabby server."))
-	ui.Box(c).Padding(12, 14).Radius(10).Background(bgSubtle(c)).Children(func() {
+func (a *App) onboardingAI() {
+	hint(tr("Once you set up an AI provider, Grabby sends item text to it for quality scoring, summaries, translation and digests. Your API key stays in the local data folder and never goes to a Grabby server."))
+	ui.Box().Style(s.Padding(12, 14), s.Radius(10), s.Background(bgSubtle())).Children(func() {
 		consent := a.aiConsent
-		if ui.Checkbox(c, &consent, tr("I understand and agree to send content to the AI provider I configure")).Changed() {
+		checkboxInput(&consent, tr("I understand and agree to send content to the AI provider I configure")).OnChange(a.action(func() {
 			a.setAIConsent(consent)
-		}
+		}))
 	})
-	ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-		quietButton(c, tr("Back")).OnClick(func() { a.onboardingStep = 2 })
-		if quietButton(c, tr("Set up later")).Clicked() {
+	ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+		quietButton(tr("Back")).OnClick(a.action(func() { a.onboardingStep = 2 }))
+		quietButton(tr("Set up later")).OnClick(a.action(func() {
 			a.finishOnboarding()
-		}
-		if primaryButton(c, tr("Set up a model"), false).Clicked() {
+		}))
+		primaryButton(tr("Set up a model"), false).OnClick(a.action(func() {
 			a.finishOnboarding()
 			a.settingsTab = "models"
 			a.navigate("settings")
-		}
+		}))
 	})
 }
 
 // consentDialog asks for permission to send content to the user's own model
 // provider, shown when they enable AI in settings without having agreed yet.
-func (a *App) consentDialog(c *ui.Context) {
+func (a *App) consentDialog() {
 	if !a.consentAsk {
 		return
 	}
-	ui.Modal(c, &a.consentAsk, func() {
-		ui.Column(c).Width(460).MaxWidthPercent(92).Gap(14).Children(func() {
-			ui.Text(c, tr("Turn on AI")).FontSize(17).FontWeight(700)
-			hint(c, tr("With AI on, analysis, digests, translation and chat send the relevant titles, text or links to the model provider you configured — OpenAI, DeepSeek, or a local model you run."))
-			hint(c, tr("Grabby has no servers of its own and sends your data nowhere else. You can turn this off any time under Settings → About → Privacy & data."))
-			ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
-				if quietButton(c, tr("Cancel")).Clicked() {
+	a.modal(&a.consentAsk, func() {
+		ui.Column().Style(s.Width(460), s.MaxWidth(s.Percent(92)), s.Gap(14)).Children(func() {
+			ui.Text(tr("Turn on AI")).Style(s.FontSize(17), s.FontWeight(700))
+			hint(tr("With AI on, analysis, digests, translation and chat send the relevant titles, text or links to the model provider you configured — OpenAI, DeepSeek, or a local model you run."))
+			hint(tr("Grabby has no servers of its own and sends your data nowhere else. You can turn this off any time under Settings → About → Privacy & data."))
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				quietButton(tr("Cancel")).OnClick(a.action(func() {
 					a.consentAsk = false
-				}
-				if primaryButton(c, tr("Agree and turn on"), false).Clicked() {
+				}))
+				primaryButton(tr("Agree and turn on"), false).OnClick(a.action(func() {
 					a.consentAsk = false
 					a.setAIConsent(true)
 					a.saveAIDraft()
-				}
+				}))
 			})
 		})
 	})
@@ -259,6 +261,6 @@ func (a *App) consentDialog(c *ui.Context) {
 func (a *App) checkBrowserConnection() {
 	a.browserRefresh.invalidate()
 	if a.win != nil {
-		a.win.Invalidate()
+		a.invalidateView()
 	}
 }

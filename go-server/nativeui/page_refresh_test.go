@@ -60,6 +60,31 @@ func TestTodaySourceAlertOpensAffectedSources(t *testing.T) {
 	}
 }
 
+func TestSourceSearchUpdatesResultsAndKeepsFocus(t *testing.T) {
+	a := fixtureApp()
+	a.view = "sources"
+	a.sources = []Source{
+		{ID: "apple", Name: "Apple News", URL: "https://example.com/apple", Type: "rss", Enabled: 1},
+		{ID: "apricot", Name: "Apricot News", URL: "https://example.com/apricot", Type: "rss", Enabled: 1},
+	}
+	tester := ui.NewTester(a.View, 1280, 840)
+	tester.Frame()
+	if err := tester.Focus("搜索"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Type("ap")
+	tester.Type("ple")
+	if !tester.Focused("搜索") || !tester.HasText("Apple News") || tester.HasText("Apricot News") {
+		t.Fatalf("typing should filter results and keep focus, got %q", tester.Texts())
+	}
+	if err := tester.Click("清除筛选"); err != nil {
+		t.Fatal(err)
+	}
+	if a.sourceFilterQuery != "" || !tester.HasText("Apricot News") {
+		t.Fatalf("clearing the search should show both sources, got %q", tester.Texts())
+	}
+}
+
 func TestSourcePageAndOpenLogsRefreshInPlace(t *testing.T) {
 	var revision atomic.Int32
 	var failSources atomic.Bool
@@ -87,10 +112,10 @@ func TestSourcePageAndOpenLogsRefreshInPlace(t *testing.T) {
 	a.openSourceLogs(Source{ID: "example", Name: "Fixture"})
 	updates := make(chan func(), 4)
 	dispatch := func(fn func()) { updates <- fn }
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.refreshPage(c, dispatch)
-		a.refreshSourceLogs(c, dispatch)
-		a.View(c)
+	tester := ui.NewTester(func() {
+		a.refreshPage(dispatch)
+		a.refreshSourceLogs(dispatch)
+		a.View()
 	}, 1180, 780)
 	applyUntil := func(done func() bool, message string) {
 		t.Helper()
@@ -100,6 +125,7 @@ func TestSourcePageAndOpenLogsRefreshInPlace(t *testing.T) {
 			select {
 			case fn := <-updates:
 				fn()
+				a.invalidateView()
 				tester.Frame()
 			case <-deadline.C:
 				t.Fatal(message)

@@ -52,6 +52,10 @@ func (d *Database) GetScrapedItems(f ItemsFilter) ([]ScrapedItem, string, error)
 		WHERE COALESCE(i.muted, 0) = 0
 	`
 	var args []any
+	if sources, scopeArgs := subscriptionSourceQuery(f.SubscriptionScope); sources != "" {
+		query += " AND i.source_id IN (" + sources + ")"
+		args = append(args, scopeArgs...)
+	}
 
 	if f.Category != "" && f.Category != "all" {
 		query += " AND i.category = ?"

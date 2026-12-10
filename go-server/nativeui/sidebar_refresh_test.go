@@ -52,9 +52,9 @@ func TestSidebarRefreshWithoutNavigation(t *testing.T) {
 	a.client = NewClient(server.URL)
 	a.view = "sources"
 	updates := make(chan func(), 4)
-	tester := ui.NewTester(func(c *ui.Context) {
-		a.refreshSidebar(c, func(fn func()) { updates <- fn })
-		a.View(c)
+	tester := ui.NewTester(func() {
+		a.refreshSidebar(func(fn func()) { updates <- fn })
+		a.View()
 	}, 1180, 750)
 	applyRequests := func(n int) {
 		t.Helper()
@@ -62,6 +62,7 @@ func TestSidebarRefreshWithoutNavigation(t *testing.T) {
 			select {
 			case update := <-updates:
 				update()
+				a.invalidateView()
 			case <-time.After(2 * time.Second):
 				t.Fatal("sidebar refresh did not finish")
 			}

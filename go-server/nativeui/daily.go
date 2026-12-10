@@ -9,33 +9,39 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+
+	domainai "go-server/internal/domain/ai"
 )
 
 // dailyView is a master-detail page: the rail lists every report generated,
 // and the one chosen is read on the right, as an item's reader pane. A narrow
 // window drops the rail and stacks the report above the history.
-func (a *App) dailyView(c *ui.Context) ui.Element {
-	avail, rail := a.dailyAvail(c)
-	return ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+func (a *App) dailyView() ui.Element {
+	avail, rail := a.dailyAvail()
+	return ui.Row().Style(style.Grow(1), style.Align(style.Stretch)).Children(func() {
 		if rail {
-			a.dailyRail(c)
+			a.dailyRail()
 		}
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 			// The toolbar spans the pane as a toolbar does; the report below it
 			// keeps a reading width and centers in what is left.
-			ui.Column(c).Padding(20, 26, 12, 26).Shrink(0).Gap(12).Children(func() {
-				a.errorBanner(c)
-				a.dailyToolbar(c)
+			ui.Column().Style(style.Padding(20, 26, 12, 26), style.NoShrink(true), style.Gap(12)).Children(func() {
+				a.errorBanner()
+				a.dailyToolbar()
 			})
-			ui.Scroll(c).Grow(1).Children(func() {
-				centeredIn(c, avail, 940, func() {
-					ui.Column(c).Grow(1).Padding(0, 26, 32, 26).Gap(16).Children(func() {
-						a.dailyBody(c)
-						a.dailyTaskLogs(c)
+			ui.ScrollView().TrackScroll(a.scrollState("page:daily")).Style(style.Grow(1)).Children(func() {
+				centeredIn(avail, 940, func() {
+					ui.Column().Style(style.Grow(1), style.Padding(0, 26, 32, 26), style.Gap(16)).Children(func() {
+						if a.dailyLogsOpen {
+							a.dailyTaskLogs()
+						} else {
+							a.dailyBody()
+						}
 						if !rail {
-							a.dailyHistory(c)
+							a.dailyHistory()
 						}
 					})
 				})
@@ -48,26 +54,27 @@ const dailyRailWidth = 273
 
 // dailyAvail is the width the report pane gets, and whether the history rail
 // is shown beside it.
-func (a *App) dailyAvail(c *ui.Context) (float32, bool) {
-	avail := a.contentWidth(c)
+func (a *App) dailyAvail() (float32, bool) {
+	avail := a.contentWidth()
 	if avail >= 900 {
 		return avail - dailyRailWidth, true
 	}
 	return avail, false
 }
 
-func (a *App) dailyToolbar(c *ui.Context) {
-	avail, _ := a.dailyAvail(c)
+func (a *App) dailyToolbar() {
+	avail, _ := a.dailyAvail()
 	compact := avail < 780
 	fields := func() {
-		ui.Column(c).Gap(5).Width(150).Shrink(0).Children(func() {
-			ui.Text(c, tr("Date")).FontSize(10.5).TextColor(textFaint(c))
-			if ui.TextInput(c, &a.dailyDateDraft).Font("monospace").Submitted() {
+		ui.Column().Style(style.Gap(5), style.Width(150), style.NoShrink(true)).Children(func() {
+			ui.Text(tr("Date")).Style(style.FontSize(10.5), style.TextColor(textFaint()))
+			textInput(&a.dailyDateDraft).OnSubmit(a.action(func() {
 				a.chooseDaily(a.dailyDateDraft, a.dailyType)
-			}
+			})).Style(style.Font("monospace"))
+
 		})
-		ui.Column(c).Gap(5).Width(120).Shrink(0).Children(func() {
-			ui.Text(c, tr("Type")).FontSize(10.5).TextColor(textFaint(c))
+		ui.Column().Style(style.Gap(5), style.Width(120), style.NoShrink(true)).Children(func() {
+			ui.Text(tr("Type")).Style(style.FontSize(10.5), style.TextColor(textFaint()))
 			labels := []string{tr("Daily digest"), tr("Morning digest"), tr("Evening digest")}
 			ids := []string{"daily", "morning", "evening"}
 			cur := labels[0]
@@ -76,54 +83,59 @@ func (a *App) dailyToolbar(c *ui.Context) {
 					cur = labels[i]
 				}
 			}
-			if ui.Select(c, &cur, labels).Changed() {
+			selectInput(&cur, labels).OnChange(a.action(func() {
 				for i, label := range labels {
 					if label == cur {
 						a.chooseDaily(a.dailyDate, ids[i])
 					}
 				}
-			}
+			}))
 		})
 	}
 	nav := func() {
-		quietButton(c, tr("Previous day")).FontSize(12).OnClick(func() { a.shiftDaily(-1) })
-		quietButton(c, tr("Next day")).FontSize(12).OnClick(func() { a.shiftDaily(1) })
-		quietButton(c, tr("Today")).FontSize(12).OnClick(func() {
+		quietButton(tr("Previous day")).Style(style.FontSize(12)).OnClick(a.action(func() { a.shiftDaily(-1) }))
+		quietButton(tr("Next day")).Style(style.FontSize(12)).OnClick(a.action(func() { a.shiftDaily(1) }))
+		quietButton(tr("Today")).Style(style.FontSize(12)).OnClick(a.action(func() {
 			a.chooseDaily(time.Now().Format("2006-01-02"), a.dailyType)
-		})
+		}))
 	}
 	generate := func() {
 		if a.dailyBusy {
-			ui.Spinner(c)
+			ui.Spinner()
 		}
-		primaryButton(c, tr("Generate digest"), a.dailyBusy).OnClick(func() { a.generateDaily() })
+		primaryButton(tr("Generate digest"), a.dailyBusy).OnClick(a.action(func() { a.generateDaily() }))
 	}
-	week := func() {
-		quietButton(c, tr("Backfill last 7 days")).FontSize(12).OnClick(func() { a.generateWeek() })
+	extras := func() {
+		label := tr("Execution logs")
+		if a.dailyLogsOpen {
+			label = tr("Back to digest")
+		}
+		quietButton(label).Style(style.FontSize(12)).OnClick(a.action(func() { a.dailyLogsOpen = !a.dailyLogsOpen }))
+		quietButton(tr("Backfill last 7 days")).Style(style.FontSize(12)).OnClick(a.action(func() { a.generateWeek() }))
 	}
 	if compact {
 		// The pane cannot hold fields, navigation and actions in one line, so
 		// the day navigation moves under the date fields.
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.End)).Children(func() {
 				fields()
-				ui.Spacer(c).Grow(1)
+				ui.Spacer().Style(style.Grow(1))
 				generate()
 			})
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				nav()
-				ui.Spacer(c).Grow(1)
-				week()
+				ui.Spacer().Style(style.Grow(1))
+				extras()
 			})
 		})
 		return
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.End).Children(func() {
+	ui.Row().Style(style.Gap(8), style.Align(style.End)).Children(func() {
 		fields()
 		nav()
-		ui.Spacer(c).Grow(1)
+		ui.Spacer().Style(style.Grow(1))
 		generate()
-		week()
+		extras()
 	})
 }
 
@@ -149,48 +161,46 @@ func (a *App) chooseDaily(date, typ string) {
 
 // dailyRail lists the generated reports, newest first, as the reader's item
 // list does: pick a day and it opens on the right.
-func (a *App) dailyRail(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Width(dailyRailWidth).Shrink(0).BorderWidth(0, 0, 0, 1).BorderColor(t.Border).
-		Background(sidebarBg(c)).Children(func() {
-		ui.Row(c).Padding(14, 16, 10, 16).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, tr("Digest history")).FontSize(12.5).FontWeight(650).Grow(1)
-			ui.Text(c, fmt.Sprint(len(a.dailyList))).FontSize(10.5).TextColor(textFaint(c))
+func (a *App) dailyRail() {
+	ui.Column().Style(style.Width(dailyRailWidth), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.Background(sidebarBg()), style.BorderWidth(0, 0, 0, 1)).Children(func() {
+		ui.Row().Style(style.Padding(14, 16, 10, 16), style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Text(tr("Digest history")).Style(style.FontSize(12.5), style.FontWeight(650), style.Grow(1))
+			ui.Text(fmt.Sprint(len(a.dailyList))).Style(style.FontSize(10.5), style.TextColor(textFaint()))
 		})
 		if len(a.dailyList) == 0 {
-			ui.Column(c).Padding(2, 16).Children(func() {
-				hint(c, tr("No digests yet."))
+			ui.Column().Style(style.Padding(2, 16)).Children(func() {
+				hint(tr("No digests yet."))
 			})
 			return
 		}
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(4, 8, 12, 8).Gap(1).Children(func() {
+		ui.ScrollView().TrackScroll(a.scrollState("page:digest-history")).Style(style.Grow(1)).Children(func() {
+			ui.Column().Style(style.Padding(4, 8, 12, 8), style.Gap(1)).Children(func() {
 				for _, r := range a.dailyList {
 					report := r
 					selected := report.ReportDate == a.dailyDate && report.ReportType == a.dailyType
-					row := ui.ButtonBase(c).Padding(7, 9).Radius(8).Shrink(0).Cursor(ui.CursorPointer).
-						Label(report.ReportDate + " " + reportTypeLabel(report.ReportType)).
-						Transition(ui.ElementTransition{Duration: 150 * time.Millisecond})
-					if selected || row.Hovered() {
-						row.Background(navActive(c))
+					row := ui.ButtonBase().Style(style.Padding(7, 9), style.Radius(8), style.NoShrink(true), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true})).Label(report.ReportDate + " " + reportTypeLabel(report.ReportType))
+
+					row.Style(style.Hover(style.Background(navActive())))
+					if selected {
+						row.Style(style.Background(navActive()))
 					}
-					row.OnClick(func() {
+					row.OnClick(a.action(func() {
 						a.chooseDaily(report.ReportDate, report.ReportType)
-					})
+					}))
 					row.Children(func() {
-						ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-							ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-								ui.Text(c, report.ReportDate).FontSize(10.5).Font("monospace").FontWeight(600).TextColor(textSoft(c))
-								ui.Text(c, reportTypeLabel(report.ReportType)).FontSize(10.5).TextColor(textFaint(c))
-								ui.Spacer(c).Grow(1)
-								ui.Text(c, fmt.Sprintf(tr("%d/%d highlights"), report.QualityItems, report.TotalItems)).FontSize(10).TextColor(textFaint(c))
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(2)).Children(func() {
+							ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+								ui.Text(report.ReportDate).Style(style.FontSize(10.5), style.Font("monospace"), style.FontWeight(600), style.TextColor(textSoft()))
+								ui.Text(reportTypeLabel(report.ReportType)).Style(style.FontSize(10.5), style.TextColor(textFaint()))
+								ui.Spacer().Style(style.Grow(1))
+								ui.Textf(tr("%d/%d highlights"), report.QualityItems, report.TotalItems).Style(style.FontSize(10), style.TextColor(textFaint()))
 							})
-							titleColor := textSoft(c)
+							titleColor := textSoft()
 							if selected {
-								titleColor = t.Text
+								titleColor = style.Palette.Text
 							}
-							ui.Text(c, orDefault(report.Title, "Grabby "+reportTypeLabel(report.ReportType))).
-								FontSize(12).TextColor(titleColor).LineHeight(1.4).MaxLines(2)
+							ui.Text(orDefault(report.Title, "Grabby "+reportTypeLabel(report.ReportType))).
+								Style(style.FontSize(12), style.TextColor(titleColor), style.LineHeight(1.4), style.MaxLines(2))
 						})
 					})
 				}
@@ -199,96 +209,96 @@ func (a *App) dailyRail(c *ui.Context) {
 	})
 }
 
-func (a *App) dailyBody(c *ui.Context) {
+func (a *App) dailyBody() {
 	d := a.daily
 	if d == nil || (d.ReportDate != "" && (d.ReportDate != a.dailyDate || d.ReportType != a.dailyType)) {
 		// Nothing has come back yet: saying "none" here would contradict the
 		// reports the rail beside it lists.
-		ui.Column(c).Fill().Center().Gap(10).Children(func() {
-			ui.Spinner(c)
-			hint(c, tr("Loading digest…"))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+			ui.Spinner()
+			hint(tr("Loading digest…"))
 		})
 		return
 	}
 	if !d.Success || (d.Content == "" && d.HTMLContent == "") {
-		a.dailyEmpty(c)
+		a.dailyEmpty()
 		return
 	}
 	title := d.Title
 	if title == "" {
 		title = "Grabby " + reportTypeLabel(d.ReportType)
 	}
-	cardSurface(c, 16).Children(func() {
-		ui.Column(c).Padding(24, 28).Gap(16).Children(func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				accentChip(c, reportTypeLabel(d.ReportType))
-				ui.Text(c, d.ReportDate).FontSize(11).TextColor(textSoft(c)).Font("monospace")
-				ui.Text(c, fmt.Sprintf(tr("· %d items · %d highlights"), d.TotalItems, d.QualityItems)).FontSize(11).TextColor(textSoft(c))
-				ui.Spacer(c).Grow(1)
+	cardSurface(16).Children(func() {
+		ui.Column().Style(style.Padding(24, 28), style.Gap(16)).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				accentChip(reportTypeLabel(d.ReportType))
+				ui.Text(d.ReportDate).Style(style.FontSize(11), style.TextColor(textSoft()), style.Font("monospace"))
+				ui.Textf(tr("· %d items · %d highlights"), d.TotalItems, d.QualityItems).Style(style.FontSize(11), style.TextColor(textSoft()))
+				ui.Spacer().Style(style.Grow(1))
 				if d.ModelUsed != "" {
-					softChip(c, d.ModelUsed)
+					softChip(d.ModelUsed)
 				}
 			})
-			ui.Text(c, title).FontSize(24).FontWeight(700).LineHeight(1.34).LetterSpacing(-0.4)
+			ui.Text(title).Style(style.FontSize(24), style.FontWeight(700), style.LineHeight(1.34), style.LetterSpacing(-0.4))
 
 			// Podcast audio & R2 publishing bar
-			ui.Row(c).Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Wrap(true), style.Align(style.Center)).Children(func() {
 				if d.AudioPath != "" || d.AudioURL != "" {
 					dur := fmt.Sprintf("%02d:%02d", d.AudioDuration/60, d.AudioDuration%60)
-					accentChip(c, fmt.Sprintf(tr("Podcast ready · %s · %s"), dur, orDefault(d.TTSProvider, "tts")))
+					accentChip(fmt.Sprintf(tr("Podcast ready · %s · %s"), dur, orDefault(d.TTSProvider, "tts")))
 				} else {
-					softChip(c, tr("No podcast audio yet"))
+					softChip(tr("No podcast audio yet"))
 				}
 				if d.R2ReportURL != "" {
-					softChip(c, tr("Published to R2"))
+					softChip(tr("Published to R2"))
 				}
-				ui.Spacer(c).Grow(1)
+				ui.Spacer().Style(style.Grow(1))
 				if a.podcastBusy {
-					ui.Spinner(c)
+					ui.Spinner()
 				}
-				quietButtonDisabled(c, tr("Generate podcast"), a.podcastBusy).FontSize(12).OnClick(func() {
+				quietButtonDisabled(tr("Generate podcast"), a.podcastBusy).Style(style.FontSize(12)).OnClick(a.action(func() {
 					date, typ := d.ReportDate, d.ReportType
 					a.podcastBusy = true
 					go func() {
 						err := a.client.generateDailyPodcast(date, typ)
-						a.win.Update(func() {
+						a.post(func() {
 							a.podcastBusy = false
+							a.reloadView("daily")
 							if err != nil {
 								a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
 								return
 							}
 							a.toasts = append(a.toasts, toastMsg{Text: tr("Podcast audio ready")})
-							a.reloadView("daily")
 						})
 					}()
-				})
-				quietButtonDisabled(c, tr("Publish to R2"), a.podcastBusy).FontSize(12).OnClick(func() {
+				}))
+				quietButtonDisabled(tr("Publish to R2"), a.podcastBusy).Style(style.FontSize(12)).OnClick(a.action(func() {
 					date, typ := d.ReportDate, d.ReportType
 					a.podcastBusy = true
 					go func() {
 						err := a.client.publishDailyPodcast(date, typ)
-						a.win.Update(func() {
+						a.post(func() {
 							a.podcastBusy = false
+							a.reloadView("daily")
 							if err != nil {
 								a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
 								return
 							}
 							a.toasts = append(a.toasts, toastMsg{Text: tr("Published to Cloudflare R2")})
-							a.reloadView("daily")
 						})
 					}()
-				})
+				}))
 			})
 
 			switch d.Format {
 			case "json":
 				// Stored as JSON, shown as a document: sections of the day's
 				// items with their summaries, AI comments and scores.
-				if !dailyReportDocument(c, d.Content) {
-					hint(c, tr("This digest could not be parsed. Regenerate it to try again."))
+				if !dailyReportDocument(d.Content) {
+					hint(tr("This digest could not be parsed. Regenerate it to try again."))
 				}
 			default:
-				markdown.View(c, d.Content, nil)
+				markdown.View(domainai.StripDigestPersonalization(d.Content), nil)
 			}
 		})
 	})
@@ -296,43 +306,56 @@ func (a *App) dailyBody(c *ui.Context) {
 
 // dailyEmpty names the gap and offers the newest report, since a day without
 // one still leaves months of generated reports in the rail.
-func (a *App) dailyEmpty(c *ui.Context) {
+func (a *App) dailyEmpty() {
 	var newest *ReportListItem
 	if len(a.dailyList) > 0 {
 		newest = &a.dailyList[0]
 	}
-	ui.Column(c).Fill().Center().Gap(10).Padding(48).Children(func() {
-		ui.Box(c).Size(52, 52).Radius(26).Background(bgSubtle(c)).Center().Children(func() {
-			ui.Icon(c, iconInbox).Size(24, 24).TextColor(textSoft(c))
+	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10), style.Padding(48)).Children(func() {
+		ui.Box().Style(style.Width(52), style.Height(52), style.Radius(26), style.Background(bgSubtle()), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(iconInbox).Style(style.Width(24), style.Height(24), style.TextColor(textSoft()))
 		})
-		ui.Text(c, tr("No %[2]s for %[1]s", a.dailyDate, reportTypeLabel(a.dailyType))).FontSize(15).FontWeight(600)
+		ui.Text(tr("No %[2]s for %[1]s", a.dailyDate, reportTypeLabel(a.dailyType))).Style(style.FontSize(15), style.FontWeight(600))
 		desc := tr("Click “Generate digest” to build it in the background; this page refreshes when it's ready.")
 		if newest != nil {
 			desc = tr("Latest: %[2]s · %[1]s. Read it first, or generate a digest for this day.", newest.ReportDate, reportTypeLabel(newest.ReportType))
 		}
-		ui.Text(c, desc).FontSize(12.5).TextColor(textSoft(c)).TextAlign(ui.Center).MaxWidth(420).LineHeight(1.5)
+		ui.Text(desc).Style(style.FontSize(12.5), style.TextColor(textSoft()), style.TextAlign(style.Center), style.MaxWidth(420), style.LineHeight(1.5))
 		if newest != nil {
 			report := *newest
-			if quietButton(c, tr("Open latest")).Clicked() {
+			quietButton(tr("Open latest")).OnClick(a.action(func() {
 				a.chooseDaily(report.ReportDate, report.ReportType)
-			}
+			}))
 		}
 	})
 }
 
-func (a *App) dailyTaskLogs(c *ui.Context) {
-	t := c.Theme()
-	cardSurface(c, 16).Children(func() {
-		ui.Column(c).Padding(18, 22).Gap(12).Children(func() {
-			ui.Row(c).Gap(10).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Text(c, tr("Execution logs")).FontSize(14).FontWeight(650)
-				ui.Spacer(c).Grow(1)
+func (a *App) dailyTaskLogs() {
+	cardSurface(16).Children(func() {
+		ui.Column().Style(style.Padding(18, 22), style.Gap(12)).Children(func() {
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
+				ui.Text(tr("Execution logs")).Style(style.FontSize(14), style.FontWeight(650))
+				ui.Spacer().Style(style.Grow(1))
+				all := a.dailyLogsAllReports
+				checkboxInput(&all, tr("All dates")).OnChange(a.action(func() {
+					a.dailyLogsAllReports = all
+					a.taskLogFilter = ""
+					a.reloadView("daily")
+				}))
+				quietButton(tr("Refresh")).Style(style.FontSize(12)).OnClick(a.action(func() { a.reloadView("daily") }))
+			})
+			if !a.dailyLogsAllReports {
+				hint(a.dailyDate + " · " + reportTypeLabel(a.dailyType))
+			}
+			ui.Row().Style(style.Gap(10), style.Align(style.Center), style.Wrap(true)).Children(func() {
 				filters := []struct{ ID, Label string }{
 					{"all", tr("All")},
 					{"daily_report", tr("AI Digest")},
 					{"tts_podcast", tr("Podcast TTS")},
 					{"r2_publish", tr("R2 Upload")},
-					{"asr_transcribe", tr("Audio ASR")},
+				}
+				if a.dailyLogsAllReports {
+					filters = append(filters, struct{ ID, Label string }{"asr_transcribe", tr("Audio ASR")})
 				}
 				labels := make([]string, len(filters))
 				selected := 0
@@ -342,51 +365,74 @@ func (a *App) dailyTaskLogs(c *ui.Context) {
 						selected = i
 					}
 				}
-				if ui.Segmented(c, &selected, labels...).Changed() {
+				segmentedInput(&selected, labels...).OnChange(a.action(func() {
 					a.taskLogFilter = filters[selected].ID
 					a.reloadView("daily")
-				}
-				quietButton(c, tr("Refresh")).FontSize(12).OnClick(func() { a.reloadView("daily") })
+				}))
 			})
 
+			if a.loadedView != "daily" && a.loading == "daily" {
+				ui.Spinner()
+				return
+			}
+			if a.taskLogs == nil {
+				hint(tr("Execution logs are unavailable."))
+				return
+			}
 			if len(a.taskLogs) == 0 {
-				hint(c, tr("No execution logs yet"))
+				hint(tr("No execution logs yet"))
 				return
 			}
 
-			ui.Column(c).Gap(8).Children(func() {
+			ui.Column().Style(style.Gap(8)).Children(func() {
 				for _, log := range a.taskLogs {
-					ui.Row(c).Gap(8).Padding(8, 10).Radius(8).BorderWidth(1).BorderColor(t.Border).AlignItems(ui.Center).Wrap().Children(func() {
-						switch log.Status {
-						case "success":
-							accentChip(c, tr("Success"))
-						case "failed":
-							dangerChip(c, tr("Failed"))
-						default:
-							softChip(c, tr("Running"))
-						}
-						softChip(c, taskTypeLabel(log.TaskType))
-						if log.Target != "" {
-							ui.Text(c, log.Target).FontSize(12).Font("monospace").FontWeight(600)
-						}
-						msg := log.Summary
+					ui.Column().Style(style.Gap(6), style.Padding(8, 10), style.Radius(8), style.BorderWidth(1), style.BorderColor(style.Palette.Border)).Children(func() {
+						ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+							switch log.Status {
+							case "success":
+								accentChip(tr("Success"))
+							case "failed":
+								dangerChip(tr("Failed"))
+							default:
+								softChip(tr("Running"))
+							}
+							softChip(taskTypeLabel(log.TaskType))
+							if log.Target != "" {
+								ui.Text(log.Target).Style(style.FontSize(12), style.Font("monospace"), style.FontWeight(600))
+							}
+							ui.Spacer().Style(style.Grow(1))
+							if log.DurationMS > 0 {
+								ui.Textf("%.1fs", float64(log.DurationMS)/1000.0).Style(style.FontSize(11), style.Font("monospace"), style.TextColor(textFaint()))
+							}
+							ui.Text(log.StartedAt.Local().Format("01-02 15:04:05")).Style(style.FontSize(11), style.Font("monospace"), style.TextColor(textFaint()))
+						})
 						if log.ErrorMessage != "" {
-							msg = log.ErrorMessage
+							ui.Text(tr("Error details")).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(style.Palette.Danger))
+							for _, detail := range strings.Split(taskLogErrorDetail(log), "\n") {
+								ui.Text(detail).Style(style.FontSize(12), style.TextColor(textSoft()), style.LineHeight(1.4)).Selectable()
+							}
+						} else if log.Summary != "" {
+							hint(log.Summary)
 						}
-						if msg != "" {
-							ui.Text(c, msg).FontSize(12).TextColor(textSoft(c)).Grow(1).MaxLines(2)
-						} else {
-							ui.Spacer(c).Grow(1)
-						}
-						if log.DurationMS > 0 {
-							ui.Text(c, fmt.Sprintf("%.1fs", float64(log.DurationMS)/1000.0)).FontSize(11).Font("monospace").TextColor(textFaint(c))
-						}
-						ui.Text(c, log.StartedAt.Local().Format("01-02 15:04:05")).FontSize(11).Font("monospace").TextColor(textFaint(c))
 					})
 				}
+
 			})
 		})
 	})
+}
+
+func taskLogErrorDetail(log TaskLog) string {
+	if log.TaskType == "tts_podcast" {
+		// Older synthesis logs discarded the Edge failure before saving.
+		xiaomi, found := strings.CutPrefix(log.ErrorMessage, "xiaomi TTS failed (")
+		if found {
+			if cause, found := strings.CutSuffix(xiaomi, ") and edge fallback also failed"); found {
+				return tr("Xiaomi TTS: %s", cause) + "\n" + tr("Edge fallback failed. This run did not record the cause.")
+			}
+		}
+	}
+	return log.ErrorMessage
 }
 
 func taskTypeLabel(t string) string {
@@ -404,31 +450,28 @@ func taskTypeLabel(t string) string {
 	}
 }
 
-func (a *App) dailyHistory(c *ui.Context) {
+func (a *App) dailyHistory() {
 	if len(a.dailyList) == 0 {
 		return
 	}
-	ui.Text(c, tr("Digest history")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
-	flatPanel(c, func() {
+	ui.Text(tr("Digest history")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3))
+	flatPanel(func() {
 		for i, r := range a.dailyList {
 			if i > 0 {
-				ui.Divider(c)
+				ui.Divider()
 			}
 			report := r
-			row := ui.Row(c).Padding(11, 16).Gap(12).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Transition(ui.ElementTransition{Duration: 150 * time.Millisecond}).Children(func() {
-				ui.Text(c, report.ReportDate).FontSize(11).Font("monospace").TextColor(textSoft(c)).Width(84)
-				softChip(c, reportTypeLabel(report.ReportType))
-				ui.Text(c, orDefault(report.Title, "Grabby "+reportTypeLabel(report.ReportType))).FontSize(12.5).Grow(1).MaxLines(1)
-				ui.Text(c, fmt.Sprintf("%d / %d", report.QualityItems, report.TotalItems)).FontSize(10.5).TextColor(textFaint(c)).Width(64)
-				ui.Text(c, timeAgo(report.GeneratedAt)).FontSize(10.5).TextColor(textFaint(c)).Width(70)
+			row := ui.Row().Style(style.Padding(11, 16), style.Gap(12), style.Align(style.Center), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true})).Children(func() {
+				ui.Text(report.ReportDate).Style(style.FontSize(11), style.Font("monospace"), style.TextColor(textSoft()), style.Width(84))
+				softChip(reportTypeLabel(report.ReportType))
+				ui.Text(orDefault(report.Title, "Grabby "+reportTypeLabel(report.ReportType))).Style(style.FontSize(12.5), style.Grow(1), style.MaxLines(1))
+				ui.Textf("%d / %d", report.QualityItems, report.TotalItems).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.Width(64))
+				ui.Text(timeAgo(report.GeneratedAt)).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.Width(70))
 			})
-			if row.Hovered() {
-				row.Background(bgSubtle(c))
-			}
-			row.OnClick(func() {
+			row.Style(style.Hover(style.Background(bgSubtle())))
+			row.OnClick(a.action(func() {
 				a.chooseDaily(report.ReportDate, report.ReportType)
-			})
+			}))
 		}
 	})
 }
@@ -449,14 +492,14 @@ func (a *App) generateReport(date, typ string) {
 		// Anything the server writes after this instant is the new report.
 		since := time.Now()
 		if err := a.client.generateDaily(date, typ); err != nil {
-			a.win.Update(func() {
+			a.post(func() {
 				a.dailyBusy = false
 				a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
 			})
 			return
 		}
 		if _, err := a.client.waitForDaily(date, typ, since, 20*time.Minute); err != nil {
-			a.win.Update(func() {
+			a.post(func() {
 				a.dailyBusy = false
 				a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
 				a.reloadView("daily")
@@ -464,7 +507,7 @@ func (a *App) generateReport(date, typ string) {
 			})
 			return
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.dailyBusy = false
 			a.toasts = append(a.toasts, toastMsg{Text: tr("Digest ready")})
 			a.reloadView("daily")
@@ -486,7 +529,7 @@ func (a *App) generateWeek() {
 			}
 			time.Sleep(300 * time.Millisecond)
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.dailyBusy = false
 			if firstErr != nil {
 				a.toasts = append(a.toasts, toastMsg{Text: firstErr.Error(), Error: true})
@@ -524,7 +567,7 @@ type dailyDocItem struct {
 
 // dailyReportDocument renders a JSON report as readable sections and returns
 // whether it could: the content is stored as JSON but a reader never sees it.
-func dailyReportDocument(c *ui.Context, raw string) bool {
+func dailyReportDocument(raw string) bool {
 	var doc dailyDoc
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil || len(doc.Sections) == 0 {
 		return false
@@ -542,9 +585,9 @@ func dailyReportDocument(c *ui.Context, raw string) bool {
 		}
 		return keys[i] < keys[j]
 	})
-	ui.Column(c).Gap(16).Children(func() {
+	ui.Column().Style(style.Gap(16)).Children(func() {
 		if editor := strings.TrimSpace(doc.Editor); editor != "" {
-			ui.Text(c, tr("Edited by %s", editor)).FontSize(11.5).TextColor(textSoft(c))
+			ui.Text(tr("Edited by %s", editor)).Style(style.FontSize(11.5), style.TextColor(textSoft()))
 		}
 		first := true
 		for _, k := range keys {
@@ -553,16 +596,16 @@ func dailyReportDocument(c *ui.Context, raw string) bool {
 				continue
 			}
 			if !first {
-				ui.Divider(c)
+				ui.Divider()
 			}
 			first = false
-			ui.Column(c).Gap(12).Children(func() {
-				ui.Text(c, orDefault(sec.Title, tr("Highlights"))).FontSize(16).FontWeight(650).LetterSpacing(-0.2)
+			ui.Column().Style(style.Gap(12)).Children(func() {
+				ui.Text(orDefault(sec.Title, tr("Highlights"))).Style(style.FontSize(16), style.FontWeight(650), style.LetterSpacing(-0.2))
 				for j, it := range sec.Items {
 					if j > 0 {
-						ui.Divider(c)
+						ui.Divider()
 					}
-					dailyReportItem(c, it)
+					dailyReportItem(it)
 				}
 			})
 		}
@@ -599,33 +642,32 @@ func cleanDailyText(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-func dailyReportItem(c *ui.Context, it dailyDocItem) {
-	t := c.Theme()
-	ui.Column(c).Gap(5).Children(func() {
-		ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-			ui.Text(c, it.Title).FontSize(14).FontWeight(600).LineHeight(1.45).Grow(1).MaxLines(3)
+func dailyReportItem(it dailyDocItem) {
+	ui.Column().Style(style.Gap(5)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Start)).Children(func() {
+			ui.Text(it.Title).Style(style.FontSize(14), style.FontWeight(600), style.LineHeight(1.45), style.Grow(1), style.MaxLines(3))
 			if s, err := strconv.ParseFloat(strings.TrimSpace(it.Score), 64); err == nil && s > 0 {
-				scoreChip(c, s)
+				scoreChip(s)
 			}
 		})
-		if sum := cleanDailyText(strings.TrimSpace(it.Summary)); sum != "" {
-			ui.Text(c, sum).FontSize(12.5).TextColor(textSoft(c)).LineHeight(1.65).MaxWidth(720)
+		if sum := cleanDailyText(domainai.StripDigestPersonalization(it.Summary)); sum != "" {
+			ui.Text(sum).Style(style.FontSize(12.5), style.TextColor(textSoft()), style.LineHeight(1.65), style.MaxWidth(720))
 		}
-		if cm := strings.TrimSpace(it.Comment); cm != "" {
-			ui.Row(c).Background(bgSubtle(c)).Radius(8).Padding(7, 10).MaxWidth(720).Children(func() {
-				ui.Text(c, cm).FontSize(11.5).TextColor(t.TextMuted).LineHeight(1.55)
+		if cm := domainai.StripDigestPersonalization(it.Comment); cm != "" {
+			ui.Row().Style(style.Background(bgSubtle()), style.Radius(8), style.Padding(7, 10), style.MaxWidth(720)).Children(func() {
+				ui.Text(cm).Style(style.FontSize(11.5), style.TextColor(style.Palette.TextMuted), style.LineHeight(1.55))
 			})
 		}
 		if it.Source != "" || it.Link != "" {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 				if it.Source != "" {
-					ui.Text(c, it.Source).FontSize(10.5).TextColor(textFaint(c))
+					ui.Text(it.Source).Style(style.FontSize(10.5), style.TextColor(textFaint()))
 				}
 				if it.Link != "" {
 					link := it.Link
-					if quietButton(c, tr("Read original")).FontSize(11).TextColor(t.Accent).Clicked() {
+					quietButton(tr("Read original")).Style(style.FontSize(11), style.TextColor(style.Palette.Accent)).OnClick(func() {
 						_ = openExternal(link)
-					}
+					})
 				}
 			})
 		}

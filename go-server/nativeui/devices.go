@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -60,6 +61,7 @@ func (a *App) applyLocalBrowserAction(action, connID string) {
 		})
 	}
 	a.syncBrowserHealth()
+	a.invalidateView()
 }
 
 func (a *App) performBrowserAction(action, connID, toastText string) error {
@@ -67,7 +69,7 @@ func (a *App) performBrowserAction(action, connID, toastText string) error {
 		return err
 	}
 	if a.win != nil {
-		a.win.Update(func() {
+		a.post(func() {
 			a.applyLocalBrowserAction(action, connID)
 			a.browserRefresh.invalidate()
 			if toastText != "" {
@@ -80,52 +82,51 @@ func (a *App) performBrowserAction(action, connID, toastText string) error {
 	return nil
 }
 
-func (a *App) devicesView(c *ui.Context) ui.Element {
-	return ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(24, 30).Gap(16).Children(func() {
-			a.errorBanner(c)
-			t := c.Theme()
+func (a *App) devicesView() ui.Element {
+	return ui.ScrollView().TrackScroll(a.scrollState("page:devices")).Style(s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Padding(24, 30), s.Gap(16)).Children(func() {
+			a.errorBanner()
 
-			ui.Row(c).Padding(15, 17).Background(t.Surface).Border(1, t.Border).Radius(14).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(s.Padding(15, 17), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(14), s.Gap(12), s.Align(s.Center)).Children(func() {
 				online := a.onlineBrowserCount()
 				connected := a.browserConnected()
-				dot := t.Danger
+				dot := s.Palette.Danger
 				if connected {
-					dot = t.Success
+					dot = s.Palette.Success
 				}
-				ui.Box(c).Size(9, 9).Radius(5).Background(dot)
-				ui.Column(c).Gap(1).Grow(1).Children(func() {
+				ui.Box().Style(s.Width(9), s.Height(9), s.Radius(5), s.Background(dot))
+				ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
 					label := tr("No extension connected")
 					if connected {
 						label = tr("Extension connected")
 					}
-					ui.Text(c, label).FontSize(14).FontWeight(650)
-					ui.Text(c, fmt.Sprintf(tr("%d registered · %d online · ws://localhost:%d/ws_browser"), len(a.browsers), online, a.port())).
-						FontSize(11).TextColor(textSoft(c)).Font("monospace")
+					ui.Text(label).Style(s.FontSize(14), s.FontWeight(650))
+					ui.Textf(tr("%d registered · %d online · ws://localhost:%d/ws_browser"), len(a.browsers), online, a.port()).
+						Style(s.FontSize(11), s.TextColor(textSoft()), s.Font("monospace"))
 				})
 			})
 
-			ui.Text(c, tr("Registered browsers")).FontSize(17).FontWeight(650).LetterSpacing(-0.3)
+			ui.Text(tr("Registered browsers")).Style(s.FontSize(17), s.FontWeight(650), s.LetterSpacing(-0.3))
 			if len(a.browsers) == 0 {
-				flatPanel(c, func() {
-					a.connectionHelp(c)
+				flatPanel(func() {
+					a.connectionHelp()
 				})
 			} else {
-				flatPanel(c, func() {
+				flatPanel(func() {
 					for i, b := range a.browsers {
 						if i > 0 {
-							ui.Divider(c)
+							ui.Divider()
 						}
-						a.deviceRow(c, b)
+						a.deviceRow(b)
 					}
 				})
-				ui.Column(c).Padding(18, 20).Background(t.Surface).Border(1, t.Border).Radius(14).Gap(12).Children(func() {
-					ui.Text(c, tr("Connections & routing")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
-					hint(c, tr("The extension picks its browser by connection name. With several online, captures use the first one unless the request names a browser."))
-					keyValue(c, "WebSocket", fmt.Sprintf("ws://localhost:%d/ws_browser", a.port()))
-					keyValue(c, tr("Extension"), tr("Load the chrome-extension folder and enter the same address in its options."))
+				ui.Column().Style(s.Padding(18, 20), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(14), s.Gap(12)).Children(func() {
+					ui.Text(tr("Connections & routing")).Style(s.FontSize(15.5), s.FontWeight(650), s.LetterSpacing(-0.2))
+					hint(tr("The extension picks its browser by connection name. With several online, captures use the first one unless the request names a browser."))
+					keyValue("WebSocket", fmt.Sprintf("ws://localhost:%d/ws_browser", a.port()))
+					keyValue(tr("Extension"), tr("Load the chrome-extension folder and enter the same address in its options."))
 					if a.desktop.APIToken != "" {
-						keyValue(c, "Token", tr("Enabled (the extension and CLI must send it)"))
+						keyValue("Token", tr("Enabled (the extension and CLI must send it)"))
 					}
 				})
 			}
@@ -133,70 +134,69 @@ func (a *App) devicesView(c *ui.Context) ui.Element {
 	})
 }
 
-func (a *App) deviceRow(c *ui.Context, b Browser) {
-	t := c.Theme()
-	ui.Row(c).Padding(12, 16).Gap(12).AlignItems(ui.Center).Children(func() {
-		dot := t.Danger
+func (a *App) deviceRow(b Browser) {
+	ui.Row().Style(s.Padding(12, 16), s.Gap(12), s.Align(s.Center)).Children(func() {
+		dot := s.Palette.Danger
 		state := tr("Offline")
 		if b.Online {
-			dot = t.Success
+			dot = s.Palette.Success
 			state = tr("Online")
 		}
-		ui.Box(c).Size(8, 8).Radius(4).Background(dot)
-		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, orDefault(b.Name, tr("Unnamed browser"))).FontSize(13.5).FontWeight(650)
+		ui.Box().Style(s.Width(8), s.Height(8), s.Radius(4), s.Background(dot))
+		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Gap(7), s.Align(s.Center)).Children(func() {
+				ui.Text(orDefault(b.Name, tr("Unnamed browser"))).Style(s.FontSize(13.5), s.FontWeight(650))
 				if !b.Online {
-					softChip(c, state)
+					softChip(state)
 				}
 				if b.Banned {
-					dangerChip(c, tr("Blocked"))
+					dangerChip(tr("Blocked"))
 				}
 			})
-			ui.Text(c, b.ConnID).FontSize(10.5).TextColor(textSoft(c)).Font("monospace").MaxLines(1)
+			ui.Text(b.ConnID).Style(s.FontSize(10.5), s.TextColor(textSoft()), s.Font("monospace"), s.MaxLines(1))
 		})
 		if b.Online {
-			quietButton(c, tr("Disconnect")).FontSize(11).OnClick(func() {
+			quietButton(tr("Disconnect")).Style(s.FontSize(11)).OnClick(a.action(func() {
 				a.runAsync("", func() error { return a.performBrowserAction("kick", b.ConnID, tr("Disconnected")) })
-			})
+			}))
 		}
 		if b.Banned {
-			quietButton(c, tr("Unblock")).FontSize(11).OnClick(func() {
+			quietButton(tr("Unblock")).Style(s.FontSize(11)).OnClick(a.action(func() {
 				a.runAsync("", func() error { return a.performBrowserAction("unban", b.ConnID, tr("Unblocked")) })
-			})
+			}))
 		} else {
-			quietButton(c, tr("Block")).FontSize(11).TextColor(t.Danger).OnClick(func() {
+			quietButton(tr("Block")).Style(s.FontSize(11), s.TextColor(s.Palette.Danger)).OnClick(a.action(func() {
 				a.ask(tr("Block browser"), tr("“%s” will not be able to register again until you unblock it.", orDefault(b.Name, b.ConnID)), tr("Block"), func() error {
 					return a.performBrowserAction("ban", b.ConnID, tr("Blocked"))
 				})
-			})
+			}))
 		}
 		if !b.Online {
-			quietButton(c, tr("Delete")).FontSize(11).TextColor(t.Danger).OnClick(func() {
+			quietButton(tr("Delete")).Style(s.FontSize(11), s.TextColor(s.Palette.Danger)).OnClick(a.action(func() {
 				name := orDefault(b.Name, b.ConnID)
 				a.ask(tr("Delete browser"), tr("This removes the registration and any block for “%s”. The extension shows up again the next time it connects.", name), tr("Delete"), func() error {
 					return a.performBrowserAction("delete", b.ConnID, tr("Browser deleted"))
 				})
-			})
+			}))
 		}
 	})
 }
 
-func (a *App) connectionHelp(c *ui.Context) {
-	ui.Column(c).Padding(20, 22).Gap(10).Children(func() {
-		ui.Text(c, tr("No browsers connected yet")).FontSize(16).FontWeight(650)
-		hint(c, tr("Captures run in your real browser through the Chrome extension, with your signed-in sessions. Once it connects, the browser appears here."))
+func (a *App) connectionHelp() {
+	ui.Column().Style(s.Padding(20, 22), s.Gap(10)).Children(func() {
+		ui.Text(tr("No browsers connected yet")).Style(s.FontSize(16), s.FontWeight(650))
+		hint(tr("Captures run in your real browser through the Chrome extension, with your signed-in sessions. Once it connects, the browser appears here."))
 		for i, step := range []string{
 			tr("Open Chrome's Extensions page and turn on Developer mode."),
 			tr("Choose “Load unpacked” and point it at the chrome-extension folder in this repository."),
 			tr("Click the Grabby icon → Settings and enter ws://localhost:%d/ws_browser.", a.port()),
 			tr("Tick “Connect automatically on startup” and save."),
 		} {
-			ui.Row(c).Gap(8).Children(func() {
-				ui.Box(c).Size(18, 18).Radius(9).Background(c.Theme().Accent.Alpha(0.12)).Center().Children(func() {
-					ui.Text(c, fmt.Sprint(i+1)).FontSize(9.5).FontWeight(700).TextColor(c.Theme().Accent)
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Background(s.Palette.Accent.Alpha(0.12)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(fmt.Sprint(i+1)).Style(s.FontSize(9.5), s.FontWeight(700), s.TextColor(s.Palette.Accent))
 				})
-				ui.Text(c, step).FontSize(12).TextColor(c.Theme().TextMuted).Grow(1)
+				ui.Text(step).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1))
 			})
 		}
 	})

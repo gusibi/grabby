@@ -21,7 +21,7 @@ func (a *App) requestItems(view string, more, background bool) {
 	if a.win == nil {
 		return
 	}
-	a.requestItemWindow(view, more, background, a.win.Update)
+	a.requestItemWindow(view, more, background, a.post)
 }
 
 func (a *App) requestItemWindow(view string, more, background bool, update func(func())) {
@@ -158,4 +158,5 @@ func (a *App) refreshContentAfterWrite() {
 	a.statsRefresh.invalidate()
 	a.pageRefreshAt = time.Time{}
 	a.pageRefreshRevision++
+	a.schedulePoll()
 }

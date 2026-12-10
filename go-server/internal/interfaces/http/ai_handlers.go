@@ -79,15 +79,16 @@ func (h *AIHandlers) HandleQuality(c echo.Context) error {
 	}
 
 	items, nextCursor, err := h.db.GetScrapedItemsWithAI(item.AIItemsFilter{
-		AICategory:     c.QueryParam("category"),
-		SourceCategory: c.QueryParam("source_category"),
-		SourceID:       c.QueryParam("source_id"),
-		ContentType:    c.QueryParam("content_type"),
-		ScoreMin:       scoreMin,
-		Days:           days,
-		Since:          since,
-		Limit:          limit,
-		Cursor:         c.QueryParam("cursor"),
+		SubscriptionScope: subscriptionScope(c),
+		AICategory:        c.QueryParam("category"),
+		SourceCategory:    c.QueryParam("source_category"),
+		SourceID:          c.QueryParam("source_id"),
+		ContentType:       c.QueryParam("content_type"),
+		ScoreMin:          scoreMin,
+		Days:              days,
+		Since:             since,
+		Limit:             limit,
+		Cursor:            c.QueryParam("cursor"),
 	})
 	if err != nil {
 		h.logger.Error("Failed to query quality items", zap.Error(err))
@@ -128,12 +129,13 @@ func (h *AIHandlers) HandleItems(c echo.Context) error {
 	}
 
 	items, nextCursor, err := h.db.GetScrapedItemsWithAI(item.AIItemsFilter{
-		AICategory:     c.QueryParam("category"),
-		SourceCategory: c.QueryParam("source_category"),
-		SourceID:       c.QueryParam("source_id"),
-		ScoreMin:       scoreMin,
-		Limit:          limit,
-		Cursor:         c.QueryParam("cursor"),
+		SubscriptionScope: subscriptionScope(c),
+		AICategory:        c.QueryParam("category"),
+		SourceCategory:    c.QueryParam("source_category"),
+		SourceID:          c.QueryParam("source_id"),
+		ScoreMin:          scoreMin,
+		Limit:             limit,
+		Cursor:            c.QueryParam("cursor"),
 	})
 	if err != nil {
 		h.logger.Error("Failed to query AI items", zap.Error(err))
@@ -1194,7 +1196,20 @@ func (h *AIHandlers) HandleTaskLogs(c echo.Context) error {
 	if l, err := strconv.Atoi(c.QueryParam("limit")); err == nil && l > 0 {
 		limit = l
 	}
-	logs, err := h.db.GetTaskLogs(taskType, limit)
+	var targets []string
+	if date := c.QueryParam("date"); date != "" {
+		if _, err := time.Parse("2006-01-02", date); err != nil {
+			return aiErr(c, http.StatusBadRequest, "Invalid report date")
+		}
+		typ := c.QueryParam("report_type")
+		switch typ {
+		case "daily", "morning", "evening":
+			targets = []string{date + " · " + typ, podcast.EpisodeSlug(date, typ)}
+		default:
+			return aiErr(c, http.StatusBadRequest, "Invalid report type")
+		}
+	}
+	logs, err := h.db.GetTaskLogs(taskType, targets, limit)
 	if err != nil {
 		return aiErr(c, http.StatusInternalServerError, err.Error())
 	}

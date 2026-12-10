@@ -7,13 +7,16 @@ import (
 	"time"
 
 	"go-server/internal/config"
+	"go-server/internal/domain/item"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
 // Filter is the per-view feed filter, mirroring the web UI's state.
 type Filter struct {
+	item.SubscriptionScope
 	Mode           string // all, unread, starred, quality
 	Query          string
 	Category       string
@@ -121,6 +124,20 @@ type App struct {
 	client *Client
 	win    *mygo.Window
 
+	uiContext        *ui.Context
+	viewRevision     *ui.Signal[uint64]
+	pageRevision     *ui.Signal[uint64]
+	logsRevision     *ui.Signal[uint64]
+	chatRevision     *ui.Signal[uint64]
+	pageDispatch     func(func())
+	sidebarDispatch  func(func())
+	logsDispatch     func(func())
+	sidebarRevision  *ui.Signal[uint64]
+	splitSignal      *ui.Signal[float32]
+	scrollPositions  map[string]*ui.ScrollState
+	cancelPoll       func()
+	pageRefreshTimer func()
+
 	view                string
 	loadedView          string
 	loading             string
@@ -130,60 +147,62 @@ type App struct {
 	listRequests        map[string]itemListRequest
 	listErr             string
 
-	health             Health
-	stats              Stats
-	items              []Item
-	cursor             string
-	viewItems          map[string][]Item
-	viewCursors        map[string]string
-	filters            map[string]*Filter
-	searchDraft        string
-	searchAt           time.Time
-	browsers           []Browser
-	aiCategories       []AICategory
-	dailyList          []ReportListItem
-	sources            []Source
-	providers          []ProviderDescriptor
-	customFeeds        []CustomFeed
-	unhealthySources   []Source
-	readLaterItems     []Item
-	activeCustomFeedID string
-	saveFeedDialogOpen bool
-	saveFeedFromView   string
-	saveFeedName       string
-	clusterStories     bool
-	expandedClusters   map[int64]bool
-	selectedItemIdx    int
-	curationLoaded     bool
-	interestFocus      string
-	interestTracking   string
-	interestMuted      string
-	interestPref       string
-	curationRules      []CurationRule
-	newRuleMatchType   string
-	newRuleMatchValue  string
-	newRuleAction      string
-	newRuleActionValue string
-	pluginsLoaded      bool
-	plugins            []PluginInfo
-	pluginsDir         string
-	pluginSampleCode   string
-	pluginEditorOpen   bool
-	pluginDraftFile    string
-	pluginDraftCode    string
-	pluginDryRunTarget string
-	pluginDryRunResult *PluginDryRunResult
-	todayTab           int
-	todayDaily         *DailyReport
-	todayPicks         []Item
-	todayExpanded      map[string]bool
-	captures           []ExtractRecord
-	aiSettings         *AISettings
-	aiStats            AIStats
-	aiUsage            *AIUsage
-	desktop            DesktopSettings
-	asrEnv             *ASREnv
-	errText            string
+	health                     Health
+	stats                      Stats
+	items                      []Item
+	cursor                     string
+	viewItems                  map[string][]Item
+	viewCursors                map[string]string
+	filters                    map[string]*Filter
+	searchDraft                string
+	cancelSearch               func()
+	browsers                   []Browser
+	aiCategories               []AICategory
+	dailyList                  []ReportListItem
+	sources                    []Source
+	expandedSubscriptionGroups map[string]bool
+	showSidebarTools           bool
+	providers                  []ProviderDescriptor
+	customFeeds                []CustomFeed
+	unhealthySources           []Source
+	readLaterItems             []Item
+	activeCustomFeedID         string
+	saveFeedDialogOpen         bool
+	saveFeedFromView           string
+	saveFeedName               string
+	clusterStories             bool
+	expandedClusters           map[int64]bool
+	selectedItemID             int64
+	curationLoaded             bool
+	interestFocus              string
+	interestTracking           string
+	interestMuted              string
+	interestPref               string
+	curationRules              []CurationRule
+	newRuleMatchType           string
+	newRuleMatchValue          string
+	newRuleAction              string
+	newRuleActionValue         string
+	pluginsLoaded              bool
+	plugins                    []PluginInfo
+	pluginsDir                 string
+	pluginSampleCode           string
+	pluginEditorOpen           bool
+	pluginDraftFile            string
+	pluginDraftCode            string
+	pluginDryRunTarget         string
+	pluginDryRunResult         *PluginDryRunResult
+	todayTab                   int
+	todayDaily                 *DailyReport
+	todayPicks                 []Item
+	todayExpanded              map[string]bool
+	captures                   []ExtractRecord
+	aiSettings                 *AISettings
+	aiStats                    AIStats
+	aiUsage                    *AIUsage
+	desktop                    DesktopSettings
+	asrEnv                     *ASREnv
+	errText                    string
 
 	layout int // 0 grid, 1 list
 
@@ -208,15 +227,17 @@ type App struct {
 	dataBusy bool
 
 	// TTS / R2 test & podcast action state
-	ttsTesting    bool
-	ttsTestMsg    string
-	ttsTestErr    bool
-	r2Testing     bool
-	r2TestMsg     string
-	r2TestErr     bool
-	podcastBusy   bool
-	taskLogs      []TaskLog
-	taskLogFilter string
+	ttsTesting          bool
+	ttsTestMsg          string
+	ttsTestErr          bool
+	r2Testing           bool
+	r2TestMsg           string
+	r2TestErr           bool
+	podcastBusy         bool
+	taskLogs            []TaskLog
+	taskLogFilter       string
+	dailyLogsOpen       bool
+	dailyLogsAllReports bool
 
 	reader     Reader
 	readerWV   *mygo.WebView
@@ -288,16 +309,17 @@ type App struct {
 	// The model picker builds its checkboxes from the cached models.dev
 	// catalog plus any list the provider itself returned. Both are keyed by
 	// endpoint so switching provider or base URL does not show stale entries.
-	aiCatalog       []CatalogProvider
-	aiCatalogLoaded bool
-	aiCatalogTried  bool
-	aiCatalogBusy   bool
-	aiCatalogMsg    string
-	aiCatalogErr    bool
-	aiDiscovered    map[string][]string
-	aiModelSearch   string
-	aiManualModel   string
-	aiManualOpen    bool
+	aiCatalog         []CatalogProvider
+	aiCatalogLoaded   bool
+	aiCatalogTried    bool
+	aiCatalogBusy     bool
+	aiCatalogMsg      string
+	aiCatalogErr      bool
+	aiDiscovered      map[string][]string
+	aiModelSearch     string
+	aiModelPickerOpen bool
+	aiManualModel     string
+	aiManualOpen      bool
 
 	settingsTab string
 
@@ -346,11 +368,12 @@ func New(client *Client) *App {
 		translations: map[int64]*TranslationResult{},
 		chats:        map[int64]*ChatSession{},
 	}
-	for _, v := range []string{"today", "library", "ai"} {
+	for _, v := range []string{"today", "library", "subscriptions", "ai"} {
 		a.filters[v] = newFilter()
 	}
 	// The AI page opens on its quality feed, not the unfiltered library.
 	a.filters["ai"].Mode = "quality"
+	a.filters["subscriptions"].Only = true
 	return a
 }
 
@@ -371,13 +394,18 @@ func (a *App) SetIconPNG(data []byte) {
 // It runs on the UI thread, after NewWindow returned.
 func (a *App) Start(win *mygo.Window) {
 	a.win = win
+	defer a.invalidateView()
 	win.OnShow(func() {
 		a.browserRefresh.invalidate()
 		a.statsRefresh.invalidate()
 		a.pageRefreshAt = time.Time{}
-		win.Invalidate()
+		a.invalidateView()
 	})
 	cfg := config.LoadDesktopSettings()
+	a.expandedSubscriptionGroups = make(map[string]bool, len(cfg.ExpandedSubscriptionGroups))
+	for _, group := range cfg.ExpandedSubscriptionGroups {
+		a.expandedSubscriptionGroups[group] = true
+	}
 	a.onboardingDone = cfg.OnboardingDone
 	a.aiConsent = cfg.AIConsent
 	a.langPref = normalizeLanguage(cfg.Language)
@@ -408,36 +436,195 @@ func (a *App) Start(win *mygo.Window) {
 			_ = mygo.Shell.OpenExternal(e.URL)
 		}
 	})
-	// Start may run after the window drew its first frame; repaint so the
-	// view can load data now that win is set.
-	win.Invalidate()
 }
 
-// View is the window's content function.
-func (a *App) View(c *ui.Context) {
+// View mounts the shell once. The sidebar, header, page and overlays
+// follow published state changes while retaining the app's Go model.
+func (a *App) View() {
+	c := ui.Current()
+	a.uiContext = c
+	a.viewRevision = ui.NewSignal(uint64(0))
+	a.pageRevision = ui.NewSignal(uint64(0))
+	a.logsRevision = ui.NewSignal(uint64(0))
+	a.chatRevision = ui.NewSignal(uint64(0))
+	a.sidebarRevision = ui.NewSignal(uint64(0))
 	a.applyLanguage()
-	a.applyTheme(c)
-	a.drainToasts(c)
-	a.ensureData()
-	if a.win != nil {
-		a.refreshSidebar(c, a.win.Update)
-		a.refreshPage(c, a.win.Update)
-		a.refreshSourceLogs(c, a.win.Update)
-	}
-	a.bindShortcuts(c)
-
-	ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
-		a.sidebar(c)
-		ui.Column(c).Grow(1).MinWidth(0).Background(canvasBg(c)).Children(func() {
-			a.header(c)
-			a.pageArea(c)
+	c.SetThemes(themeFor(false), themeFor(true))
+	ui.Watch(c.Locale, func(_, _ string) { a.invalidateView() })
+	a.schedulePoll()
+	ui.OnCleanup(func() {
+		a.stopPolling()
+		a.uiContext = nil
+	})
+	a.bindShortcuts()
+	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
+		ui.Dynamic(func() {
+			a.viewRevision.Get()
+			a.sidebarRevision.Get()
+			a.applyLanguage()
+			a.sidebar()
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Background(canvasBg())).Children(func() {
+			ui.Dynamic(func() {
+				a.viewRevision.Get()
+				a.pageRevision.Get()
+				if a.view == "devices" {
+					a.sidebarRevision.Get()
+				}
+				a.applyLanguage()
+				a.header()
+			})
+			a.pageArea()
 		})
 	})
-	a.dialogs(c)
+	ui.Dynamic(func() {
+		a.viewRevision.Get()
+		a.applyLanguage()
+		a.dialogs()
+	})
+}
+
+func (a *App) invalidateView() {
+	if a.viewRevision != nil {
+		a.applyLanguage()
+		a.viewRevision.Update(func(revision uint64) uint64 { return revision + 1 })
+	}
+	a.schedulePoll()
+}
+
+func (a *App) action(fn func()) func() {
+	return func() {
+		fn()
+		a.invalidateView()
+	}
+}
+
+func (a *App) post(fn func()) {
+	if a.win != nil {
+		a.win.Update(func() {
+			fn()
+			a.invalidateView()
+		})
+	}
+}
+
+func (a *App) schedulePoll() {
+	if a.uiContext == nil || a.cancelPoll != nil ||
+		(a.win == nil && a.pageDispatch == nil && a.sidebarDispatch == nil && a.logsDispatch == nil) {
+		return
+	}
+	a.cancelPoll = a.uiContext.After(0, func() {
+		a.cancelPoll = nil
+		a.drainToasts()
+		a.ensureData()
+		if a.pageDispatch != nil {
+			a.refreshPage(a.pageDispatch)
+		} else if a.win != nil {
+			a.refreshPage(a.postPage)
+		}
+		if a.sidebarDispatch != nil {
+			a.refreshSidebar(a.sidebarDispatch)
+		} else if a.win != nil {
+			a.refreshSidebar(a.postSidebar)
+		}
+		if a.logsDispatch != nil {
+			a.refreshSourceLogs(a.logsDispatch)
+		} else if a.win != nil {
+			a.refreshSourceLogs(a.postLogs)
+		}
+	})
+}
+
+func (a *App) postPage(fn func()) {
+	a.postRegion(func() {
+		fn()
+		a.schedulePoll()
+	}, func() *ui.Signal[uint64] { return a.pageRevision })
+}
+
+func (a *App) postLogs(fn func()) {
+	a.postRegion(fn, func() *ui.Signal[uint64] { return a.logsRevision })
+}
+
+func (a *App) postChat(fn func()) {
+	a.postRegion(fn, func() *ui.Signal[uint64] { return a.chatRevision })
+}
+
+func (a *App) postRegion(fn func(), currentRevision func() *ui.Signal[uint64]) {
+	if a.win != nil {
+		a.win.Update(func() {
+			fn()
+			if revision := currentRevision(); revision != nil {
+				revision.Update(func(value uint64) uint64 { return value + 1 })
+			}
+		})
+	}
+}
+
+func (a *App) stopPolling() {
+	for _, cancel := range []func(){a.cancelPoll, a.pageRefreshTimer, a.cancelSearch,
+		a.browserRefresh.cancel, a.statsRefresh.cancel, a.sourceLogsRefresh.cancel} {
+		if cancel != nil {
+			cancel()
+		}
+	}
+	a.cancelPoll, a.pageRefreshTimer, a.cancelSearch = nil, nil, nil
+	a.browserRefresh.cancel, a.statsRefresh.cancel, a.sourceLogsRefresh.cancel = nil, nil, nil
+}
+
+func (a *App) postSidebar(fn func()) {
+	if a.win == nil {
+		return
+	}
+	a.win.Update(func() {
+		fn()
+		if a.sidebarRevision != nil {
+			a.sidebarRevision.Update(func(revision uint64) uint64 { return revision + 1 })
+		}
+		if a.view == "devices" && a.viewRevision != nil {
+			a.viewRevision.Update(func(revision uint64) uint64 { return revision + 1 })
+		}
+	})
+}
+
+func (a *App) splitPosition() *ui.Signal[float32] {
+	if a.splitSignal == nil {
+		a.splitSignal = ui.NewSignal(a.splitPct)
+	}
+	return a.splitSignal
+}
+
+func (a *App) scrollState(key string) *ui.ScrollState {
+	if a.scrollPositions == nil {
+		a.scrollPositions = make(map[string]*ui.ScrollState)
+	}
+	state := a.scrollPositions[key]
+	if state == nil {
+		state = ui.NewScrollState()
+		a.scrollPositions[key] = state
+	}
+	return state
+}
+
+func (a *App) dialogOpen(open *bool) *ui.Signal[bool] {
+	signal := ui.NewSignal(*open)
+	ui.Watch(signal.Get, func(value, _ bool) {
+		if value != *open {
+			*open = value
+			a.invalidateView()
+		}
+	})
+	return signal
+}
+
+func (a *App) modal(open *bool, content func()) {
+	if *open {
+		ui.Dialog(a.dialogOpen(open), func(ui.Element) { content() })
+	}
 }
 
 func readerEligible(view string) bool {
-	return view == "today" || view == "library" || view == "readlater" || view == "ai"
+	return view == "today" || view == "library" || view == "subscriptions" || view == "readlater" || view == "ai"
 }
 
 // pageMaxWidth caps the page column on large screens, where a card or a line
@@ -446,8 +633,9 @@ const pageMaxWidth = 1280
 
 // pageWidth is the width of the page column. A reader pane keeps its split;
 // without one, a wide window gets a capped, centered column.
-func (a *App) pageWidth(c *ui.Context) float32 {
-	winW, _ := c.Size()
+func (a *App) pageWidth() float32 {
+	c := a.uiContext
+	winW := c.Size().Get().Width
 	usable := winW - sidebarWidth
 	if a.reader.Open && readerEligible(a.view) {
 		return usable
@@ -468,49 +656,71 @@ func (a *App) pageWidth(c *ui.Context) float32 {
 
 // pageArea places the page, or the page and the reader beside it, centered
 // when the window is wider than the page column.
-func (a *App) pageArea(c *ui.Context) ui.Element {
-	return ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Stretch).Justify(ui.Center).Children(func() {
-		ui.Column(c).Width(a.pageWidth(c)).MinWidth(0).Children(func() {
-			if a.reader.Open && readerEligible(a.view) {
-				ui.SplitPercent(c, &a.splitPct, func() {
-					a.page(c).Grow(1)
-				}, func() {
-					a.readerPane(c)
-				}).Grow(1)
-			} else {
-				a.page(c).Grow(1)
-			}
+func (a *App) pageArea() ui.Element {
+	c := ui.Current()
+	return ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Stretch), s.Justify(s.Center)).Children(func() {
+		ui.Column().Style(s.Width(func() float32 {
+			a.viewRevision.Get()
+			return a.pageWidth()
+		}), s.MinWidth(0)).Children(func() {
+			ui.DynamicOn(func() bool {
+				a.viewRevision.Get()
+				return a.reader.Open && readerEligible(a.view)
+			}, func(withReader bool) {
+				page := func() {
+					ui.Dynamic(func() {
+						a.viewRevision.Get()
+						a.pageRevision.Get()
+						a.applyLanguage()
+						a.page().Style(s.Grow(1))
+					})
+				}
+				if withReader {
+					ui.SplitPercent(a.splitPosition(), page, func() {
+						ui.Dynamic(func() {
+							a.viewRevision.Get()
+							a.pageRevision.Get()
+							c.Size().Get()
+							a.splitPosition().Get()
+							a.readerPane()
+						})
+					}).Style(s.Grow(1))
+				} else {
+					page()
+				}
+			})
 		})
 	})
 }
 
 // page renders the current view in the content column.
-func (a *App) page(c *ui.Context) ui.Element {
+func (a *App) page() ui.Element {
 	switch a.view {
-	case "library":
-		return a.library(c)
+	case "library", "subscriptions":
+		return a.library(a.view)
 	case "readlater":
-		return a.readLaterView(c)
+		return a.readLaterView()
 	case "sources":
-		return a.sourcesView(c)
+		return a.sourcesView()
 	case "news":
-		return a.news(c)
+		return a.news()
 	case "ai":
-		return a.aiView(c)
+		return a.aiView()
 	case "daily":
-		return a.dailyView(c)
+		return a.dailyView()
 	case "devices":
-		return a.devicesView(c)
+		return a.devicesView()
 	case "apihub":
-		return a.apiHub(c)
+		return a.apiHub()
 	case "settings":
-		return a.settingsView(c)
+		return a.settingsView()
 	default:
-		return a.today(c)
+		return a.today()
 	}
 }
 
-func (a *App) drainToasts(c *ui.Context) {
+func (a *App) drainToasts() {
+	c := ui.Current()
 	for _, t := range a.toasts {
 		typ := "info"
 		if t.Error {
@@ -533,7 +743,7 @@ func (a *App) pushToast(t toastMsg) {
 	if a.win == nil {
 		return
 	}
-	a.win.Update(func() { a.toasts = append(a.toasts, t) })
+	a.post(func() { a.toasts = append(a.toasts, t) })
 }
 
 func (a *App) port() int {
@@ -550,89 +760,58 @@ func (a *App) port() int {
 
 const sidebarWidth = 232
 
-func (a *App) sidebar(c *ui.Context) {
-	t := c.Theme()
-	ui.Column(c).Width(sidebarWidth).Shrink(0).Background(sidebarBg(c)).BorderWidth(0, 1, 0, 0).BorderColor(t.Border).Children(func() {
-		top := c.TitleBar().Height
-		if top < 34 {
-			top = 34
-		}
+func (a *App) sidebar() {
+	c := ui.Current()
+	ui.Column().Style(s.Width(sidebarWidth), s.NoShrink(true), s.Background(sidebarBg()), s.BorderColor(s.Palette.Border), s.BorderWidth(0, 1, 0, 0)).Children(func() {
 		// Room for the macOS traffic lights; the whole strip drags the window.
-		ui.Row(c).Height(top).Padding(0, 14).DragWindow()
-		ui.Row(c).Padding(6, 16, 16, 16).Gap(10).AlignItems(ui.Center).Children(func() {
-			a.brandMark(c)
-			ui.Text(c, "Grabby").FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
+		ui.Row().Style(s.Height(func() float32 {
+			if height := c.TitleBar().Get().Height; height > 34 {
+				return height
+			}
+			return 34
+		}), s.Padding(0, 14)).DragWindow()
+		ui.Row().Style(s.Padding(6, 16, 16, 16), s.Gap(10), s.Align(s.Center)).Children(func() {
+			a.brandMark()
+			ui.Text("Grabby").Style(s.FontSize(15.5), s.FontWeight(650), s.LetterSpacing(-0.2))
 		})
 
-		ui.Scroll(c).Grow(1).Children(func() {
-			ui.Column(c).Padding(0, 12, 12, 12).Gap(3).Children(func() {
-				a.navSection(c, tr("Content"), func() {
-					a.navItem(c, "today", iconToday, tr("Today"), "")
-					a.navItem(c, "library", iconLibrary, tr("Library"), countLabel(a.stats.UnreadCount))
-					a.navItem(c, "readlater", iconDaily, tr("Read Later"), countLabel(a.stats.ReadLaterCount))
-					a.navItem(c, "sources", iconRSS, tr("RSS Feeds"), "")
-					a.navItem(c, "news", iconNews, tr("News"), "")
-				})
-				a.sidebarChannels(c)
-				a.navSection(c, tr("AI"), func() {
-					a.navItem(c, "ai", iconAI, tr("AI Analysis"), "")
-					a.navItem(c, "daily", iconDaily, tr("AI Digest"), "")
-				})
-				a.navSection(c, tr("Service"), func() {
-					a.navItem(c, "devices", iconDevices, tr("Browsers"), countLabel(a.onlineBrowserCount()))
-					a.navItem(c, "apihub", iconAPI, tr("API Access"), "")
-				})
-				a.navSection(c, tr("Preferences"), func() {
-					a.navItem(c, "settings", iconSettings, tr("Settings"), "")
+		ui.ScrollView().TrackScroll(a.scrollState("sidebar")).Style(s.Grow(1)).Children(func() {
+			ui.Column().Style(s.Padding(0, 12, 12, 12), s.Gap(2)).Children(func() {
+				a.navItem("today", iconToday, tr("Today"), "")
+				a.navItem("library", iconLibrary, tr("Library"), countLabel(a.stats.UnreadCount))
+				a.navItem("readlater", iconReadLater, tr("Read Later"), countLabel(a.stats.ReadLaterCount))
+				a.navItem("daily", iconDaily, tr("AI Digest"), "")
+				ui.Dynamic(func() {
+					a.pageRevision.Get()
+					a.sidebarSubscriptions()
+					a.sidebarChannels()
 				})
 			})
 		})
 
 		if a.statsRefresh.failed {
-			ui.Text(c, tr("Counts may be out of date")).FontSize(11).TextColor(textSoft(c)).Padding(5, 16)
+			ui.Text(tr("Counts may be out of date")).Style(s.FontSize(11), s.TextColor(textSoft()), s.Padding(5, 16))
 		}
-
-		ui.Divider(c)
-		ui.Row(c).Padding(12, 16).Gap(7).AlignItems(ui.Center).Children(func() {
-			online := a.onlineBrowserCount()
-			connected := a.browserConnected()
-			dot := t.Danger
-			if connected {
-				dot = t.Success
-			}
-			label := tr("No extension connected")
-			if a.browserRefresh.failed {
-				label = tr("Browser status unavailable")
-				dot = t.TextMuted
-			} else if connected {
-				if online > 0 {
-					label = fmt.Sprintf(trn(online, "%d browser online", "%d browsers online"), online)
-				} else {
-					label = tr("Extension connected")
-				}
-			}
-			ui.Box(c).Size(7, 7).Radius(4).Background(dot)
-			ui.Text(c, label).FontSize(11).TextColor(textSoft(c)).Grow(1)
-			ui.Text(c, ":"+fmt.Sprint(a.port())).FontSize(10.5).TextColor(textFaint(c)).Font("monospace")
-		})
+		ui.Divider()
+		a.sidebarTools()
 	})
 }
 
 // brandMark shows the app icon, falling back to a red monogram tile when no
 // bitmap was handed in (as in the headless tests).
-func (a *App) brandMark(c *ui.Context) {
+func (a *App) brandMark() {
 	if a.appIcon != nil {
-		ui.Image(c, a.appIcon).Width(28).Height(28)
+		ui.Image(func() ui.ImageSource { return a.appIcon }).Style(s.Width(28), s.Height(28))
 		return
 	}
-	ui.Box(c).Size(28, 28).Radius(8).Gradient(c.Theme().Accent, ui.Hex("#ff7b89"), 135).Center().Children(func() {
-		ui.Text(c, "G").FontSize(14).FontWeight(800).TextColor(ui.Hex("#ffffff"))
+	ui.Box().Style(s.Width(28), s.Height(28), s.Radius(8), ui.GradientFill(ui.LinearGradient{From: s.Palette.Accent, To: s.Hex("#ff7b89"), Angle: 135}), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text("G").Style(s.FontSize(14), s.FontWeight(800), s.TextColor(s.Hex("#ffffff")))
 	})
 }
 
-func (a *App) navSection(c *ui.Context, title string, fn func()) {
-	ui.Column(c).Gap(1).Children(func() {
-		ui.Text(c, title).FontSize(10.5).FontWeight(600).TextColor(textFaint(c)).LetterSpacing(0.6).Padding(16, 13, 5, 13)
+func (a *App) navSection(title string, fn func()) {
+	ui.Column().Style(s.Gap(1)).Children(func() {
+		ui.Text(title).Style(s.FontSize(10.5), s.FontWeight(600), s.TextColor(textFaint()), s.LetterSpacing(0.6), s.Padding(16, 13, 5, 13))
 		fn()
 	})
 }
@@ -640,29 +819,32 @@ func (a *App) navSection(c *ui.Context, title string, fn func()) {
 // navItem draws one navigation row. The chosen row gets the app's gray pill
 // (with a red icon), not the theme's accent fill. ButtonBase keeps the rows
 // reachable with Tab and Enter, as the sidebar of a Mac app.
-func (a *App) navItem(c *ui.Context, id string, icon *ui.SVG, label, badge string) {
-	t := c.Theme()
-	selected := a.view == id
-	row := ui.ButtonBase(c).Height(32).Padding(0, 9).Radius(7).Shrink(0).
-		Cursor(ui.CursorPointer).Transition(ui.ElementTransition{Duration: 150 * time.Millisecond})
-	if selected || row.Hovered() {
-		row.Background(navActive(c))
+func (a *App) navItem(id string, icon *ui.SVG, label, badge string) {
+	selected := a.view == id && (id != "library" || a.activeCustomFeedID == "")
+	a.sidebarRow(icon, label, badge, selected, 9, func() { a.navigateFromSidebar(id) })
+}
+
+func (a *App) sidebarRow(icon *ui.SVG, label, badge string, selected bool, inset float32, click func()) {
+	row := ui.ButtonBase().Style(s.Height(30), s.Padding(0, 9, 0, inset), s.Radius(7), s.NoShrink(true), s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
+	row.Style(s.Hover(s.Background(navActive())))
+	if selected {
+		row.Style(s.Background(navActive()))
 	}
-	row.OnClick(func() { a.navigate(id) })
+	row.Label(label).Tooltip(label).OnClick(a.action(click))
 	row.Children(func() {
-		ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(9).Children(func() {
-			iconColor := t.Text.Alpha(0.62)
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(9)).Children(func() {
+			iconColor := s.Palette.Text.Alpha(0.62)
 			if selected {
-				iconColor = t.Accent
+				iconColor = s.Palette.Accent
 			}
-			ui.Icon(c, icon).Size(15, 15).TextColor(iconColor)
+			ui.Icon(icon).Style(s.Width(15), s.Height(15), s.TextColor(iconColor))
 			weight := 500
 			if selected {
 				weight = 600
 			}
-			ui.Text(c, label).FontSize(13).FontWeight(weight).TextColor(t.Text).Grow(1).MaxLines(1)
+			ui.Text(label).Style(s.FontSize(13), s.FontWeight(s.Weight(weight)), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.MaxLines(1))
 			if badge != "" {
-				ui.Text(c, badge).FontSize(10.5).TextColor(textFaint(c)).MaxLines(1)
+				ui.Text(badge).Style(s.FontSize(10.5), s.TextColor(textFaint()), s.MaxLines(1))
 			}
 		})
 	})
@@ -675,17 +857,36 @@ func countLabel(n int) string {
 	return fmt.Sprint(n)
 }
 
+func (a *App) navigateFromSidebar(view string) {
+	if view == "library" && a.activeCustomFeedID != "" {
+		a.activeCustomFeedID = ""
+		a.filters[view] = newFilter()
+		a.navigate(view)
+		a.reloadItems(view)
+		return
+	}
+	a.navigate(view)
+}
+
 func (a *App) navigate(view string) {
+	switch view {
+	case "news", "ai", "apihub":
+		a.showSidebarTools = true
+	}
 	if a.view != view {
 		if a.view == "sources" {
 			a.alertSourceIDs = nil
 		}
+		a.selectedItemID = 0
 		a.seq++
 		a.loading = ""
 		a.loadedView = ""
 		a.errText = ""
 		a.listErr = ""
-		a.searchAt = time.Time{}
+		if a.cancelSearch != nil {
+			a.cancelSearch()
+			a.cancelSearch = nil
+		}
 	}
 	if !readerEligible(view) {
 		a.reader.Open = false
@@ -703,31 +904,33 @@ func (a *App) navigate(view string) {
 
 // --- header ---
 
-func (a *App) header(c *ui.Context) {
-	t := c.Theme()
+func (a *App) header() {
 	titles := map[string]string{
 		"today": tr("Today"), "library": tr("Library"), "readlater": tr("Read Later"), "sources": tr("RSS Feeds"), "news": tr("News"),
 		"ai": tr("AI Analysis"), "daily": tr("AI Digest"), "devices": tr("Browsers"),
 		"apihub": tr("API Access"), "settings": tr("Settings"),
 	}
-	ui.Row(c).Height(60).Shrink(0).BorderWidth(0, 0, 1, 0).BorderColor(t.Border).AlignItems(ui.Stretch).Children(func() {
-		ui.Row(c).Grow(1).MinWidth(0).Justify(ui.Center).Children(func() {
-			ui.Row(c).Width(a.pageWidth(c)).Padding(0, 30).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Gap(1).Grow(1).Children(func() {
-					ui.Text(c, titles[a.view]).FontSize(21).FontWeight(700).LetterSpacing(-0.4)
+	if a.view == "subscriptions" {
+		titles[a.view] = a.subscriptionTitle()
+	}
+	ui.Row().Style(s.Height(60), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.Align(s.Stretch), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Children(func() {
+			ui.Row().Style(s.Width(a.pageWidth), s.Padding(0, 30), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
+					ui.Text(titles[a.view]).Style(s.FontSize(21), s.FontWeight(700), s.LetterSpacing(-0.4), s.MaxLines(1))
 					sub := a.headerSubtitle()
 					if sub != "" {
-						ui.Text(c, sub).FontSize(11.5).TextColor(textSoft(c)).MaxLines(1)
+						ui.Text(sub).Style(s.FontSize(11.5), s.TextColor(textSoft()), s.MaxLines(1))
 					}
 				})
-				a.headerActions(c)
+				a.headerActions()
 			})
 		})
 	})
 }
 
 func (a *App) headerSubtitle() string {
-	if f := a.filters[a.view]; f != nil && f.SourceID != "" {
+	if f := a.filters[a.view]; f != nil && f.SourceID != "" && a.view != "subscriptions" {
 		sub := tr("Source: %s", a.sourceDisplayName(f.SourceID))
 		if total, unread := a.sourceContentCount(f.SourceID); total > 0 {
 			sub += fmt.Sprintf(trn(total, " · %d item", " · %d items"), total)
@@ -760,48 +963,46 @@ func (a *App) headerSubtitle() string {
 	return ""
 }
 
-func (a *App) headerActions(c *ui.Context) {
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+func (a *App) headerActions() {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 		switch a.view {
-		case "today", "library":
+		case "today", "library", "subscriptions":
 			seg := a.layout
-			if ui.Segmented(c, &seg, tr("Grid"), tr("List")).Changed() {
+			segmentedInput(&seg, tr("Grid"), tr("List")).OnChange(a.action(func() {
 				a.layout = seg
-			}
-			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadView(a.view) })
+			}))
+			iconButton(iconRefresh, tr("Refresh")).OnClick(a.action(func() { a.reloadView(a.view) }))
 		case "sources":
-			if iconTextButton(c, iconPlus, tr("Add source")).Clicked() {
+			iconTextButton(iconPlus, tr("Add source")).OnClick(a.action(func() {
 				a.openSourceDialog(nil)
-			}
-			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadView("sources") })
+			}))
+			iconButton(iconRefresh, tr("Refresh")).OnClick(a.action(func() { a.reloadView("sources") }))
 		case "ai":
-			if iconTextButton(c, iconSettings, tr("Model settings")).Clicked() {
+			iconTextButton(iconSettings, tr("Model settings")).OnClick(a.action(func() {
 				a.settingsTab = "models"
 				a.navigate("settings")
-			}
-			if iconTextButton(c, iconBolt, tr("Run evaluation")).Clicked() {
+			}))
+			iconTextButton(iconBolt, tr("Run evaluation")).OnClick(a.action(func() {
 				a.runAsync(tr("Evaluation started"), func() error {
 					if err := a.client.startEvaluation(); err != nil {
 						return err
 					}
-					a.win.Update(a.refreshContentAfterWrite)
+					a.post(a.refreshContentAfterWrite)
 					return nil
 				})
-			}
-			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadView("ai") })
+			}))
+			iconButton(iconRefresh, tr("Refresh")).OnClick(a.action(func() { a.reloadView("ai") }))
 		case "devices":
-			iconButton(c, iconRefresh, tr("Refresh")).OnClick(func() { a.reloadView("devices") })
+			iconButton(iconRefresh, tr("Refresh")).OnClick(a.action(func() { a.reloadView("devices") }))
 		case "settings":
-			if iconTextButton(c, iconCheck, tr("Refresh")).Clicked() {
+			iconTextButton(iconCheck, tr("Refresh")).OnClick(a.action(func() {
 				a.reloadView("settings")
-			}
+			}))
 			// The page is longer than a window, so the commit action sits in
 			// the header where it stays in reach from any section. Saving
 			// before the settings load would push defaults over the server's.
 			ready := a.aiDraft != nil || a.aiSettings != nil
-			if primaryButton(c, tr("Save settings"), a.aiBusy || !ready).Clicked() && ready && !a.aiBusy {
-				a.saveAIDraft()
-			}
+			primaryButton(tr("Save settings"), a.aiBusy || !ready).OnClick(a.action(a.saveAIDraft))
 		}
 	})
 }
@@ -812,6 +1013,7 @@ const pageRefreshInterval = 15 * time.Second
 
 type pageRequest struct {
 	view, date, reportType, logFilter string
+	scopedLogs                        bool
 	background                        bool
 }
 
@@ -819,29 +1021,36 @@ func (a *App) ensureData() {
 	if a.win == nil || a.loadedView == a.view || a.loading == a.view {
 		return
 	}
-	a.loadPage(false, time.Now(), a.win.Update)
+	a.loadPage(false, a.uiContext.Now(), a.postPage)
 }
 
-func (a *App) refreshPage(c *ui.Context, update func(func())) {
+func (a *App) refreshPage(update func(func())) {
+	a.pageDispatch = update
+	c := ui.Current()
+	if a.pageRefreshTimer != nil {
+		a.pageRefreshTimer()
+		a.pageRefreshTimer = nil
+	}
 	switch a.view {
-	case "today", "library", "readlater", "sources", "news", "ai", "daily":
+	case "today", "library", "subscriptions", "readlater", "sources", "news", "ai", "daily":
 	default:
 		return
 	}
 	if a.loadedView != a.view || a.loading == a.view {
 		return
 	}
-	if remaining := a.pageRefreshAt.Sub(c.Now()); remaining > 0 {
-		c.After(remaining)
-		return
+	remaining := a.pageRefreshAt.Sub(c.Now())
+	if remaining <= 0 {
+		a.loadPage(true, c.Now(), update)
+		remaining = pageRefreshInterval
 	}
-	a.loadPage(true, c.Now(), update)
+	a.pageRefreshTimer = c.After(remaining, func() { a.refreshPage(update) })
 }
 
 func (a *App) loadPage(background bool, now time.Time, update func(func())) {
 	request := pageRequest{
 		view: a.view, date: a.dailyDate, reportType: a.dailyType,
-		logFilter: a.taskLogFilter, background: background,
+		logFilter: a.taskLogFilter, scopedLogs: !a.dailyLogsAllReports, background: background,
 	}
 	a.loading = request.view
 	a.pageRefreshAt = now.Add(pageRefreshInterval)
@@ -887,7 +1096,7 @@ func (a *App) fetch(request pageRequest) viewData {
 	d.health = &h
 
 	switch request.view {
-	case "today", "library":
+	case "today", "library", "subscriptions":
 		if !request.background {
 			d.categories, err = a.client.aiCategories()
 			recordError(err)
@@ -972,7 +1181,11 @@ func (a *App) fetch(request pageRequest) viewData {
 		if err == nil && d.dailyList == nil {
 			d.dailyList = []ReportListItem{}
 		}
-		d.taskLogs, err = a.client.taskLogs(request.logFilter, 40)
+		date := ""
+		if request.scopedLogs {
+			date = request.date
+		}
+		d.taskLogs, err = a.client.taskLogs(request.logFilter, date, request.reportType, 40)
 		recordError(err)
 		if err == nil && d.taskLogs == nil {
 			d.taskLogs = []TaskLog{}
@@ -1000,6 +1213,13 @@ func (a *App) fetch(request pageRequest) viewData {
 		recordError(err)
 		d.asrEnv, err = a.client.asrEnv()
 		recordError(err)
+	}
+	// The sidebar needs the catalog on launch and while reading. The source
+	// and capture pages already load it as part of their own data.
+	if request.view != "sources" && request.view != "news" {
+		if sources, err := a.client.sources(); err == nil {
+			d.sources = append([]Source{}, sources...)
+		}
 	}
 	return d
 }
@@ -1072,7 +1292,7 @@ func (a *App) applyData(view string, d viewData) {
 	if d.daily != nil && !adopt {
 		a.daily = d.daily
 	}
-	if view == "daily" && d.taskLogs != nil {
+	if view == "daily" {
 		a.taskLogs = d.taskLogs
 	}
 	if adopt {
@@ -1110,7 +1330,7 @@ func (a *App) reloadView(view string) {
 	switch view {
 	case "devices", "apihub":
 		a.browserRefresh.invalidate()
-	case "today", "library", "readlater", "sources":
+	case "today", "library", "subscriptions", "readlater", "sources":
 		a.statsRefresh.invalidate()
 	}
 	if a.view != view {
@@ -1131,6 +1351,7 @@ func (a *App) currentItems() []Item {
 // --- item actions ---
 
 func (a *App) openReader(it Item) {
+	a.selectedItemID = it.ID
 	a.reader.Open = true
 	a.reader.Item = &it
 	a.reader.Analysis = nil
@@ -1150,16 +1371,13 @@ func (a *App) openReader(it Item) {
 	a.reader.seq++
 	seq := a.reader.seq
 	id := it.ID
-	if readerEligible(a.view) {
-		// Keep the selected row in view on narrow windows.
-	}
 	go func() {
 		detail, err := a.client.item(id)
 		var an *Analysis
 		if err == nil {
 			an, _ = a.client.analysis(id)
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			if seq != a.reader.seq {
 				return
 			}
@@ -1212,7 +1430,7 @@ func (a *App) toggleStar(it Item) {
 			a.notifyErr(err.Error())
 			return
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			if p := a.findItem(it.ID); p != nil {
 				if next {
 					p.Starred = 1
@@ -1246,7 +1464,7 @@ func (a *App) reanalyze(it Item) {
 		if err != nil {
 			return err
 		}
-		a.win.Update(func() {
+		a.post(func() {
 			a.refreshContentAfterWrite()
 			if a.reader.Open && a.reader.Item != nil && a.reader.Item.ID == it.ID {
 				a.reader.Analysis = analysis
@@ -1263,7 +1481,7 @@ func (a *App) reanalyze(it Item) {
 func (a *App) runAsync(success string, fn func() error) {
 	go func() {
 		err := fn()
-		a.win.Update(func() {
+		a.post(func() {
 			if err != nil {
 				a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
 				return
@@ -1277,7 +1495,7 @@ func (a *App) runAsync(success string, fn func() error) {
 
 // --- dialogs ---
 
-func (a *App) dialogs(c *ui.Context) {
+func (a *App) dialogs() {
 	if a.confirm != nil && a.confirm.Open {
 		title := a.confirm.Title
 		msg := a.confirm.Message
@@ -1285,22 +1503,27 @@ func (a *App) dialogs(c *ui.Context) {
 		if action == "" {
 			action = tr("OK")
 		}
-		switch ui.AlertDialog(c, &a.confirm.Open, title, msg, tr("Cancel"), action) {
-		case 1:
-			a.confirm.Open = false
-			run := a.confirm.Run
-			if run != nil {
-				a.runAsync("", run)
-			}
-		}
+		ui.AlertDialog(a.dialogOpen(&a.confirm.Open), title, msg,
+			ui.AlertButton{Label: tr("Cancel")},
+			ui.AlertButton{Label: action, OnClick: func() {
+				a.confirm.Open = false
+				if run := a.confirm.Run; run != nil {
+					a.runAsync("", run)
+				}
+				a.invalidateView()
+			}},
+		)
 	}
-	a.sourceDialog(c)
-	a.saveFeedDialog(c)
-	a.pluginEditorDialog(c)
-	a.sourceLogsDialog(c)
-	a.readerChatDialog(c)
-	a.consentDialog(c)
-	a.onboardingDialog(c)
+	a.sourceDialog()
+	a.saveFeedDialog()
+	a.pluginEditorDialog()
+	ui.Dynamic(func() {
+		a.logsRevision.Get()
+		a.sourceLogsDialog()
+	})
+	a.readerChatDialog()
+	a.consentDialog()
+	a.onboardingDialog()
 }
 
 func (a *App) ask(title, message, action string, run func() error) {
@@ -1313,7 +1536,7 @@ func (a *App) ask(title, message, action string, run func() error) {
 
 // --- helpers shared by views ---
 
-func (a *App) filter(c *ui.Context, view string) {
+func (a *App) filter(view string) {
 	f := a.filters[view]
 	if f == nil {
 		return
@@ -1321,7 +1544,7 @@ func (a *App) filter(c *ui.Context, view string) {
 	modes := []struct{ id, label string }{
 		{"all", tr("All")}, {"unread", tr("Unread")}, {"starred", tr("Starred")}, {"quality", tr("AI picks")},
 	}
-	ui.Row(c).Gap(10).Wrap().AlignItems(ui.Center).Children(func() {
+	ui.Row().Style(s.Gap(10), s.Wrap(true), s.Align(s.Center)).Children(func() {
 		// The modes are one segmented control: a row of separately filled
 		// buttons reads as four competing actions.
 		labels := make([]string, len(modes))
@@ -1332,84 +1555,100 @@ func (a *App) filter(c *ui.Context, view string) {
 				idx = i
 			}
 		}
-		if ui.Segmented(c, &idx, labels...).Changed() {
+		segmentedInput(&idx, labels...).OnChange(a.action(func() {
 			f.Mode = modes[idx].id
 			if f.Mode == "quality" {
 				f.ScoreMin = 7
 			}
 			a.reloadItems(view)
-		}
+		}))
 		if f.Mode == "quality" {
 			for _, cat := range a.aiCategories {
 				if cat.Count == 0 {
 					continue
 				}
 				cat := cat
-				b := pill(c, categoryDisplay(cat.Name), f.AICategory == cat.Name)
-				b.OnClick(func() {
+				b := pill(categoryDisplay(cat.Name), f.AICategory == cat.Name)
+				b.OnClick(a.action(func() {
 					if f.AICategory == cat.Name {
 						f.AICategory = ""
 					} else {
 						f.AICategory = cat.Name
 					}
 					a.reloadItems(view)
-				})
+				}))
 			}
 		} else if f.SourceCategory != "" {
-			pill(c, categoryDisplay(f.SourceCategory), true).OnClick(func() {
+			pill(categoryDisplay(f.SourceCategory), true).OnClick(a.action(func() {
 				f.SourceCategory = ""
 				a.reloadItems(view)
-			})
+			}))
 		}
-		if f.SourceID != "" {
-			pill(c, tr("Source · %s", truncate(a.sourceDisplayName(f.SourceID), 18)), true).OnClick(func() {
+		if f.SourceID != "" && view != "subscriptions" {
+			pill(tr("Source · %s", truncate(a.sourceDisplayName(f.SourceID), 18)), true).OnClick(a.action(func() {
 				f.SourceID = ""
 				a.reloadItems(view)
-			})
+			}))
 		}
 		if f.Query != "" {
-			pill(c, tr("Search: %s", truncate(f.Query, 18)), true).OnClick(func() {
+			pill(tr("Search: %s", truncate(f.Query, 18)), true).OnClick(a.action(func() {
 				f.Query = ""
 				a.searchDraft = ""
 				a.reloadItems(view)
-			})
+			}))
 		}
-		if f.Mode != "all" || f.Query != "" || f.AICategory != "" || f.SourceCategory != "" || f.SourceID != "" {
-			quietButton(c, tr("Clear filters")).FontSize(11.5).OnClick(func() {
-				*f = *newFilter()
+		if f.Mode != "all" || f.Query != "" || f.AICategory != "" || f.SourceCategory != "" || (f.SourceID != "" && view != "subscriptions") {
+			quietButton(tr("Clear filters")).Style(s.FontSize(11.5)).OnClick(a.action(func() {
+				if view == "subscriptions" {
+					scope, id := f.SubscriptionScope, f.SourceID
+					*f = *newFilter()
+					f.SubscriptionScope, f.SourceID = scope, id
+				} else {
+					*f = *newFilter()
+				}
 				a.searchDraft = ""
 				a.reloadItems(view)
-			})
+			}))
 		}
 	})
 }
 
-func (a *App) searchBar(c *ui.Context, view string) {
+func (a *App) searchBar(view string) {
+	c := ui.Current()
 	f := a.filters[view]
 	if f == nil {
 		return
 	}
-	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		sf := ui.SearchField(c, &a.searchDraft).Grow(1).Height(36).Placeholder(tr("Search titles, summaries and content…")).Label(tr("Search"))
-		if a.focusSearch {
-			sf = sf.AutoFocus()
-			a.focusSearch = false
+	apply := func() {
+		if a.cancelSearch != nil {
+			a.cancelSearch()
+			a.cancelSearch = nil
 		}
-		if sf.Changed() {
-			a.searchAt = time.Now()
-			c.After(350 * time.Millisecond)
-		}
-		if sf.Submitted() || (!a.searchAt.IsZero() && time.Since(a.searchAt) > 320*time.Millisecond) {
-			a.searchAt = time.Time{}
-			if f.Query != strings.TrimSpace(a.searchDraft) {
-				f.Query = strings.TrimSpace(a.searchDraft)
+		if a.view == view && a.filters[view] == f {
+			if query := strings.TrimSpace(a.searchDraft); f.Query != query {
+				f.Query = query
 				a.reloadItems(view)
+				a.invalidateView()
 			}
 		}
+	}
+	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+		field := searchInput(&a.searchDraft).Placeholder(tr("Search titles, summaries and content…"))
+		field.Style(s.Grow(1), s.Height(36)).Label(tr("Search"))
+		if a.focusSearch {
+			field.AutoFocus()
+			a.focusSearch = false
+		}
+		field.OnChange(func() {
+			if a.cancelSearch != nil {
+				a.cancelSearch()
+			}
+			a.cancelSearch = c.After(350*time.Millisecond, apply)
+		}).OnSubmit(apply)
 	})
 }
 
-func (a *App) errorBanner(c *ui.Context) {
+func (a *App) errorBanner() {
 	message := a.errText
 	if message == "" {
 		message = a.listErr
@@ -1417,21 +1656,22 @@ func (a *App) errorBanner(c *ui.Context) {
 	if message == "" {
 		return
 	}
-	t := c.Theme()
-	ui.Row(c).Padding(10, 14).Background(t.Danger.Alpha(0.08)).Radius(10).Gap(10).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, message).FontSize(12).TextColor(t.Danger).Grow(1)
-		quietButton(c, tr("Retry")).FontSize(12).OnClick(func() {
+
+	ui.Row().Style(s.Padding(10, 14), s.Background(s.Palette.Danger.Alpha(0.08)), s.Radius(10), s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Text(message).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.Grow(1))
+		quietButton(tr("Retry")).Style(s.FontSize(12)).OnClick(a.action(func() {
 			a.errText = ""
 			a.reloadView(a.view)
-		})
+		}))
 	})
 }
 
-func (a *App) contentWidth(c *ui.Context) float32 {
-	w, _ := c.Size()
+func (a *App) contentWidth() float32 {
+	c := ui.Current()
+	w := c.Size().Get().Width
 	usable := w - sidebarWidth
 	if a.reader.Open && readerEligible(a.view) {
-		usable = usable * (100 - a.splitPct) / 100
+		usable = usable * (100 - a.splitPosition().Get()) / 100
 	}
 	return usable
 }
@@ -1440,7 +1680,7 @@ func (a *App) contentWidth(c *ui.Context) float32 {
 // wider, so a large window doesn't leave the page hugging the left edge.
 // centeredIn centers a column of at most maxWidth inside avail, so a page
 // narrower than its pane sits in the middle instead of hugging the left.
-func centeredIn(c *ui.Context, avail, maxWidth float32, fn func()) {
+func centeredIn(avail, maxWidth float32, fn func()) {
 	w := avail
 	if w > maxWidth {
 		w = maxWidth
@@ -1448,13 +1688,13 @@ func centeredIn(c *ui.Context, avail, maxWidth float32, fn func()) {
 	if w < 0 {
 		w = 0
 	}
-	ui.Row(c).Justify(ui.Center).AlignItems(ui.Start).Children(func() {
-		ui.Column(c).Width(w).Children(fn)
+	ui.Row().Style(s.Justify(s.Center), s.Align(s.Start)).Children(func() {
+		ui.Column().Style(s.Width(w)).Children(fn)
 	})
 }
 
-func (a *App) cardColumns(c *ui.Context) int {
-	n := int((a.contentWidth(c) - 64) / 280)
+func (a *App) cardColumns() int {
+	n := int((a.contentWidth() - 64) / 280)
 	if n < 1 {
 		n = 1
 	}

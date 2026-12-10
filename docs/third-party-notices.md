@@ -37,7 +37,7 @@ Grabby 自身以 [Source-Available Non-Commercial License](../LICENSE) 发布。
 ## 打包与运行依赖
 
 - 桌面安装包使用 MyGO 的原生窗口能力，不内置 Chromium 或 Electron。
-- Linux 版依赖系统的 WebKitGTK（`libwebkit2gtk-4.1-0`）与 GTK3，均由发行版提供。
+- Linux 版依赖系统的 WebKitGTK 6.0（`libwebkitgtk-6.0-4`）与 GTK 4.14+，均由发行版提供。
 - Windows 版依赖系统 WebView2 Runtime（Windows 10/11 通常已预装）。
 - 音视频转写使用用户自行安装的 `ffmpeg`、`yt-dlp`、`whisper` / `mlx_whisper`，不随 App 分发。
 

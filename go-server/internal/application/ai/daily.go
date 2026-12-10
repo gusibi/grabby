@@ -143,9 +143,7 @@ func (adm *AIDailyManager) GenerateDailyReport(ctx context.Context, dateStr stri
 	prompt = strings.ReplaceAll(prompt, "{{.TotalItems}}", fmt.Sprintf("%d", totalItems))
 	prompt = strings.ReplaceAll(prompt, "{{.QualityItems}}", fmt.Sprintf("%d", len(items)))
 	prompt = strings.ReplaceAll(prompt, "{{.Date}}", dateStr)
-	if ctxBlock := adm.aiEngine.buildPersonalizationContext(); ctxBlock != "" {
-		prompt += "\n\n" + ctxBlock + "\n请优先收录与读者个人兴趣画像高度相关的内容以及标记为 VIP 的必读源。"
-	}
+	prompt += dailyEditorialContext(adm.aiEngine.personalizationSignals())
 
 	// Generate structured JSON via selector (with failover across profile+model slots)
 	var content string
@@ -312,9 +310,7 @@ func (adm *AIDailyManager) GenerateRangedReport(ctx context.Context, dateStr str
 	prompt = strings.ReplaceAll(prompt, "{{.TotalItems}}", fmt.Sprintf("%d", totalItems))
 	prompt = strings.ReplaceAll(prompt, "{{.QualityItems}}", fmt.Sprintf("%d", len(items)))
 	prompt = strings.ReplaceAll(prompt, "{{.Date}}", dateStr)
-	if ctxBlock := adm.aiEngine.buildPersonalizationContext(); ctxBlock != "" {
-		prompt += "\n\n" + ctxBlock + "\n请优先收录与读者个人兴趣画像高度相关的内容以及标记为 VIP 的必读源。"
-	}
+	prompt += dailyEditorialContext(adm.aiEngine.personalizationSignals())
 
 	var content string
 	usedModel := ""
@@ -468,6 +464,15 @@ func buildDailyReportRepairPrompt(rawContent string, validationErr error, dateSt
 %s`, validationErr, fixInstruction, dateStr, rawContent)
 }
 
+const dailyEditorialRules = "\n\n【正文编辑要求】画像、点赞、收藏、筛选过程和与读者兴趣的匹配程度仅供内部选题，在导读、摘要和点评中一律省略。点评只写新闻本身的实质进展、背景或具体影响。没有信息增量就省略点评。"
+
+func dailyEditorialContext(signals string) string {
+	if signals == "" {
+		return dailyEditorialRules
+	}
+	return "\n\n【内部选题与排序条件】仅用于决定收录和排序，同时优先考虑 VIP 源。\n" + signals + dailyEditorialRules
+}
+
 func enforceDailyReportJSONContract(prompt string) string {
 	if strings.Contains(prompt, "只能返回合法 JSON") && strings.Contains(prompt, `"sections"`) {
 		return prompt
@@ -551,8 +556,7 @@ func buildDailyFeedText(items []sqlite.ScrapedItemWithAI) string {
 			fmt.Fprintf(&b, "发布时间: %s\n", item.PublishedAt.Format("2006-01-02 15:04"))
 		}
 		fmt.Fprintf(&b, "评分: %d/10\n", item.QualityScore)
-		fmt.Fprintf(&b, "AI摘要: %s\n", item.AISummary)
-		fmt.Fprintf(&b, "推荐理由: %s\n", item.AIComment)
+		fmt.Fprintf(&b, "AI摘要: %s\n", domainai.StripDigestPersonalization(item.AISummary))
 		fmt.Fprintf(&b, "链接: %s\n\n", item.URL)
 	}
 	return b.String()

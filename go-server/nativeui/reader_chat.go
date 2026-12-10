@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -137,7 +138,7 @@ func (a *App) startReaderChatStream(itemID int64, s *ChatSession) {
 		flush := func(streamErr error, modelUsed string, final bool) {
 			delta := pending.String()
 			pending.Reset()
-			a.win.Update(func() {
+			a.postChat(func() {
 				if seq != s.seq {
 					return
 				}
@@ -187,7 +188,8 @@ func (a *App) startReaderChatStream(itemID int64, s *ChatSession) {
 	}()
 }
 
-func (a *App) readerChatDialog(c *ui.Context) {
+func (a *App) readerChatDialog() {
+	c := ui.Current()
 	if !a.chat.Open || a.reader.Item == nil {
 		return
 	}
@@ -197,8 +199,9 @@ func (a *App) readerChatDialog(c *ui.Context) {
 		s = &ChatSession{}
 		a.chats[it.ID] = s
 	}
-	t := c.Theme()
-	winW, winH := c.Size()
+
+	windowSize := c.Size().Get()
+	winW, winH := windowSize.Width, windowSize.Height
 	w := float32(760)
 	if winW-120 < w {
 		w = winW - 120
@@ -214,45 +217,45 @@ func (a *App) readerChatDialog(c *ui.Context) {
 		h = 420
 	}
 
-	ui.DialogBase(c, &a.chat.Open, func(backdrop, panel ui.Element) {
-		backdrop.Background(ui.Hex("#000000").Alpha(0.48))
-		panel.Width(w).Height(h).Radius(16).Clip().Background(t.Background).
-			Border(1, t.Border).Shadow(0, 24, 70, -18, ui.Hex("#000000").Alpha(0.55))
-		ui.Column(c).Fill().Children(func() {
-			a.readerChatHeader(c, it, s)
-			ui.Divider(c)
-			a.readerChatTranscript(c, s)
-			ui.Divider(c)
-			a.readerChatComposer(c, s)
+	ui.DialogBase(a.dialogOpen(&a.chat.Open), func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Background(style.Hex("#000000").Alpha(0.48)))
+		panel.Style(style.Width(w), style.Height(h), style.Radius(16), style.Overflow(style.Clip),
+			style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+			style.Shadow(style.BoxShadow{Y: 24, Blur: 70, Spread: -18, Color: style.Hex("#000000").Alpha(0.55)}))
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+			ui.Dynamic(func() { a.chatRevision.Get(); a.readerChatHeader(it, s) })
+			ui.Divider()
+			ui.Dynamic(func() { a.chatRevision.Get(); a.readerChatTranscript(s) })
+			ui.Divider()
+			a.readerChatComposer(s)
 		})
 	})
 }
 
-func (a *App) readerChatHeader(c *ui.Context, it Item, s *ChatSession) {
-	t := c.Theme()
-	ui.Row(c).Padding(16, 20, 14, 20).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Box(c).Size(26, 26).Radius(8).Background(t.Accent.Alpha(0.12)).Center().Children(func() {
-			ui.Icon(c, iconSparkle).Size(14, 14).TextColor(t.Accent)
+func (a *App) readerChatHeader(it Item, s *ChatSession) {
+	ui.Row().Style(style.Padding(16, 20, 14, 20), style.Gap(10), style.Align(style.Center), style.NoShrink(true)).Children(func() {
+		ui.Box().Style(style.Width(26), style.Height(26), style.Radius(8), style.Background(style.Palette.Accent.Alpha(0.12)), style.Align(style.Center), style.Justify(style.Center)).Children(func() {
+			ui.Icon(iconSparkle).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.Accent))
 		})
-		ui.Column(c).Gap(2).Grow(1).MinWidth(0).Children(func() {
-			ui.Text(c, tr("AI explain")).FontSize(15.5).FontWeight(650).LetterSpacing(-0.2)
-			ui.Text(c, truncate(orDefault(it.Title, tr("Untitled")), 52)).FontSize(11.5).TextColor(textSoft(c)).MaxLines(1)
+		ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
+			ui.Text(tr("AI explain")).Style(style.FontSize(15.5), style.FontWeight(650), style.LetterSpacing(-0.2))
+			ui.Text(truncate(orDefault(it.Title, tr("Untitled")), 52)).Style(style.FontSize(11.5), style.TextColor(textSoft()), style.MaxLines(1))
 		})
 		if s.ModelUsed != "" {
-			softChip(c, truncate(displayModel(s.ModelUsed), 26))
+			softChip(truncate(displayModel(s.ModelUsed), 26))
 		}
-		if iconButton(c, iconRefresh, tr("Re-explain")).Clicked() {
+		iconButton(iconRefresh, tr("Re-explain")).OnClick(a.action(func() {
 			a.openReaderChat(true)
-		}
-		if iconButton(c, iconClose, tr("Close")).Clicked() {
+		}))
+		iconButton(iconClose, tr("Close")).OnClick(a.action(func() {
 			a.chat.Open = false
-		}
+		}))
 	})
 }
 
-func (a *App) readerChatTranscript(c *ui.Context, s *ChatSession) {
-	ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Grow(1).Padding(20, 22, 18, 22).Gap(18).Children(func() {
+func (a *App) readerChatTranscript(s *ChatSession) {
+	ui.ScrollView().TrackScroll(a.scrollState("chat")).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Grow(1), style.Padding(20, 22, 18, 22), style.Gap(18)).Children(func() {
 			visible := 0
 			for i, m := range s.Messages {
 				if m.Hidden {
@@ -260,92 +263,88 @@ func (a *App) readerChatTranscript(c *ui.Context, s *ChatSession) {
 				}
 				visible++
 				last := i == len(s.Messages)-1
-				readerChatMessage(c, m, s.Streaming && last)
+				readerChatMessage(m, s.Streaming && last)
 			}
 			if visible == 0 && !s.Streaming {
-				hint(c, tr("Tap “Re-explain” to have the AI start from this article."))
+				hint(tr("Tap “Re-explain” to have the AI start from this article."))
 			}
 			if s.Err != "" {
-				ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, s.Err).FontSize(12).TextColor(c.Theme().Danger).Grow(1).MaxLines(3)
-					if quietButton(c, tr("Retry")).FontSize(11.5).Clicked() {
+				ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+					ui.Text(s.Err).Style(style.FontSize(12), style.TextColor(style.Palette.Danger), style.Grow(1), style.MaxLines(3))
+					quietButton(tr("Retry")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
 						a.retryReaderChat()
-					}
+					}))
 				})
 			}
 			if a.chat.ScrollNext {
 				a.chat.ScrollNext = false
-				ui.Box(c).Size(1, 1).ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollEnd})
+				ui.Box().Style(style.Width(1), style.Height(1)).ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.End})
 			}
 		})
 	})
 }
 
-func readerChatMessage(c *ui.Context, m ChatMessage, streaming bool) {
-	t := c.Theme()
+func readerChatMessage(m ChatMessage, streaming bool) {
 	if m.Role == "user" {
-		ui.Row(c).Justify(ui.End).Children(func() {
-			ui.Column(c).MaxWidth(540).Padding(9, 13).Radius(13).Background(t.Accent.Alpha(0.1)).Children(func() {
-				ui.Text(c, m.Content).FontSize(13).LineHeight(1.55)
+		ui.Row().Style(style.Justify(style.End)).Children(func() {
+			ui.Column().Style(style.MaxWidth(540), style.Padding(9, 13), style.Radius(13), style.Background(style.Palette.Accent.Alpha(0.1))).Children(func() {
+				ui.Text(m.Content).Style(style.FontSize(13), style.LineHeight(1.55))
 			})
 		})
 		return
 	}
 
-	ui.Column(c).Gap(7).Children(func() {
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconSparkle).Size(12, 12).TextColor(t.Accent)
-			ui.Text(c, "Grabby AI").FontSize(10.5).FontWeight(650).TextColor(textSoft(c)).LetterSpacing(0.2)
+	ui.Column().Style(style.Gap(7)).Children(func() {
+		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
+			ui.Icon(iconSparkle).Style(style.Width(12), style.Height(12), style.TextColor(style.Palette.Accent))
+			ui.Text("Grabby AI").Style(style.FontSize(10.5), style.FontWeight(650), style.TextColor(textSoft()), style.LetterSpacing(0.2))
 		})
 		if strings.TrimSpace(m.Content) == "" && streaming {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(c)
-				ui.Text(c, tr("Reading this article…")).FontSize(12).TextColor(textSoft(c))
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Spinner()
+				ui.Text(tr("Reading this article…")).Style(style.FontSize(12), style.TextColor(textSoft()))
 			})
 			return
 		}
 		if strings.TrimSpace(m.Content) != "" {
-			markdown.View(c, m.Content, nil)
+			markdown.View(m.Content, nil)
 		}
 		if streaming {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				ui.Spinner(c)
-				ui.Text(c, tr("Generating…")).FontSize(11).TextColor(textFaint(c))
+			ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+				ui.Spinner()
+				ui.Text(tr("Generating…")).Style(style.FontSize(11), style.TextColor(textFaint()))
 			})
 		}
 	})
 }
 
-func (a *App) readerChatComposer(c *ui.Context, s *ChatSession) {
-	it := a.reader.Item
-	if it == nil {
+func (a *App) readerChatComposer(session *ChatSession) {
+	item := a.reader.Item
+	if item == nil {
 		return
 	}
-	ui.Column(c).Padding(14, 18, 16, 18).Gap(7).Shrink(0).Children(func() {
-		send := false
-		ui.Row(c).Gap(10).AlignItems(ui.End).Children(func() {
-			ta := ui.TextArea(c, &a.chat.Draft).Height(62).Grow(1).Placeholder(tr("Ask a follow-up about this article, e.g. what evidence supports this?"))
-			ta.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key != ui.KeyEnter || k.Mods != 0 {
-					return false
-				}
-				text := strings.TrimSpace(k.Text())
-				if text == "" || s.Streaming {
+	draft, save := draftSignal(&a.chat.Draft)
+	disabled := func() bool { a.chatRevision.Get(); return session.Streaming || strings.TrimSpace(draft.Get()) == "" }
+	send := func() {
+		if text := strings.TrimSpace(draft.Peek()); text != "" && !session.Streaming {
+			draft.Set("")
+			save()
+			a.sendReaderChat(item.ID, session, text, false)
+			a.invalidateView()
+		}
+	}
+	ui.Column().Style(style.Padding(14, 18, 16, 18), style.Gap(7), style.NoShrink(true)).Children(func() {
+		ui.Row().Style(style.Gap(10), style.Align(style.End)).Children(func() {
+			ui.TextArea(draft).Placeholder(tr("Ask a follow-up about this article, e.g. what evidence supports this?")).
+				OnChange(save).OnSubmit(send).OnTextKey(func(key ui.TextKey) bool {
+				if key.Key == ui.KeyEnter && key.Mods == 0 {
+					send()
 					return true
 				}
-				k.SetText("")
-				a.chat.Draft = ""
-				a.sendReaderChat(it.ID, s, text, false)
-				return true
-			})
-			disabled := s.Streaming || strings.TrimSpace(a.chat.Draft) == ""
-			if primaryButton(c, tr("Send"), disabled).Clicked() && !disabled {
-				send = true
-			}
+				return false
+			}).Style(style.Height(62), style.Grow(1))
+			primaryButton(tr("Send"), false).Disabled(disabled).OnClick(send)
 		})
-		hint(c, tr("Enter to send · Shift+Enter for a new line · The AI answers only from this article"))
-		if send {
-			a.submitReaderChat()
-		}
+		hint(tr("Enter to send · Shift+Enter for a new line · The AI answers only from this article"))
 	})
 }

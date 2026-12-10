@@ -102,7 +102,7 @@ func (c *XiaomiClient) SynthesizeChunk(ctx context.Context, req XiaomiRequest) (
 
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyBytes))
 	if err != nil {
-		return nil, fmt.Errorf("build xiaomi TTS request: %w", err)
+		return nil, fmt.Errorf("build xiaomi TTS request: %s", safeTTSError(err.Error(), req.APIKey))
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	if req.APIKey != "" {
@@ -115,7 +115,7 @@ func (c *XiaomiClient) SynthesizeChunk(ctx context.Context, req XiaomiRequest) (
 	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
-		return nil, fmt.Errorf("xiaomi TTS HTTP error: %w", err)
+		return nil, fmt.Errorf("xiaomi TTS HTTP error: %s", safeTTSError(err.Error(), req.APIKey))
 	}
 	defer resp.Body.Close()
 
@@ -124,19 +124,28 @@ func (c *XiaomiClient) SynthesizeChunk(ctx context.Context, req XiaomiRequest) (
 		return nil, fmt.Errorf("read xiaomi TTS response: %w", err)
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("xiaomi TTS returned HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(respBytes)))
-	}
-
 	var parsed xiaomiChatResponse
-	if err := json.Unmarshal(respBytes, &parsed); err != nil {
-		return nil, fmt.Errorf("decode xiaomi TTS JSON: %w", err)
+	decodeErr := json.Unmarshal(respBytes, &parsed)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if decodeErr == nil && parsed.Error != nil && parsed.Error.Message != "" {
+			return nil, fmt.Errorf("xiaomi TTS returned HTTP %d: %s", resp.StatusCode, safeTTSError(parsed.Error.Message, req.APIKey))
+		}
+		return nil, fmt.Errorf("xiaomi TTS returned HTTP %d", resp.StatusCode)
+	}
+	if decodeErr != nil {
+		return nil, fmt.Errorf("decode xiaomi TTS JSON: %w", decodeErr)
 	}
 	if parsed.Error != nil && parsed.Error.Message != "" {
-		return nil, fmt.Errorf("xiaomi TTS API error: %s", parsed.Error.Message)
+		return nil, fmt.Errorf("xiaomi TTS API error: %s", safeTTSError(parsed.Error.Message, req.APIKey))
 	}
-	if len(parsed.Choices) == 0 || parsed.Choices[0].Message.Audio == nil || parsed.Choices[0].Message.Audio.Data == "" {
-		return nil, fmt.Errorf("xiaomi TTS response contained no audio data")
+	if len(parsed.Choices) == 0 {
+		return nil, fmt.Errorf("xiaomi TTS returned HTTP %d but included no choices", resp.StatusCode)
+	}
+	if parsed.Choices[0].Message.Audio == nil {
+		return nil, fmt.Errorf("xiaomi TTS returned HTTP %d but omitted choices[0].message.audio", resp.StatusCode)
+	}
+	if parsed.Choices[0].Message.Audio.Data == "" {
+		return nil, fmt.Errorf("xiaomi TTS returned HTTP %d but choices[0].message.audio.data was empty", resp.StatusCode)
 	}
 
 	audioBytes, err := base64.StdEncoding.DecodeString(parsed.Choices[0].Message.Audio.Data)

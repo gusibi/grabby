@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/robfig/cron/v3"
 )
@@ -158,133 +159,137 @@ func sourceScheduleList(selected uint64, limit int) string {
 	return strings.Join(values, ",")
 }
 
-func sourceScheduleFields(c *ui.Context, expression *string, byField *bool) {
-	schedule := splitSourceSchedule(*expression)
-	parsed, _ := cron.ParseStandard(schedule.body)
-	draft := sourceScheduleControls(schedule.body, parsed)
-	if *byField || schedule.zonePrefix != "" {
-		draft.mode = scheduleCustom
+func sourceScheduleFields(expression *string, byField *bool) {
+	raw, save := draftSignal(expression)
+	set := func(value string) {
+		raw.Set(value)
+		save()
 	}
-	if schedule.isElapsed() {
-		draft.mode = scheduleElapsed
-	}
-	labels := []string{tr("Minute interval"), tr("Hour interval"), tr("At selected hours"), tr("Every week"), tr("Every month"), tr("Cron fields"), tr("Elapsed interval")}
-	mode := labels[draft.mode]
-	ui.Field(c, tr("Fetch schedule"), func() {
-		if ui.Select(c, &mode, labels).MinWidth(0).Width(190).Changed() {
-			draft.mode = sourceScheduleMode(typeIdxFor(mode, labels))
-			*byField = draft.mode == scheduleCustom
-			switch draft.mode {
-			case scheduleCustom:
-				if _, ok := parsed.(*cron.SpecSchedule); !ok {
-					schedule.body = defaultSourceSchedule
+	popovers := make(map[string]*ui.Signal[bool])
+	ui.Dynamic(func() {
+		schedule := splitSourceSchedule(raw.Get())
+		parsed, _ := cron.ParseStandard(schedule.body)
+		draft := sourceScheduleControls(schedule.body, parsed)
+		if *byField || schedule.zonePrefix != "" {
+			draft.mode = scheduleCustom
+		}
+		if schedule.isElapsed() {
+			draft.mode = scheduleElapsed
+		}
+		labels := []string{tr("Minute interval"), tr("Hour interval"), tr("At selected hours"), tr("Every week"), tr("Every month"), tr("Cron fields"), tr("Elapsed interval")}
+		ui.Field(tr("Fetch schedule"), func() {
+			mode := labels[draft.mode]
+			selectInput(&mode, labels).Style(s.MinWidth(0), s.Width(190)).OnChange(func() {
+				draft.mode = sourceScheduleMode(typeIdxFor(mode, labels))
+				*byField = draft.mode == scheduleCustom
+				switch draft.mode {
+				case scheduleCustom:
+					if _, ok := parsed.(*cron.SpecSchedule); !ok {
+						schedule.body = defaultSourceSchedule
+					}
+				case scheduleElapsed:
+					schedule.body = "@every 1h"
+				default:
+					draft.interval = 1
+					schedule.body = draft.expression()
 				}
-			case scheduleElapsed:
-				schedule.body = "@every 1h"
-			default:
-				draft.interval = 1
-				schedule.body = draft.expression()
-			}
-			*expression = schedule.expression()
+				set(schedule.expression())
+			})
+		})
+		if draft.mode < scheduleCustom && schedule.zonePrefix == "" {
+			draft.renderFields(set, popovers)
 		}
 	})
-	if draft.mode < scheduleCustom && schedule.zonePrefix == "" {
-		draft.renderFields(c, expression)
-	}
-	field := ui.Field(c, tr("Cron expression"), func() {
-		ui.TextInput(c, expression).Placeholder(defaultSourceSchedule).Font("monospace").MaxWidth(420)
+	ui.Field(tr("Cron expression"), func() {
+		ui.TextInput(raw).OnChange(save).Placeholder(defaultSourceSchedule).
+			Style(s.Font("monospace"), s.MaxWidth(420))
 	})
-	if _, err := parseSourceSchedule(*expression); err != nil {
-		field.Error(tr("Enter a valid Cron expression."))
-	}
-	// Re-read the draft after the text input consumes the current edit.
-	schedule = splitSourceSchedule(*expression)
-	if schedule.isElapsed() {
-		schedule.renderElapsed(c, expression)
-	} else if spec, err := cron.ParseStandard(schedule.body); err == nil {
-		if calendar, ok := spec.(*cron.SpecSchedule); ok && (*byField || schedule.zonePrefix != "" || sourceScheduleControls(schedule.body, calendar).mode == scheduleCustom) {
-			if schedule.renderCalendar(c, expression, calendar) {
-				*byField = true
+	ui.Show(func() bool {
+		_, err := parseSourceSchedule(raw.Get())
+		return err != nil
+	}, func() { hint(tr("Enter a valid Cron expression.")) })
+	ui.Dynamic(func() {
+		schedule := splitSourceSchedule(raw.Get())
+		if schedule.isElapsed() {
+			schedule.renderElapsed(set)
+		} else if spec, err := cron.ParseStandard(schedule.body); err == nil {
+			if calendar, ok := spec.(*cron.SpecSchedule); ok && (*byField || schedule.zonePrefix != "" || sourceScheduleControls(schedule.body, calendar).mode == scheduleCustom) {
+				schedule.renderCalendar(func(value string) {
+					*byField = true
+					set(value)
+				}, calendar, popovers)
 			}
 		}
-	}
+	})
 }
 
-func (d sourceScheduleDraft) renderFields(c *ui.Context, expression *string) {
-	changed := false
+func (d sourceScheduleDraft) renderFields(set func(string), popovers map[string]*ui.Signal[bool]) {
+	changed := func() { set(d.expression()) }
 	switch d.mode {
 	case scheduleByMinute:
-		field := ui.Field(c, tr("Every N minutes"), func() {
-			changed = sourceScheduleNumber(c, &d.interval, 1, 59, false, tr("Every N minutes"))
+		field := ui.Field(tr("Every N minutes"), func() {
+			sourceScheduleNumber(&d.interval, 1, 59, false, tr("Every N minutes"), changed)
 		})
 		if 60%d.interval != 0 {
 			field.Description(tr("The interval starts again at the top of each hour."))
 		}
 	case scheduleByHour:
-		field := ui.Field(c, tr("Every N hours"), func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-				changed = sourceScheduleNumber(c, &d.interval, 1, 23, false, tr("Every N hours"))
-				ui.Text(c, tr("At minute")).FontSize(12).TextColor(textSoft(c))
-				changed = sourceScheduleNumber(c, &d.minute, 0, 59, true, tr("At minute")) || changed
+		field := ui.Field(tr("Every N hours"), func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				sourceScheduleNumber(&d.interval, 1, 23, false, tr("Every N hours"), changed)
+				ui.Text(tr("At minute")).Style(s.FontSize(12), s.TextColor(textSoft()))
+				sourceScheduleNumber(&d.minute, 0, 59, true, tr("At minute"), changed)
 			})
 		})
 		if 24%d.interval != 0 {
 			field.Description(tr("The interval starts again at midnight."))
 		}
 	case scheduleAtHours:
-		ui.Field(c, tr("Hours (multiple)"), func() {
-			ui.Grid(c).Columns(8).MaxWidth(416).Gap(4).Children(func() {
+		ui.Field(tr("Hours (multiple)"), func() {
+			ui.Box().Style(s.Columns(s.Repeat(8, s.Fr(1))), s.MaxWidth(416), s.Gap(4)).Children(func() {
 				for hour := range 24 {
-					if sourceScheduleChoice(c, &d.hours, hour, fmt.Sprintf("%02d", hour)) {
-						changed = true
-					}
+					sourceScheduleChoice(&d.hours, hour, fmt.Sprintf("%02d", hour), changed)
 				}
 			})
 		})
-		ui.Field(c, tr("At minute"), func() {
-			changed = sourceScheduleNumber(c, &d.minute, 0, 59, true, tr("At minute")) || changed
+		ui.Field(tr("At minute"), func() {
+			sourceScheduleNumber(&d.minute, 0, 59, true, tr("At minute"), changed)
 		})
 	default:
-		ui.Field(c, tr("Fetch time"), func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				changed = sourceScheduleNumber(c, &d.hour, 0, 23, true, tr("Hour"))
-				ui.Text(c, ":")
-				changed = sourceScheduleNumber(c, &d.minute, 0, 59, true, tr("Minute")) || changed
+		ui.Field(tr("Fetch time"), func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				sourceScheduleNumber(&d.hour, 0, 23, true, tr("Hour"), changed)
+				ui.Text(":")
+				sourceScheduleNumber(&d.minute, 0, 59, true, tr("Minute"), changed)
 			})
 		})
 	}
 	switch d.mode {
 	case scheduleWeekly:
-		ui.Field(c, tr("Weekdays"), func() {
-			ui.Row(c).Gap(8).Wrap().Children(func() {
+		ui.Field(tr("Weekdays"), func() {
+			ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
 				labels := []string{tr("Mon"), tr("Tue"), tr("Wed"), tr("Thu"), tr("Fri"), tr("Sat"), tr("Sun")}
 				for i, label := range labels {
-					if sourceScheduleChoice(c, &d.weekdays, (i+1)%7, label) {
-						changed = true
-					}
+					sourceScheduleChoice(&d.weekdays, (i+1)%7, label, changed)
 				}
 			})
 		})
 	case scheduleMonthly:
-		changed = sourceScheduleFieldPicker(c, tr("Day of month"), &d.days, 1, 31, 0, nil) || changed
-	}
-	if changed {
-		*expression = d.expression()
+		sourceScheduleFieldPicker(tr("Day of month"), &d.days, 1, 31, 0, nil, popovers, changed)
 	}
 }
 
-func sourceScheduleChoice(c *ui.Context, selected *uint64, value int, label string) bool {
+func sourceScheduleChoice(selected *uint64, value int, label string, changed func()) {
 	mask := uint64(1) << value
 	checked := *selected&mask != 0
-	box := ui.Checkbox(c, &checked, label).Disabled(*selected == mask)
-	if box.Changed() {
+	box := checkboxInput(&checked, label).Disabled(*selected == mask)
+	box.OnChange(func() {
 		*selected ^= mask
-		return true
-	}
-	return false
+		changed()
+	})
 }
 
-func sourceScheduleNumber(c *ui.Context, value *int, min, max int, pad bool, label string) bool {
+func sourceScheduleNumber(value *int, min, max int, pad bool, label string, changed func()) {
 	options := make([]string, max-min+1)
 	for i := range options {
 		if pad {
@@ -294,9 +299,8 @@ func sourceScheduleNumber(c *ui.Context, value *int, min, max int, pad bool, lab
 		}
 	}
 	selected := options[*value-min]
-	if ui.Select(c, &selected, options).MinWidth(0).Width(66).Label(label).Changed() {
+	selectInput(&selected, options).Style(s.MinWidth(0), s.Width(66)).Label(label).OnChange(func() {
 		*value = min + typeIdxFor(selected, options)
-		return true
-	}
-	return false
+		changed()
+	})
 }

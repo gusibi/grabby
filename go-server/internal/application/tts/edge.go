@@ -51,10 +51,14 @@ func (c *EdgeClient) SynthesizeChunk(ctx context.Context, voice string, text str
 		return audio, nil
 	}
 	// Fallback to local edge-tts CLI if available on PATH.
-	if cliAudio, cliErr := synthesizeViaEdgeCLI(ctx, voice, text); cliErr == nil && len(cliAudio) > 0 {
-		return cliAudio, nil
+	cliAudio, cliErr := synthesizeViaEdgeCLI(ctx, voice, text)
+	if cliErr == nil {
+		if len(cliAudio) > 0 {
+			return cliAudio, nil
+		}
+		cliErr = fmt.Errorf("returned an empty audio file")
 	}
-	return nil, wsErr
+	return nil, fmt.Errorf("Edge WebSocket: %w\nEdge CLI: %w", wsErr, cliErr)
 }
 
 func (c *EdgeClient) synthesizeViaWebSocket(ctx context.Context, voice, text string) ([]byte, error) {
@@ -78,9 +82,13 @@ func (c *EdgeClient) synthesizeViaWebSocket(ctx context.Context, voice, text str
 	if dialer == nil {
 		dialer = websocket.DefaultDialer
 	}
-	conn, _, err := dialer.DialContext(ctx, wsURL, headers)
+	conn, response, err := dialer.DialContext(ctx, wsURL, headers)
 	if err != nil {
-		return nil, fmt.Errorf("edge TTS websocket dial failed: %w", err)
+		if response != nil {
+			response.Body.Close()
+			return nil, fmt.Errorf("handshake returned HTTP %d", response.StatusCode)
+		}
+		return nil, fmt.Errorf("connection failed: %s", safeTTSError(err.Error()))
 	}
 	defer conn.Close()
 
@@ -193,7 +201,18 @@ func synthesizeViaEdgeCLI(ctx context.Context, voice, text string) ([]byte, erro
 	}
 	cmd := exec.CommandContext(ctx, bin, "--voice", voice, "--file", txtPath, "--write-media", mp3Path)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, fmt.Errorf("edge-tts CLI failed: %w (%s)", err, strings.TrimSpace(string(out)))
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		detail := []rune(safeTTSError(string(out)))
+		const maxDetail = 800
+		if len(detail) > maxDetail {
+			detail = append([]rune("…"), detail[len(detail)-maxDetail:]...)
+		}
+		if len(detail) > 0 {
+			return nil, fmt.Errorf("%w: %s", err, string(detail))
+		}
+		return nil, err
 	}
 	return os.ReadFile(mp3Path)
 }

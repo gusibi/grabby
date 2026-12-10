@@ -282,6 +282,12 @@ type AIUsageByDay struct {
 	Cost             float64 `json:"cost"`
 }
 
+type AIAnalysisCall struct {
+	ConnectionID string    `json:"connection_id"`
+	ModelID      string    `json:"model_id"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
 type AIUsageSummary struct {
 	Days             int              `json:"days"`
 	TotalRequests    int64            `json:"total_requests"`
@@ -291,6 +297,7 @@ type AIUsageSummary struct {
 	TotalTokens      int64            `json:"total_tokens"`
 	Cost             float64          `json:"cost"`
 	AvgLatencyMS     float64          `json:"avg_latency_ms"`
+	LatestAnalysis   *AIAnalysisCall  `json:"latest_analysis,omitempty"`
 	ByModel          []AIUsageByModel `json:"by_model"`
 	ByDay            []AIUsageByDay   `json:"by_day"`
 }
@@ -302,6 +309,17 @@ func (d *Database) GetAIUsageSummary(days int) (AIUsageSummary, error) {
 	}
 	since := time.Now().UTC().AddDate(0, 0, -days)
 	summary := AIUsageSummary{Days: days}
+	var latest AIAnalysisCall
+	result := d.gorm.Model(&AIUsageRecord{}).
+		Select("connection_id, model_id, created_at").
+		Where("task = ? AND status = ?", "analysis", "success").
+		Order("id DESC").Limit(1).Scan(&latest)
+	if result.Error != nil {
+		return summary, result.Error
+	}
+	if result.RowsAffected > 0 {
+		summary.LatestAnalysis = &latest
+	}
 	where := func() *gorm.DB {
 		return d.gorm.Model(&AIUsageRecord{}).Where("created_at >= ?", since)
 	}

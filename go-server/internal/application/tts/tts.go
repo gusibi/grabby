@@ -78,10 +78,11 @@ func (s *Synthesizer) Synthesize(ctx context.Context, settings domainai.AISettin
 			if !strings.Contains(edgeSettings.TTSVoice, "Neural") {
 				edgeSettings.TTSVoice = "zh-CN-XiaoxiaoNeural"
 			}
-			if fallbackRes, fbErr := s.synthesizeEdge(ctx, edgeSettings, text); fbErr == nil {
+			fallbackRes, edgeErr := s.synthesizeEdge(ctx, edgeSettings, text)
+			if edgeErr == nil {
 				return fallbackRes, nil
 			}
-			return nil, fmt.Errorf("xiaomi TTS failed (%v) and edge fallback also failed", err)
+			return nil, fmt.Errorf("Xiaomi TTS: %w\nEdge TTS fallback: %w", err, edgeErr)
 		}
 		edgeSettings := settings
 		edgeSettings.TTSProvider = "edge"

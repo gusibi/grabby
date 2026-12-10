@@ -137,7 +137,11 @@ func (m *Manager) PublishToR2(ctx context.Context, report *domainai.AIDailyRepor
 		if retErr != nil {
 			_ = m.db.FinishTaskLog(r2LogID, "failed", "", retErr.Error(), dur)
 		} else if resIndex != nil {
-			summary := fmt.Sprintf("Bucket %s · 已索引 %d 期 · JSON/MD/MP3/RSS 已更新", settings.R2BucketName, len(resIndex.Episodes))
+			files := "JSON/MD/RSS"
+			if report.AudioPath != "" {
+				files = "JSON/MD/MP3/RSS"
+			}
+			summary := fmt.Sprintf("Bucket %s · 已索引 %d 期 · %s 已更新", settings.R2BucketName, len(resIndex.Episodes), files)
 			_ = m.db.FinishTaskLog(r2LogID, "success", summary, "", dur)
 		}
 	}()
@@ -190,7 +194,7 @@ func (m *Manager) PublishToR2(ctx context.Context, report *domainai.AIDailyRepor
 		Format:          format,
 		Structured:      parsed,
 		Markdown:        mdText,
-		PodcastScript:   report.PodcastScript,
+		PodcastScript:   domainai.StripDigestPersonalization(report.PodcastScript),
 		AudioURL:        report.AudioURL,
 		AudioBytes:      report.AudioBytes,
 		DurationSeconds: report.AudioDuration,

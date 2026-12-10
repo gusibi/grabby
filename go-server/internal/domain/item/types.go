@@ -22,8 +22,15 @@ type ScrapedItem struct {
 	Metadata       string     `json:"metadata,omitempty"`
 }
 
+// SubscriptionScope selects configured sources, optionally in one exact group.
+type SubscriptionScope struct {
+	Only  bool    `json:"subscriptions_only,omitempty"`
+	Group *string `json:"subscription_group,omitempty"`
+}
+
 // ItemsFilter represents filters when querying scraped items.
 type ItemsFilter struct {
+	SubscriptionScope
 	Category       string
 	SourceCategory string
 	SourceID       string
@@ -42,6 +49,7 @@ type ItemsFilter struct {
 
 // AIItemsFilter represents filters when querying scraped items with AI analysis.
 type AIItemsFilter struct {
+	SubscriptionScope
 	AICategory     string
 	SourceCategory string
 	SourceID       string

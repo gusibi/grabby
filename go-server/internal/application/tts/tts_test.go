@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -88,6 +90,49 @@ func TestXiaomiClientSynthesizeChunk(t *testing.T) {
 	}
 	if len(gotReq.Messages) != 2 || gotReq.Messages[0].Role != "user" || gotReq.Messages[1].Role != "assistant" {
 		t.Errorf("unexpected messages: %+v", gotReq.Messages)
+	}
+}
+
+func TestAutoSynthesisPreservesBothProviderErrors(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"no audio"}}]}`))
+	}))
+	defer server.Close()
+	synth := NewSynthesizer()
+	synth.xiaomi.HTTPClient = server.Client()
+	synth.edge.Dialer.Proxy = nil
+	synth.edge.Dialer.NetDialContext = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("fixture: Edge connection refused")
+	}
+
+	_, err := synth.Synthesize(context.Background(), domainai.AISettings{
+		TTSProvider: "auto", TTSBaseURL: server.URL, TTSAPIKey: "test-key",
+	}, "Grabby test")
+	if err == nil {
+		t.Fatal("expected both providers to fail")
+	}
+	for _, want := range []string{
+		"HTTP 200 but omitted choices[0].message.audio",
+		"Edge WebSocket: connection failed: fixture: Edge connection refused",
+		"Edge CLI: exec:",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error did not retain %q: %v", want, err)
+		}
+	}
+}
+
+func TestTTSErrorRedactsRequestCredentials(t *testing.T) {
+	msg := safeTTSError("POST https://user:pass@example.com/api?token=query-secret: Bearer header-secret invalid key configured-secret", "configured-secret")
+	for _, secret := range []string{"user:pass", "query-secret", "header-secret", "configured-secret"} {
+		if strings.Contains(msg, secret) {
+			t.Errorf("credential leaked: %q", secret)
+		}
+	}
+	if !strings.Contains(msg, "https://example.com") || !strings.Contains(msg, "invalid key") {
+		t.Errorf("error lost diagnostic text: %s", msg)
 	}
 }
 

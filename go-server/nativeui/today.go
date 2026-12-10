@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -17,11 +18,11 @@ import (
 //     picks (and then today's items) when the digest hasn't been generated yet.
 //   - Tab 1 ("All today"): the complete today stream with search, filters,
 //     story grouping, save-as-channel, and mark-all-read.
-func (a *App) today(c *ui.Context) ui.Element {
-	return ui.Scroll(c).Grow(1).Children(func() {
-		ui.Column(c).Padding(24, 30).Gap(18).Children(func() {
-			a.errorBanner(c)
-			a.unhealthySourcesBanner(c)
+func (a *App) today() ui.Element {
+	return ui.ScrollView().TrackScroll(a.scrollState("page:today")).Style(style.Grow(1)).Children(func() {
+		ui.Column().Style(style.Padding(24, 30), style.Gap(18)).Children(func() {
+			a.errorBanner()
+			a.unhealthySourcesBanner()
 
 			items := a.currentItems()
 			totalToday := a.stats.TodayCount
@@ -31,66 +32,65 @@ func (a *App) today(c *ui.Context) ui.Element {
 
 			// Single clean header strip: segmented mode toggle on the left,
 			// one contextual action on the right.
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
 				allLabel := tr("All today")
 				if totalToday > 0 {
 					allLabel = fmt.Sprintf(tr("All today (%s)"), formatCount(totalToday))
 				}
-				ui.Segmented(c, &a.todayTab, tr("Today's picks"), allLabel)
-				ui.Spacer(c).Grow(1)
+				segmentedInput(&a.todayTab, tr("Today's picks"), allLabel).OnChange(a.action(a.invalidateView))
+				ui.Spacer().Style(style.Grow(1))
 
 				if a.todayTab == 0 {
 					if a.dailyBusy {
-						ui.Spinner(c)
+						ui.Spinner()
 					}
 					if a.todayDaily != nil && a.todayDaily.ReportDate == time.Now().Format("2006-01-02") {
 						r := a.todayDaily
-						if quietButton(c, tr("Regenerate")).FontSize(12).Clicked() {
+						quietButton(tr("Regenerate")).Style(style.FontSize(12)).OnClick(a.action(func() {
 							a.generateReport(r.ReportDate, r.ReportType)
-						}
+						}))
 					} else {
 						todayDate := time.Now().Format("2006-01-02")
-						if primaryButton(c, tr("Generate picks"), a.dailyBusy).Clicked() {
+						primaryButton(tr("Generate picks"), a.dailyBusy).OnClick(a.action(func() {
 							a.generateReport(todayDate, "daily")
-						}
+						}))
 					}
 				} else {
-					if quietButton(c, map[bool]string{true: tr("Grouped"), false: tr("Group stories")}[a.clusterStories]).FontSize(12).Clicked() {
+					quietButton(map[bool]string{true: tr("Grouped"), false: tr("Group stories")}[a.clusterStories]).Style(style.FontSize(12)).OnClick(a.action(func() {
 						a.clusterStories = !a.clusterStories
-					}
-					if quietButton(c, tr("Save channel")).FontSize(12).Clicked() {
+					}))
+					quietButton(tr("Save channel")).Style(style.FontSize(12)).OnClick(a.action(func() {
 						a.openSaveFeedDialog("today")
-					}
-					if quietButton(c, tr("Mark all read")).FontSize(12).Clicked() {
+					}))
+					quietButton(tr("Mark all read")).Style(style.FontSize(12)).OnClick(a.action(func() {
 						a.markAllRead("today")
-					}
+					}))
 				}
 			})
 
 			if a.todayTab == 0 {
-				a.todayPicksView(c, items)
+				a.todayPicksView(items)
 				return
 			}
-			a.todayAllView(c, items)
+			a.todayAllView(items)
 		})
 	})
 }
 
-func (a *App) todayPicksView(c *ui.Context, allTodayItems []Item) {
+func (a *App) todayPicksView(allTodayItems []Item) {
 	if a.todayDaily != nil && a.todayDaily.ReportDate == time.Now().Format("2006-01-02") {
-		a.todayInlineDigest(c, a.todayDaily)
+		a.todayInlineDigest(a.todayDaily)
 		return
 	}
 
 	// Digest not yet generated: show a quiet one-line notice and immediately
 	// surface today's high-score / VIP picks (falling back to today's items).
-	ui.Row(c).Padding(10, 14).Gap(10).AlignItems(ui.Center).Radius(10).
-		Background(bgSubtle(c)).Children(func() {
-		ui.Text(c, tr("Today's AI digest is not generated yet. Showing today's recommended picks below.")).
-			FontSize(12.5).TextColor(textSoft(c)).Grow(1)
-		if quietButton(c, tr("All today")).FontSize(11.5).Clicked() {
+	ui.Row().Style(style.Padding(10, 14), style.Gap(10), style.Align(style.Center), style.Radius(10), style.Background(bgSubtle())).Children(func() {
+		ui.Text(tr("Today's AI digest is not generated yet. Showing today's recommended picks below.")).
+			Style(style.FontSize(12.5), style.TextColor(textSoft()), style.Grow(1))
+		quietButton(tr("All today")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
 			a.todayTab = 1
-		}
+		}))
 	})
 
 	picks := a.todayPicks
@@ -98,72 +98,71 @@ func (a *App) todayPicksView(c *ui.Context, allTodayItems []Item) {
 		picks = allTodayItems
 	}
 	if len(picks) == 0 {
-		emptyState(c, tr("Nothing for today yet"), tr("New items from your subscribed sources will appear here automatically."))
+		emptyState(tr("Nothing for today yet"), tr("New items from your subscribed sources will appear here automatically."))
 		return
 	}
-	a.feedPanel(c, picks)
+	a.feedPanel(picks)
 }
 
-func (a *App) todayAllView(c *ui.Context, items []Item) {
-	a.searchBar(c, "today")
-	a.filter(c, "today")
-	a.contentTypeRow(c, "today")
+func (a *App) todayAllView(items []Item) {
+	a.searchBar("today")
+	a.filter("today")
+	a.contentTypeRow("today")
 
 	if len(items) == 0 {
-		emptyState(c, tr("Nothing for today yet"), tr("Try another type or source, or clear the filters. Everything from today is also in the library."))
+		emptyState(tr("Nothing for today yet"), tr("Try another type or source, or clear the filters. Everything from today is also in the library."))
 		return
 	}
-	a.feedPanel(c, items)
-	a.loadMoreRow(c, "today")
+	a.feedPanel(items)
+	a.loadMoreRow("today")
 }
 
 // todayInlineDigest renders today's generated digest as a clean, left-aligned
 // editorial article constrained to a comfortable reading measure.
-func (a *App) todayInlineDigest(c *ui.Context, d *DailyReport) {
+func (a *App) todayInlineDigest(d *DailyReport) {
 	title := d.Title
 	if title == "" {
 		title = tr("Grabby Digest")
 	}
 
-	t := c.Theme()
-	ui.Column(c).MaxWidth(780).Gap(22).Padding(4, 0, 28, 0).Children(func() {
+	ui.Column().Style(style.MaxWidth(780), style.Gap(22), style.Padding(4, 0, 28, 0)).Children(func() {
 		// Article masthead: bold left-aligned title + subtle metadata line.
-		ui.Column(c).Gap(8).Children(func() {
-			ui.Text(c, title).FontSize(26).FontWeight(700).LetterSpacing(-0.5).LineHeight(1.28)
+		ui.Column().Style(style.Gap(8)).Children(func() {
+			ui.Text(title).Style(style.FontSize(26), style.FontWeight(700), style.LetterSpacing(-0.5), style.LineHeight(1.28))
 			meta := joinNonEmpty(
 				reportTypeLabel(d.ReportType),
 				d.ReportDate,
 				fmt.Sprintf(trn(d.TotalItems, "%d scanned", "%d scanned"), d.TotalItems),
 				fmt.Sprintf(trn(d.QualityItems, "%d highlights", "%d highlights"), d.QualityItems),
 			)
-			ui.Row(c).Gap(12).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, meta).FontSize(12.5).TextColor(textSoft(c)).Grow(1)
-				if quietButton(c, tr("Digest archive")).FontSize(11.5).Clicked() {
+			ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+				ui.Text(meta).Style(style.FontSize(12.5), style.TextColor(textSoft()), style.Grow(1))
+				quietButton(tr("Digest archive")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
 					a.openDaily(d.ReportDate, d.ReportType)
-				}
+				}))
 			})
 		})
 
-		ui.Divider(c)
+		ui.Divider()
 
 		if d.Format != "json" {
-			markdown.View(c, d.Content, nil)
+			markdown.View(d.Content, nil)
 			return
 		}
 
 		var doc dailyDoc
 		if err := json.Unmarshal([]byte(d.Content), &doc); err != nil || len(doc.Sections) == 0 {
-			markdown.View(c, d.Content, nil)
+			markdown.View(d.Content, nil)
 			return
 		}
 
 		// Editorial overview / lead paragraph when present.
 		if ov := strings.TrimSpace(doc.Overview); ov != "" {
-			ui.Row(c).Padding(12, 16).Radius(8).Background(bgSubtle(c)).
-				BorderWidth(0, 0, 0, 3).BorderColor(t.Accent).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					ui.Text(c, tr("Today's overview")).FontSize(12).FontWeight(650).TextColor(t.Accent)
-					ui.Text(c, ov).FontSize(14).TextColor(t.Text).LineHeight(1.7)
+			ui.Row().Style(style.Padding(12, 16), style.Radius(8), style.Background(bgSubtle()), style.BorderColor(style.Palette.
+				Accent), style.BorderWidth(0, 0, 0, 3)).Children(func() {
+				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(4)).Children(func() {
+					ui.Text(tr("Today's overview")).Style(style.FontSize(12), style.FontWeight(650), style.TextColor(style.Palette.Accent))
+					ui.Text(ov).Style(style.FontSize(14), style.TextColor(style.Palette.Text), style.LineHeight(1.7))
 				})
 			})
 		}
@@ -190,26 +189,26 @@ func (a *App) todayInlineDigest(c *ui.Context, d *DailyReport) {
 			sec := doc.Sections[key]
 			isHeadline := key == "headline"
 
-			ui.Column(c).Gap(4).Padding(6, 0, 0, 0).Children(func() {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Padding(0, 0, 8, 0).Children(func() {
-					ui.Text(c, orDefault(sec.Title, key)).FontSize(17.5).FontWeight(700).LetterSpacing(-0.3).Grow(1)
-					ui.Text(c, fmt.Sprintf("%d", len(sec.Items))).FontSize(12).TextColor(textFaint(c))
+			ui.Column().Style(style.Gap(4), style.Padding(6, 0, 0, 0)).Children(func() {
+				ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Padding(0, 0, 8, 0)).Children(func() {
+					ui.Text(orDefault(sec.Title, key)).Style(style.FontSize(17.5), style.FontWeight(700), style.LetterSpacing(-0.3), style.Grow(1))
+					ui.Textf("%d", len(sec.Items)).Style(style.FontSize(12), style.TextColor(textFaint()))
 				})
-				ui.Divider(c)
+				ui.Divider()
 
 				for idx, it := range sec.Items {
 					itemKey := fmt.Sprintf("%s:%d", key, idx)
 					if idx > 0 {
-						ui.Divider(c)
+						ui.Divider()
 					}
-					a.todayDigestRow(c, itemKey, idx+1, it, isHeadline)
+					a.todayDigestRow(itemKey, idx+1, it, isHeadline)
 				}
 			})
 		}
 	})
 }
 
-func (a *App) todayDigestRow(c *ui.Context, key string, num int, it dailyDocItem, isHeadline bool) {
+func (a *App) todayDigestRow(key string, num int, it dailyDocItem, isHeadline bool) {
 	if a.todayExpanded == nil {
 		a.todayExpanded = map[string]bool{}
 	}
@@ -220,60 +219,58 @@ func (a *App) todayDigestRow(c *ui.Context, key string, num int, it dailyDocItem
 		expanded = true
 	}
 
-	t := c.Theme()
 	matchedItem := a.findLocalItemByURL(it.Link)
 
-	ui.Column(c).Padding(14, 0).Gap(8).Children(func() {
+	ui.Column().Style(style.Padding(14, 0), style.Gap(8)).Children(func() {
 		// Strictly left-aligned article subheading (Grow(1) prevents ButtonBase centering).
-		titleBtn := ui.ButtonBase(c).Padding(0).Cursor(ui.CursorPointer).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Gap(10).AlignItems(ui.Start).Children(func() {
+		titleBtn := ui.ButtonBase().Style(style.Padding(0), style.Cursor(style.CursorPointer)).Children(func() {
+			ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(10), style.Align(style.Start)).Children(func() {
 				titleSize := float32(15.5)
 				if isHeadline {
 					titleSize = 17
 				}
-				ui.Text(c, fmt.Sprintf("%d. %s", num, it.Title)).
-					FontSize(titleSize).FontWeight(650).LineHeight(1.42).LetterSpacing(-0.2).
-					Grow(1).MinWidth(0)
+				ui.Textf("%d. %s", num, it.Title).
+					Style(style.FontSize(titleSize), style.FontWeight(650), style.LineHeight(1.42), style.LetterSpacing(-0.2), style.Grow(1), style.MinWidth(0))
 				if it.Score != "" {
-					ui.Text(c, it.Score).FontSize(12).FontWeight(600).TextColor(t.Accent).Shrink(0)
+					ui.Text(it.Score).Style(style.FontSize(12), style.FontWeight(600), style.TextColor(style.Palette.Accent), style.NoShrink(true))
 				}
 			})
 		})
-		if titleBtn.Clicked() {
+		titleBtn.OnClick(a.action(func() {
 			a.todayExpanded[key] = !expanded
-		}
+		}))
 
 		if it.Source != "" {
-			ui.Text(c, it.Source).FontSize(12).TextColor(textFaint(c))
+			ui.Text(it.Source).Style(style.FontSize(12), style.TextColor(textFaint()))
 		}
 
 		if expanded {
 			if strings.TrimSpace(it.Summary) != "" {
-				ui.Text(c, it.Summary).FontSize(14).TextColor(t.Text.Alpha(0.88)).LineHeight(1.72)
+				ui.Text(it.Summary).Style(style.FontSize(14), style.TextColor(style.Palette.Text.Alpha(0.88)), style.LineHeight(1.72))
 			}
 			if strings.TrimSpace(it.Comment) != "" {
-				ui.Row(c).Padding(6, 0, 6, 12).BorderWidth(0, 0, 0, 2).BorderColor(t.Accent.Alpha(0.55)).Children(func() {
-					ui.Text(c, tr("Why it matters: ")+it.Comment).
-						FontSize(13).TextColor(textSoft(c)).LineHeight(1.62).Grow(1).MinWidth(0)
+				ui.Row().Style(style.Padding(6, 0, 6, 12), style.BorderColor(style.Palette.Accent.Alpha(0.55)), style.BorderWidth(0, 0, 0, 2)).Children(func() {
+					ui.Text(tr("Why it matters: ")+it.Comment).
+						Style(style.FontSize(13), style.TextColor(textSoft()), style.LineHeight(1.62), style.Grow(1), style.MinWidth(0))
 				})
 			}
-			ui.Row(c).Gap(10).Padding(2, 0, 0, 0).AlignItems(ui.Center).Children(func() {
+			ui.Row().Style(style.Gap(10), style.Padding(2, 0, 0, 0), style.Align(style.Center)).Children(func() {
 				if matchedItem != nil {
-					if quietButton(c, tr("Read in app")).FontSize(11.5).Clicked() {
+					quietButton(tr("Read in app")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
 						a.openReader(*matchedItem)
-					}
+					}))
 					laterLabel := tr("Later")
 					if matchedItem.ReadStatus == 2 {
 						laterLabel = tr("Remove later")
 					}
-					if quietButton(c, laterLabel).FontSize(11.5).Clicked() {
+					quietButton(laterLabel).Style(style.FontSize(11.5)).OnClick(a.action(func() {
 						a.toggleReadLater(*matchedItem)
-					}
+					}))
 				}
 				if strings.TrimSpace(it.Link) != "" {
-					if quietButton(c, tr("Open original")).FontSize(11.5).Clicked() {
+					quietButton(tr("Open original")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
 						_ = openExternal(it.Link)
-					}
+					}))
 				}
 			})
 		}
