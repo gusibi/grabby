@@ -1,0 +1,304 @@
+package nativeui
+
+import (
+	"fmt"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"go-server/internal/domain/curation"
+)
+
+func orange() s.Color { return s.LightDark(s.Hex("#c94c0a"), s.Hex("#ff9859")) }
+func warm() s.Color   { return s.LightDark(s.Hex("#fff5e9"), s.Hex("#3a2a20")) }
+func metaLabel(label string) {
+	ui.Text(label).Style(s.TextColor(textSoft()), s.FontSize(11.5), s.MaxLines(1))
+}
+func (a *App) editorialHeader(narrow bool) {
+	d := &a.desk
+	deskRow(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+			deskTitle(tr("All topics · %d", len(d.visible())))
+			metaLabel(d.scopeText() + " · " + d.outputText())
+		})
+		quietButtonDisabled(tr("Generate ideas"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(a.makeIdeas))
+	})
+	if !narrow {
+		a.platformCards()
+	}
+}
+func platformCardTitle(p string) string {
+	if p == "Web" {
+		return tr("RSS & Feeds")
+	}
+	return p
+}
+
+func (a *App) itemSourceLabel(it Item, m curation.Metrics) string {
+	if m.Platform != "Web" && m.Platform != "" {
+		return m.Platform
+	}
+	for _, src := range a.sources {
+		if src.ID == it.SourceID && src.Type != "" {
+			return sourceTypeLabel(src.Type)
+		}
+	}
+	return "RSS"
+}
+
+func (a *App) platformCards() {
+	d := &a.desk
+	ui.Row().Style(s.Gap(8)).Children(func() {
+		for _, p := range []string{"X", "YouTube", "TikTok", "Reddit", "小红书", "抖音", "Web"} {
+			n := 0
+			top := 0
+			metric := tr("items")
+			for _, t := range d.topics {
+				for _, it := range t.items {
+					m := curation.ReadMetrics(it.Metadata, it.URL)
+					if m.Platform != p {
+						continue
+					}
+					n++
+					switch p {
+					case "小红书":
+						top = max(top, m.Saves)
+						metric = tr("saves")
+					case "Reddit":
+						top = max(top, m.Score)
+						metric = tr("points")
+					default:
+						top = max(top, m.Views)
+						metric = tr("views")
+					}
+				}
+			}
+			btn := ui.ButtonBase().Style(s.Grow(1), s.Width(0), s.MinWidth(0), s.Radius(10), s.Padding(10, 12), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Disabled(n == 0)
+			if d.platform == p {
+				btn.Style(s.BorderColor(orange()), s.Background(warm()))
+			}
+			btn.Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.Text(platformCardTitle(p)).Style(s.FontWeight(650), s.FontSize(13))
+					value := "—"
+					note := tr("No matches")
+					if n > 0 {
+						value = fmt.Sprint(n)
+						note = tr("Matching items")
+					}
+					if top > 0 {
+						value = formatCount(top)
+						note = tr("Peak %s · %d items", metric, n)
+					}
+					ui.Text(value).Style(s.FontWeight(700), s.FontSize(19), s.MaxLines(1))
+					metaLabel(note)
+				})
+			}).OnClick(a.action(func() {
+				d.filterTopics(func() {
+					if d.platform == p {
+						d.platform = ""
+					} else {
+						d.platform = p
+					}
+					d.onlyIdeas = false
+				})
+			}))
+		}
+	})
+}
+func (a *App) editorialFilters(narrow bool) {
+	d := &a.desk
+	labels := []string{tr("Top"), tr("Growing"), tr("Multi-source"), tr("Benchmark"), tr("Unwritten"), tr("Latest"), tr("Starred"), tr("Cross-platform"), tr("Accelerating"), tr("Last six hours")}
+	if narrow || a.contentWidth() < 1100 {
+		label := labels[d.filter]
+		selectInput(&label, labels).Style(s.Width(120)).OnChange(a.action(func() {
+			for i, v := range labels {
+				if v == label {
+					d.filterTopics(func() { d.filter = i; d.onlyIdeas = false; d.platform = "" })
+				}
+			}
+		}))
+	} else {
+		for i, v := range labels {
+			pill(v, d.filter == i && !d.onlyIdeas).OnClick(a.action(func() { d.filterTopics(func() { d.filter = i; d.onlyIdeas = false; d.platform = "" }) }))
+		}
+	}
+	if r := d.latestIdeas(); r != nil {
+		pill(tr("Ideas"), d.onlyIdeas).OnClick(a.action(func() { d.filterTopics(func() { d.onlyIdeas = !d.onlyIdeas; d.filter = 0; d.platform = "" }) }))
+	}
+	ui.Box().Style(s.Grow(1))
+}
+func (a *App) editorialEntry(i int, t deskTopic) {
+	d := &a.desk
+	it := t.items[0]
+	title := orDefault(it.Title, it.URL)
+	p := d.pitch(t)
+	if p != nil {
+		title = p.Title
+	}
+	b := ui.ButtonBase().Style(s.Radius(10), s.Padding(12, 10), s.BorderWidth(1), s.BorderColor(s.Palette.Border.Alpha(0)), s.Hover(s.Background(s.Palette.SurfaceHover)))
+	if i == d.selected {
+		b.Style(s.Background(s.Palette.Surface), s.BorderColor(orange().Alpha(.55)))
+	}
+	b.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(10)).Children(func() {
+			ui.Column().Style(s.Width(28), s.Gap(3), s.Align(s.Center)).Children(func() {
+				ui.Text(fmt.Sprint(i+1)).Style(s.FontSize(18), s.FontWeight(700))
+				ui.Text(d.rankDelta(t)).Style(s.FontSize(11), s.TextColor(orange()))
+			})
+			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(6)).Children(func() {
+				ui.Text(title).Style(s.FontSize(14), s.FontWeight(650), s.MaxLines(2))
+				deskRow(func() {
+					if t.status != "" {
+						softChip(stageLabels()[stageIndex(t.status)])
+					} else if t.accelerating {
+						accentChip(tr("Accelerating"))
+					} else if len(t.risingPlatforms) > 1 {
+						accentChip(tr("%d platforms growing", len(t.risingPlatforms)))
+					} else if t.boost > 0 {
+						accentChip(tr("Benchmark"))
+					} else if t.rising() {
+						accentChip(tr("Growing"))
+					} else if p != nil {
+						softChip(formatName(p.Format))
+					}
+					m := curation.ReadMetrics(it.Metadata, it.URL)
+					label := fmt.Sprintf("%s · %s · %s", a.itemSourceLabel(it, m), tr("%d sources · %d items", t.sources, len(t.items)), timeAgo(t.latest))
+					if stats := metricText(m); stats != "" {
+						label += " · " + stats
+					}
+					ui.Text(label).Style(s.TextColor(textSoft()), s.FontSize(11.5), s.MaxLines(1), s.Grow(1), s.MinWidth(0))
+				})
+				if !d.allTopics {
+					hint(d.dailyReason(t))
+					return
+				}
+				ui.Box().Style(s.Height(4), s.Radius(2), s.Background(s.Palette.Border)).Children(func() {
+					ui.Box().Style(s.Height(4), s.Width(s.Percent(float32(t.score)*100/160)), s.Radius(2), s.Background(orange()))
+				})
+			})
+			if !d.allTopics {
+				return
+			}
+			ui.Text(fmt.Sprint(t.score)).Style(s.FontWeight(700), s.FontSize(18), s.TextColor(orange()))
+		})
+	}).OnClick(a.action(func() { d.selected = i; d.detail = true }))
+}
+func formatName(f string) string {
+	return map[string]string{"post": tr("Short post"), "article": tr("Full article"), "script": tr("Video script"), "outline": tr("Outline")}[f]
+}
+func (a *App) editorialDetail(t deskTopic) {
+	d := &a.desk
+	first := t.items[0]
+	p := d.pitch(t)
+	title := orDefault(first.Title, first.URL)
+	if p != nil {
+		title = p.Title
+	}
+	deskTitle(title)
+	ui.Row().Style(s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+		if p != nil {
+			softChip(formatName(p.Format))
+		}
+		if t.engagement > 0 {
+			metaLabel(tr("Within-platform activity +%d", t.engagement))
+		}
+		ui.Spacer().Style(s.Grow(1))
+		if t.status == "ignored" || t.status == "done" {
+			softChip(stageLabels()[stageIndex(t.status)])
+			quietButton(tr("Return to pending")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(4, 9)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "") }))
+		} else {
+			adopted := t.status == "adopted"
+			checkboxInput(&adopted, tr("Adopt topic")).Disabled(d.marking).OnChange(a.action(func() {
+				if adopted {
+					a.markDeskTopic(t, "adopted")
+				} else {
+					a.markDeskTopic(t, "")
+				}
+			}))
+			quietButton(tr("Mark topic done")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(4, 9), s.FontSize(12)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "done") }))
+			quietButton(tr("Ignore topic")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(4, 9), s.FontSize(12)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "ignored") }))
+		}
+	})
+	ui.Column().Style(s.Padding(12), s.Gap(5), s.Radius(10), s.Background(warm()), s.BorderWidth(0, 0, 0, 3), s.BorderColor(orange())).Children(func() {
+		ui.Text(tr("Why this topic")).Style(s.FontWeight(650), s.FontSize(13), s.TextColor(orange()))
+		ui.Text(d.why(t)).Style(s.FontSize(13), s.LineHeight(1.45))
+	})
+	growthDetails(t)
+	a.deskNeeds(t)
+	if p != nil {
+		deskTitle(tr("Writing angles"))
+		for _, angle := range p.Angles {
+			angle := angle
+			btn := ui.ButtonBase().Style(s.Padding(8, 10), s.Radius(8), s.Background(bgSubtle()), s.Hover(s.Background(s.Palette.SurfaceHover)))
+			if d.angleID == first.ID && d.angle == angle {
+				btn.Style(s.Background(warm()), s.BorderWidth(1), s.BorderColor(orange().Alpha(0.45)))
+			}
+			btn.Children(func() { ui.Text(angle).Style(s.Width(s.Fill), s.MaxLines(3), s.FontSize(13)) }).OnClick(a.action(func() { d.angleID = first.ID; d.angle = angle }))
+		}
+		hint(tr("Opening: %s", p.Hook))
+	} else {
+		deskRow(func() {
+			hint(tr("Generate ideas above for suggested angles and opening lines."))
+		})
+	}
+	deskTitle(tr("Representative posts"))
+	for _, it := range t.items[:min(len(t.items), 3)] {
+		a.deskReference(it)
+		if stats := metricText(curation.ReadMetrics(it.Metadata, it.URL)); stats != "" {
+			metaLabel(stats)
+		}
+		if text := cleanSummary(it.DisplaySummary()); text != "" {
+			hint(truncate(text, 115))
+		}
+	}
+	for _, r := range d.results {
+		if r.Format == "needs" && len(r.Evidence) > 0 && r.Evidence[0].ID == first.ID {
+			deskTitle(tr("Audience questions"))
+			hint(truncate(r.Draft, 250))
+			break
+		}
+	}
+	metaLabel(tr("Sources %d · Quality %d · Freshness %d · Growth %d · Cross-platform %d", t.sourceScore, t.quality, t.recency, t.momentum, t.crossScore))
+	if len(t.items) > 3 {
+		deskTitle(tr("More sources"))
+		for _, it := range t.items[3:] {
+			a.deskReference(it)
+		}
+	}
+}
+
+func (a *App) writingBar(t deskTopic) {
+	d := &a.desk
+	id, n := d.noteFor(t)
+	ui.Column().Style(s.Padding(10, 14), s.Gap(7), s.NoShrink(true), s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border)).Children(func() {
+		textInput(&n.body).MaxLength(1200).Placeholder(tr("My take / hands-on notes (optional, woven into the draft as first-hand input)")).OnChange(a.action(func() { a.queueNote(id, n) }))
+		if n.body != "" {
+			metaLabel(tr("Topic notes · %d/1200 · auto-save", len([]rune(n.body))))
+		}
+		ui.Row().Style(s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
+			target := orDefault(a.desk.target, tr("General format"))
+			selectInput(&target, []string{tr("General format"), "X", "小红书", "公众号"}).Style(s.Width(104)).OnChange(a.action(func() {
+				a.desk.target = target
+				if target == tr("General format") {
+					a.desk.target = ""
+				}
+			}))
+			sb := ui.PrimarySplitButton(tr("Write post"))
+			sb.Group.Disabled(d.taskBusy())
+			sb.Button.OnClick(a.action(func() { a.writeDesk(t, "post") }))
+			sb.Arrow.PopoverMenuButton(func(m *ui.Menu) {
+				m.Item(tr("Write article")).OnClick(a.action(func() { a.writeDesk(t, "article") }))
+				m.Item(tr("Write script")).OnClick(a.action(func() { a.writeDesk(t, "script") }))
+				m.Item(tr("Outline")).OnClick(a.action(func() { a.writeDesk(t, "outline") }))
+			})
+			quietButton(tr("Write manually")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(tr("Create a blank draft linked to this topic and its source links without calling AI.")).Disabled(d.managing).OnClick(a.action(func() {
+				ev := make([]curation.Evidence, 0, len(t.items))
+				for _, it := range t.items[:min(5, len(t.items))] {
+					ev = append(ev, curation.Evidence{ID: it.ID, Title: it.Title, URL: it.URL, Source: it.OriginSource})
+				}
+				a.createManualTopicDraft(orDefault(t.items[0].Title, t.items[0].URL), "", n.body, ev)
+			}))
+		})
+		metaLabel(tr("Sends excerpts from the first %d items, your notes, and your goal to the configured AI.", min(len(t.items), 8)))
+	})
+}

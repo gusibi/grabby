@@ -487,6 +487,142 @@ func (d *Database) migrate() error {
 			return err
 		}
 	}
+	if version < 12 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err = tx.Exec(`
+		CREATE TABLE IF NOT EXISTS workspaces (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+			goal TEXT NOT NULL, feed TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0);
+		CREATE TABLE IF NOT EXISTS workspace_results (
+			id INTEGER PRIMARY KEY AUTOINCREMENT, workspace_id INTEGER NOT NULL REFERENCES workspaces(id),
+			payload TEXT NOT NULL);
+		CREATE INDEX IF NOT EXISTS workspace_history ON workspace_results(workspace_id,id);
+		PRAGMA user_version = 12;`); err != nil {
+			return err
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 13 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		var exists int
+		if err = tx.QueryRow("SELECT COUNT(*) FROM pragma_table_info('workspaces') WHERE name='daily_at'").Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			if _, err = tx.Exec("ALTER TABLE workspaces ADD COLUMN daily_at TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec(`
+ CREATE TABLE IF NOT EXISTS workspace_runs(id INTEGER PRIMARY KEY AUTOINCREMENT,workspace_id INTEGER NOT NULL REFERENCES workspaces(id),feed TEXT NOT NULL,slot TEXT,payload TEXT NOT NULL,UNIQUE(workspace_id,slot));
+ CREATE INDEX IF NOT EXISTS workspace_runs_recent ON workspace_runs(workspace_id,feed,id);
+ CREATE TABLE IF NOT EXISTS workspace_states(workspace_id INTEGER NOT NULL REFERENCES workspaces(id),item_id INTEGER NOT NULL REFERENCES scraped_items(id) ON DELETE CASCADE,state TEXT NOT NULL, PRIMARY KEY(workspace_id,item_id));
+ PRAGMA user_version=13;`); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 14 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		var exists int
+		if err = tx.QueryRow("SELECT COUNT(*) FROM pragma_table_info('workspaces') WHERE name='brief'").Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			if _, err = tx.Exec("ALTER TABLE workspaces ADD COLUMN brief TEXT NOT NULL DEFAULT '{}'"); err != nil {
+				return err
+			}
+		}
+		if _, err = tx.Exec("PRAGMA user_version=14"); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 15 {
+		if err := d.migrateObservations(); err != nil {
+			return err
+		}
+		version = 15
+	}
+	if version < 16 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS item_topic_keys(
+			item_id INTEGER PRIMARY KEY REFERENCES scraped_items(id) ON DELETE CASCADE,
+			event_key TEXT NOT NULL,
+			updated_at INTEGER NOT NULL
+		) WITHOUT ROWID;`); err != nil {
+			return err
+		}
+		if _, err := tx.Exec("PRAGMA user_version = 16"); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 17 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS workspace_notes(
+ workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+ item_id INTEGER NOT NULL REFERENCES scraped_items(id) ON DELETE CASCADE,
+ body TEXT NOT NULL,PRIMARY KEY(workspace_id,item_id)) WITHOUT ROWID;
+ PRAGMA user_version=17;`); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+		version = 17
+	}
+	if version < 18 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err = tx.Exec(`CREATE TABLE IF NOT EXISTS workspace_daily_boards(
+ workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+ day TEXT NOT NULL,
+ payload TEXT NOT NULL,
+ PRIMARY KEY(workspace_id,day)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS workspace_topic_feedback(
+ workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+ day TEXT NOT NULL,
+ topic_id TEXT NOT NULL,
+ verdict TEXT NOT NULL,
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(workspace_id,day,topic_id)) WITHOUT ROWID;
+PRAGMA user_version=18;`); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
 	return nil
 }
 

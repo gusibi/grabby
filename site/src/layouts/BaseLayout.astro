@@ -4,7 +4,7 @@ import Nav from '../components/Nav.astro';
 import Footer from '../components/Footer.astro';
 
 export interface Props {
-  page: 'home' | 'setup' | 'api';
+  page: 'home' | 'workspace' | 'setup' | 'api' | 'plugins';
 }
 
 const { page } = Astro.props;
@@ -57,8 +57,8 @@ const { page } = Astro.props;
       lang: 'zh-CN',
       langLabel: 'EN',
       langSwitch: 'Switch to English',
-      nav: { features: '功能', setup: '使用指南', api: 'API 参考', plugins: '插件开发', podcastDemo: '播客 Demo', github: 'GitHub', install: '安装扩展' },
-      footer: { home: '首页', setup: '使用指南', api: 'API 参考', podcastDemo: '播客 Demo' },
+      nav: { features: '功能', workspace: '工作台', setup: '使用指南', api: 'API 参考', plugins: '插件开发', podcastDemo: '播客 Demo', github: 'GitHub', install: '安装扩展' },
+      footer: { home: '首页', workspace: '工作台', setup: '使用指南', api: 'API 参考', podcastDemo: '播客 Demo' },
       home: {
         badge: '本地优先 · Chrome 扩展 + 桌面 App + AI 日报与播客',
         heroLine1: '抓网页',
@@ -242,8 +242,8 @@ const { page } = Astro.props;
       lang: 'en',
       langLabel: '中文',
       langSwitch: '切换到中文',
-      nav: { features: 'Features', setup: 'Setup', api: 'API', plugins: 'Plugins', podcastDemo: 'Podcast Demo', github: 'GitHub', install: 'Install' },
-      footer: { home: 'Home', setup: 'Setup', api: 'API', podcastDemo: 'Podcast Demo' },
+      nav: { features: 'Features', workspace: 'Workspace', setup: 'Setup', api: 'API', plugins: 'Plugins', podcastDemo: 'Podcast Demo', github: 'GitHub', install: 'Install' },
+      footer: { home: 'Home', workspace: 'Workspace', setup: 'Setup', api: 'API', podcastDemo: 'Podcast Demo' },
       home: {
         badge: 'Local-first · Chrome Extension + Desktop App + AI Daily Podcast',
         heroLine1: 'Capture the web',
@@ -467,6 +467,7 @@ const { page } = Astro.props;
     const pageType = document.body.getAttribute('data-page') || 'home';
     const titleMap: Record<string, Record<string, string>> = {
       home: { 'zh-CN': 'Grabby — 网页抓取、RSS 订阅与 AI 阅读 | 本地优先的内容采集台', en: 'Grabby — Web Capture, RSS & AI Reading | Local-first Content Desk' },
+      workspace: { 'zh-CN': 'Grabby 创作工作台 — 选题发现、原理架构与配置指南', en: 'Grabby Creator Workspace — Topic Discovery, Architecture & Setup' },
       setup: { 'zh-CN': 'Grabby 使用指南 — 安装与配置', en: 'Grabby Setup Guide — Installation & Configuration' },
       api: { 'zh-CN': 'Grabby API 参考 — HTTP、MCP 与 WebSocket', en: 'Grabby API Reference — HTTP, MCP & WebSocket' },
     };

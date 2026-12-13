@@ -201,6 +201,11 @@ func (a *YouTubeAdapter) FetchWithReports(ctx context.Context, src source.Source
 
 	reportsByIdx := make([]ItemReport, len(candidates))
 	for i, c := range candidates {
+		if c.existing != nil {
+			if views := youtubeFeedViews(c.entry); views > 0 && a.scraper != nil && a.scraper.db != nil {
+				_ = a.scraper.db.PatchItemCounters(c.existing.ID, map[string]any{"view_count": views})
+			}
+		}
 		if !c.need {
 			reportsByIdx[i] = reportForExistingYouTube(c.existing, "已有简介与字幕，跳过")
 		}
@@ -243,6 +248,11 @@ func (a *YouTubeAdapter) FetchWithReports(ctx context.Context, src source.Source
 			finalRep.ErrorStage = "persist"
 			reportsByIdx[idx] = finalRep
 			continue
+		}
+		if finalRep.ItemID > 0 {
+			if views := youtubeFeedViews(c.entry); views > 0 && a.scraper != nil && a.scraper.db != nil {
+				_ = a.scraper.db.PatchItemCounters(finalRep.ItemID, map[string]any{"view_count": views})
+			}
 		}
 		if it.Title == "" {
 			it.Title = c.entry.Title
@@ -410,6 +420,28 @@ func youtubeFeedDescription(entry *gofeed.Item) string {
 		}
 	}
 	return ""
+}
+
+func youtubeFeedViews(entry *gofeed.Item) int {
+	if entry == nil {
+		return 0
+	}
+	media, ok := entry.Extensions["media"]
+	if !ok {
+		return 0
+	}
+	for _, group := range media["group"] {
+		for _, comm := range group.Children["community"] {
+			for _, st := range comm.Children["statistics"] {
+				if raw := strings.TrimSpace(st.Attrs["views"]); raw != "" {
+					if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+						return n
+					}
+				}
+			}
+		}
+	}
+	return 0
 }
 
 // ResolveYouTubeFeedURL converts a YouTube channel/handle/playlist URL into its Atom feed URL,

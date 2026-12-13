@@ -136,6 +136,7 @@ func (d *Database) GetScrapedItemsWithAI(f AIItemsFilter) ([]ScrapedItemWithAI, 
 	}
 
 	// Cursor clause using COALESCE(i.published_at, i.fetched_at)
+	query, args = editorialScope(query, args, f.Editorial)
 	if f.Cursor != "" {
 		cursorTime, cursorID, err := decodeCursor(f.Cursor)
 		if err == nil {

@@ -227,8 +227,23 @@ func ExecutePlugin(ctx context.Context, code string, manifest Manifest, src sour
 	}
 
 	cfgObj := map[string]any{}
+	for k, v := range loadPluginSecrets(deps.Store, manifest.Type) {
+		if strings.TrimSpace(v) != "" {
+			cfgObj[k] = v
+		}
+	}
 	if strings.TrimSpace(src.Config) != "" {
-		_ = json.Unmarshal([]byte(src.Config), &cfgObj)
+		rawCfg := map[string]any{}
+		if json.Unmarshal([]byte(src.Config), &rawCfg) == nil {
+			for k, v := range rawCfg {
+				if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
+					if _, hasShared := cfgObj[k]; hasShared {
+						continue
+					}
+				}
+				cfgObj[k] = v
+			}
+		}
 	}
 	ctxObj := map[string]any{
 		"source": map[string]any{

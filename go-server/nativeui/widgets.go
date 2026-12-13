@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/chart"
 )
 
 // cardSurface is the standard white card: a hairline border and, in the light
@@ -172,39 +173,36 @@ func statsBar(items ...statItem) ui.Element {
 	})
 }
 
-// usageChart draws a week of requests as horizontal bars. Rows read the same
-// way with one busy day as with seven, where vertical bars leave a lone
-// block floating over an empty plot.
+// usageChart draws a week of requests as a native bar chart with axes.
 func usageChart(days []UsageByDay) ui.Element {
-	maxReq := int64(1)
-	for _, d := range days {
-		if d.Requests > maxReq {
-			maxReq = d.Requests
+	if len(days) == 0 {
+		return ui.Box()
+	}
+	labels := make([]string, len(days))
+	maxReq := 1.0
+	for i, d := range days {
+		labels[i] = shortDay(d.Day)
+		if float64(d.Requests) > maxReq {
+			maxReq = float64(d.Requests)
 		}
 	}
-	return ui.Column().Style(style.Gap(7), style.MaxWidth(560)).Children(func() {
-		for _, d := range days {
-			d := d
-			frac := float32(d.Requests) / float32(maxReq)
-			count := fmt.Sprint(d.Requests)
-			if d.Requests == 0 {
-				count = "—"
+	x := chart.NewBand(labels...).Padding(0.32, 0.12)
+	y := chart.NewLinear(0, maxReq).Nice(3)
+	return chart.Plot(chart.Axes{Left: y.Ticks(3), Bottom: x.Ticks(), Gap: 6}, func(area ui.Element) {
+		for i, d := range days {
+			if d.Requests <= 0 {
+				continue
 			}
-			row := ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-				ui.Text(shortDay(d.Day)).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.Width(34), style.NoShrink(true))
-				ui.Row().Style(style.Grow(1), style.Height(6), style.Radius(3), style.Background(bgSubtle())).Children(func() {
-					if frac > 0 {
-						ui.Box().Style(style.Grow(frac), style.Height(6), style.Radius(3), style.Background(style.Palette.Accent.Alpha(0.5)))
-					}
-					if frac < 1 {
-						ui.Box().Style(style.Grow(1-frac), style.Height(6))
-					}
-				})
-				ui.Text(count).Style(style.FontSize(10.5), style.TextColor(textSoft()), style.Width(40), style.TextAlign(style.End), style.NoShrink(true))
-			})
-			row.Tooltip(fmt.Sprintf(tr("%s · %d requests · %s tokens"), d.Day, d.Requests, humanTokens(d.Tokens)))
+			b := x.Band(i)
+			if b.Hi-b.Lo > 0.16 {
+				mid := b.Mid()
+				b = chart.Span{Lo: mid - 0.08, Hi: mid + 0.08}
+			}
+			chart.Rect(b, y.Span(0, float64(d.Requests))).
+				Style(style.Background(style.Palette.Accent.Alpha(0.75)), style.Radius(4, 4, 0, 0)).
+				Tooltip(fmt.Sprintf(tr("%s · %d requests · %s tokens"), d.Day, d.Requests, humanTokens(d.Tokens)))
 		}
-	})
+	}).Style(style.Height(150), style.MaxWidth(560))
 }
 
 func shortDay(day string) string {

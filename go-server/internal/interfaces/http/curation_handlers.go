@@ -21,6 +21,7 @@ type curationHandlers struct {
 // interest profile, feedback, batch-read, source health, and story clustering.
 func RegisterCurationHandlers(openAPI, api *echo.Group, deps Dependencies) {
 	h := &curationHandlers{deps: deps}
+	registerWorkspaces(api, deps)
 
 	// Custom feeds (channels)
 	api.GET("/custom-feeds", h.listCustomFeeds)

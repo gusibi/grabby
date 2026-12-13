@@ -631,25 +631,29 @@ func (c *Client) streamChat(ctx context.Context, id int64, messages []ChatMessag
 	return model, nil
 }
 
+func sourcePath(id string) string {
+	return "/api/sources/" + url.PathEscape(id)
+}
+
 func (c *Client) toggleSource(id string, enabled bool) error {
 	v := 0
 	if enabled {
 		v = 1
 	}
-	return c.post("/api/sources/"+q(id)+"/toggle", map[string]int{"enabled": v}, nil)
+	return c.post(sourcePath(id)+"/toggle", map[string]int{"enabled": v}, nil)
 }
 
 func (c *Client) runSource(id string) error {
-	return c.postLong("/api/sources/"+q(id)+"/run", map[string]any{}, nil)
+	return c.postLong(sourcePath(id)+"/run", map[string]any{}, nil)
 }
 
 func (c *Client) deleteSource(id string) error {
-	return c.del("/api/sources/"+q(id), nil)
+	return c.del(sourcePath(id), nil)
 }
 
 func (c *Client) saveSource(form SourceForm, editing bool) error {
 	if editing {
-		return c.put("/api/sources/"+q(form.ID), form, nil)
+		return c.put(sourcePath(form.ID), form, nil)
 	}
 	return c.post("/api/sources", form, nil)
 }
@@ -893,4 +897,12 @@ func (c *Client) dryRunPlugin(pluginType, configJSON, sampleURL string) (PluginD
 		"url":    sampleURL,
 	}, &out)
 	return out, err
+}
+
+func (c *Client) savePluginSecrets(pluginType string, secrets map[string]string) (map[string]PluginSecretStatus, error) {
+	var resp struct {
+		Secrets map[string]PluginSecretStatus `json:"secrets"`
+	}
+	err := c.post("/api/plugins/"+q(pluginType)+"/secrets", map[string]any{"secrets": secrets}, &resp)
+	return resp.Secrets, err
 }

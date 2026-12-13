@@ -30,6 +30,7 @@ type SubscriptionScope struct {
 
 // ItemsFilter represents filters when querying scraped items.
 type ItemsFilter struct {
+	Editorial EditorialFilter
 	SubscriptionScope
 	Category       string
 	SourceCategory string
@@ -49,6 +50,7 @@ type ItemsFilter struct {
 
 // AIItemsFilter represents filters when querying scraped items with AI analysis.
 type AIItemsFilter struct {
+	Editorial EditorialFilter
 	SubscriptionScope
 	AICategory     string
 	SourceCategory string
@@ -85,4 +87,5 @@ type ScrapedItemWithAI struct {
 	AITags         string     `json:"ai_tags"`
 	AIModelUsed    string     `json:"ai_model_used"`
 	AIProcessedAt  *time.Time `json:"ai_processed_at"`
+	EventKey       string     `json:"event_key,omitempty"`
 }

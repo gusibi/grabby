@@ -589,13 +589,19 @@ type PluginManifest struct {
 	ConfigSchema    []ProviderFieldSpec `json:"config_schema,omitempty"`
 }
 
+type PluginSecretStatus struct {
+	Set    bool   `json:"set"`
+	Masked string `json:"masked,omitempty"`
+}
+
 type PluginInfo struct {
-	Type      string         `json:"type"`
-	FileName  string         `json:"file_name"`
-	Enabled   bool           `json:"enabled"`
-	Manifest  PluginManifest `json:"manifest"`
-	LoadError string         `json:"load_error,omitempty"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	Type      string                        `json:"type"`
+	FileName  string                        `json:"file_name"`
+	Enabled   bool                          `json:"enabled"`
+	Manifest  PluginManifest                `json:"manifest"`
+	Secrets   map[string]PluginSecretStatus `json:"secrets,omitempty"`
+	LoadError string                        `json:"load_error,omitempty"`
+	UpdatedAt time.Time                     `json:"updated_at"`
 }
 
 type PluginListResponse struct {

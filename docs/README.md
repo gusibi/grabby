@@ -5,6 +5,7 @@
 | 文档 | 说明 |
 |------|------|
 | [工具介绍](introduction.md) | 项目概述、核心能力、架构图 |
+| [创作工作台架构与指南](workspace-architecture.md) | 每天 10 分钟选题工作流、多源配置、本地评分原理与对标雷达 |
 | [安装指南](installation.md) | 环境要求、安装步骤、常见问题 |
 | [配置指南](configuration.md) | 服务端配置、扩展配置、高级配置 |
 | [使用指南](usage.md) | 启动服务、HTTP API、MCP 工具、命令行客户端 |

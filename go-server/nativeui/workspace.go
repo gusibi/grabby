@@ -1,0 +1,705 @@
+package nativeui
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/richtext"
+
+	"go-server/internal/application/workspace"
+	"go-server/internal/domain/curation"
+)
+
+type workspaceState struct {
+	pages                              map[string]deskPosition
+	docs                               map[int64]*richtext.Document
+	sourceSort                         *ui.Signal[ui.SortOrder]
+	creatorSort                        *ui.Signal[ui.SortOrder]
+	creators                           []curation.CreatorSummary
+	creatorPlatform                    string
+	marking                            bool
+	undoTopic                          *topicChange
+	trash, managing                    bool
+	weekly                             bool
+	benchmarks                         []Item
+	allTopics, published, archiveView  bool
+	target                             string
+	saves                              map[int64]*draftSave
+	platform                           string
+	onlyIdeas                          bool
+	angle                              string
+	angleID                            int64
+	notes                              map[int64]*topicNote
+	advanced, scopeAdvanced, quickPaid bool
+	setupTab                           string // "", "sources", "config", "ops"
+	previewKey, previewText, quickCost string
+	previewTimer                       *time.Timer
+	readyID                            int64
+	seq                                int
+	busy, editing, history, detail     bool
+	collecting, clustering             bool
+	generating                         bool
+	clusteredCount                     int
+	activity                           workspace.ActivitySnapshot
+	showActivity                       bool
+	pollingActivity                    bool
+	statusNote                         string
+	collectSummary                     string
+	showSources                        bool
+	addingSource                       bool
+	quickMode, quickQuery, quickName   string
+	quickKey, quickSchedule            string
+	sources                            []curation.WorkspaceSourceStatus
+	suggestedSources                   []curation.WorkspaceSourceStatus
+	allSources                         []Source
+	active, draft                      curation.Workspace
+	list                               []curation.Workspace
+	feeds                              []CustomFeed
+	topics                             []deskTopic
+	results                            []curation.Result
+	selected, filter, format, output   int
+	count                              int
+	err                                string
+	updated                            time.Time
+	runs                               []curation.Snapshot
+	chat, showRuns, showComments       bool
+	stage                              int
+	question, comments                 string
+	commentTopic                       int64
+	dailyBoards                        []curation.DailyBoard
+	persistentTopics                   []curation.PersistentTopic
+	freshness                          *curation.DataFreshness
+	historyDay                         string
+	showRules                          bool
+	syncing                            bool
+	lastSyncWS                         int64
+	lastSyncAt                         time.Time
+}
+
+type deskTopic struct {
+	awaitingSample                   bool
+	firstPublished                   time.Time
+	estimated, accelerating          bool
+	platforms, risingPlatforms       []string
+	sourceScore, crossScore          int
+	growth                           []curation.Growth
+	momentum                         int
+	engagement                       int
+	boost                            int
+	items                            []Item
+	sources, score, quality, recency int
+	starred                          bool
+	latest                           time.Time
+	status                           string
+	comparison                       *curation.TopicSample
+	rank                             int
+}
+
+func deskTopics(items []Item, groups []curation.TopicSample) []deskTopic {
+	byID := map[int64]Item{}
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	var topics []deskTopic
+	for _, g := range groups {
+		t := deskTopic{awaitingSample: g.AwaitingSample, firstPublished: g.FirstPublished, estimated: g.Estimated, accelerating: g.Accelerating, platforms: g.Platforms, risingPlatforms: g.RisingPlatforms, sourceScore: g.SourceScore, crossScore: g.CrossScore, growth: g.Growth, momentum: g.Momentum, engagement: g.Engagement, boost: g.Boost, rank: g.Rank, latest: g.Latest, quality: g.Quality, recency: g.Recency, sources: g.Sources, score: g.Score}
+		for _, id := range g.IDs {
+			if it, ok := byID[id]; ok {
+				t.items = append(t.items, it)
+				t.starred = t.starred || it.Starred != 0
+			}
+		}
+		if len(t.items) > 0 {
+			topics = append(topics, t)
+		}
+	}
+	return topics
+}
+
+func (s *workspaceState) visible() []int {
+	var out []int
+	for i, t := range s.topics {
+		if s.stage == 0 && t.status == "ignored" || s.platform != "" && !t.onPlatform(s.platform) || s.onlyIdeas && s.pitch(t) == nil {
+			continue
+		}
+		if s.filter == 1 && !t.rising() || s.filter == 2 && t.sources < 2 || s.filter == 3 && t.boost == 0 || s.filter == 4 && s.written(t) || s.filter == 6 && !t.starred || s.filter == 7 && len(t.platforms) < 2 || s.filter == 8 && !t.accelerating || s.filter == 9 && !s.newTopic(t) {
+			continue
+		}
+		if s.stage > 0 && t.status != deskStatuses[s.stage-1] {
+			continue
+		}
+		out = append(out, i)
+	}
+	if s.filter == 5 {
+		sort.SliceStable(out, func(i, j int) bool { return s.topics[out[i]].latest.After(s.topics[out[j]].latest) })
+	}
+	return out
+}
+
+func (c *Client) deskData(id int64) (workspaceState, error) { return c.readDesk(id, true) }
+func (c *Client) readDesk(id int64, refresh bool) (workspaceState, error) {
+	var s workspaceState
+	if err := c.get("/api/workspaces", &s.list); err != nil {
+		return s, err
+	}
+	feeds, err := c.listCustomFeeds()
+	if err != nil {
+		return s, err
+	}
+	s.feeds = feeds
+	if srcs, serr := c.sources(); serr == nil {
+		s.allSources = srcs
+	}
+	if len(s.list) == 0 {
+		s.draft = newEditorialDesk()
+		return s, nil
+	}
+	s.active = s.list[0]
+	for _, w := range s.list {
+		if w.ID == id {
+			s.active = w
+		}
+	}
+	if err = c.get(fmt.Sprintf("/api/workspaces/%d/results", s.active.ID), &s.results); err != nil {
+		return s, err
+	}
+	if s.active.Archived {
+		s.history = true
+		return s, nil
+	}
+	var notes map[int64]string
+	if err = c.get(fmt.Sprintf("/api/workspaces/%d/notes", s.active.ID), &notes); err != nil {
+		return s, err
+	}
+	s.notes = map[int64]*topicNote{}
+	for id, body := range notes {
+		s.notes[id] = &topicNote{body: body}
+	}
+	var board struct {
+		Benchmarks       []Item
+		Items            []Item
+		Runs             []curation.Snapshot
+		States           map[int64]string
+		Sources          []curation.WorkspaceSourceStatus
+		SuggestedSources []curation.WorkspaceSourceStatus
+		Creators         []curation.CreatorSummary  `json:"creators"`
+		ClusteredCount   int                        `json:"clustered_count"`
+		DailyBoards      []curation.DailyBoard      `json:"daily_boards"`
+		PersistentTopics []curation.PersistentTopic `json:"persistent_topics"`
+		Freshness        *curation.DataFreshness    `json:"freshness"`
+	}
+	path := fmt.Sprintf("/api/workspaces/%d/run", s.active.ID)
+	if !refresh {
+		path += "?view=1"
+	}
+	if err = c.post(path, nil, &board); err != nil {
+		return s, err
+	}
+	s.benchmarks = board.Benchmarks
+	s.sources = board.Sources
+	s.suggestedSources = board.SuggestedSources
+	s.creators = board.Creators
+	s.clusteredCount = board.ClusteredCount
+	s.dailyBoards = board.DailyBoards
+	s.persistentTopics = board.PersistentTopics
+	s.freshness = board.Freshness
+	_ = c.get(fmt.Sprintf("/api/workspaces/%d/activity", s.active.ID), &s.activity)
+	items := board.Items
+	s.runs = board.Runs
+	s.updated = time.Now()
+	s.count = len(items)
+	if len(s.runs) > 0 {
+		s.topics = deskTopics(items, s.runs[0].Groups)
+	}
+	s.applySamples(board.States)
+	return s, nil
+}
+
+// Do not replace an editor, a conversation or an unfinished comment import.
+func (s *workspaceState) refreshDue(now time.Time) bool {
+	if s.busy || s.weekly || s.editing || s.setupTab != "" || s.chat || s.history || s.showComments || s.err != "" || s.comments != "" || s.question != "" || s.updated.IsZero() || s.active.Archived {
+		return false
+	}
+	clock, err := time.Parse("15:04", s.active.DailyAt)
+	if err != nil {
+		return false
+	}
+	at := time.Date(now.Year(), now.Month(), now.Day(), clock.Hour(), clock.Minute(), 0, 0, now.Location())
+	return !now.Before(at.Add(5*time.Second)) && s.updated.Before(at)
+}
+
+func (a *App) loadDesk(id int64) { a.openDesk(id, false) }
+func (a *App) openDesk(id int64, refresh bool) {
+	s := &a.desk
+	if s.savingDrafts() {
+		a.notifyErr(tr("Wait for drafts to save."))
+		return
+	}
+	s.seq++
+	seq := s.seq
+	s.busy = true
+	s.err = ""
+	a.reader.Open = false
+	go func() {
+		next, err := a.client.readDesk(id, refresh)
+		a.post(func() {
+			if s.seq != seq {
+				return
+			}
+			if s.savingDrafts() {
+				s.busy = false
+				a.notifyErr(tr("Wait for drafts to save."))
+				return
+			}
+			next.seq = seq
+			if s.active.ID == id && id != 0 && s.active.Scope() == next.active.Scope() && s.active.Goal == next.active.Goal {
+				if !next.active.Archived && !s.active.Archived {
+					s.rememberPage()
+					next.pages = s.pages
+					next.restorePage(s.currentTab())
+				}
+				next.target = s.target
+
+				next.showSources = s.showSources
+				next.showActivity = s.showActivity
+				next.collectSummary = s.collectSummary
+				next.format = s.format
+				next.question = s.question
+				next.readyID = s.readyID
+				next.historyDay = s.historyDay
+				next.lastSyncWS = s.lastSyncWS
+				next.lastSyncAt = s.lastSyncAt
+				for _, topic := range next.topics {
+					if topic.items[0].ID == s.commentTopic {
+						next.comments, next.commentTopic = s.comments, s.commentTopic
+						break
+					}
+				}
+			}
+			if err != nil {
+				next.err = err.Error()
+			}
+			*s = next
+			if err == nil && !refresh && s.active.ID != 0 && !s.active.Archived {
+				a.triggerBackgroundSync(s.active.ID, seq)
+			}
+		})
+	}()
+}
+
+func (a *App) saveDesk(w curation.Workspace) {
+	s := &a.desk
+	if s.savingDrafts() {
+		a.notifyErr(tr("Wait for drafts to save."))
+		return
+	}
+	if s.busy {
+		return
+	}
+	if w.Brief.Total() < 1 || w.Brief.Total() > 10 {
+		a.notifyErr(tr("Choose 1 to 10 ideas."))
+		return
+	}
+	if strings.TrimSpace(w.Name) == "" {
+		a.notifyErr(tr("A name is required"))
+		return
+	}
+	s.busy = true
+	seq := s.seq
+	go func() {
+		var saved curation.Workspace
+		err := a.client.post("/api/workspaces", w, &saved)
+		a.post(func() {
+			if s.seq != seq {
+				return
+			}
+			s.busy = false
+			if err != nil {
+				a.notifyErr(err.Error())
+				return
+			}
+			a.loadDesk(saved.ID)
+		})
+	}()
+}
+
+func (a *App) writeDesk(t deskTopic, format string) {
+	d := &a.desk
+	ids := t.ids()
+	if _, fresh := d.coverage(t); fresh != 0 {
+		for i, id := range ids {
+			if id == fresh {
+				ids[0], ids[i] = ids[i], ids[0]
+				break
+			}
+		}
+	}
+	g := curation.Generation{Platform: d.target, WorkspaceID: d.active.ID, Format: format, ItemIDs: ids[:min(8, len(ids))]}
+	if p := d.pitch(t); p != nil {
+		g.Angle = p.Title + " · " + p.Hook
+	}
+	if d.angleID == t.items[0].ID {
+		g.Angle += " " + d.angle
+	}
+	_, n := d.noteFor(t)
+	g.Notes = strings.TrimSpace(n.body)
+	a.submitDesk(g)
+}
+
+func (a *App) submitDesk(g curation.Generation) {
+	s := &a.desk
+	if s.taskBusy() {
+		a.notifyErr(tr("Wait for the current workspace task."))
+		return
+	}
+	s.generating = true
+	if g.Format == "ideas" {
+		s.statusNote = tr("Generating ideas with AI…")
+	} else if g.Format == "chat" {
+		s.statusNote = tr("Asking AI…")
+	} else if g.Format == "needs" {
+		s.statusNote = tr("Extracting comment insights…")
+	} else {
+		s.statusNote = tr("Drafting with AI…")
+	}
+	seq := s.seq
+	wsID := g.WorkspaceID
+	a.startDeskActivityPoll(wsID, seq)
+	go func() {
+		var r curation.Result
+		err := a.client.postLong("/api/workspaces/generate", g, &r)
+		a.post(func() {
+			if seq != s.seq {
+				return
+			}
+			s.generating = false
+			s.statusNote = ""
+			a.refreshDeskActivity(wsID, seq)
+			if err != nil {
+				a.notifyErr(err.Error())
+				return
+			}
+			if len(s.results) > 0 {
+				s.output++
+			}
+			s.results = append([]curation.Result{r}, s.results...)
+			if g.Format == "chat" {
+				if s.question == g.Question {
+					s.question = ""
+				}
+				return
+			}
+			if g.Format == "needs" && s.comments == g.Comments && len(g.ItemIDs) > 0 && s.commentTopic == g.ItemIDs[0] {
+				s.comments = ""
+			}
+			s.readyID = r.ID
+			if g.Format == "ideas" {
+				a.notify(tr("%d ideas saved", len(r.Pitches)))
+			} else {
+				a.notify(tr("Saved. Open when ready."))
+			}
+		})
+	}()
+}
+
+func (a *App) collectDesk() {
+	d := &a.desk
+	if d.taskBusy() || d.active.ID == 0 || d.active.Archived {
+		return
+	}
+	d.collecting = true
+	d.collectSummary = ""
+	d.statusNote = tr("Collecting from bound sources…")
+	id := d.active.ID
+	seq := d.seq
+	a.startDeskActivityPoll(id, seq)
+	go func() {
+		var resp struct {
+			Results []curation.CollectSourceResult `json:"results"`
+			Board   struct {
+				Benchmarks       []Item
+				Items            []Item
+				Runs             []curation.Snapshot
+				States           map[int64]string
+				Sources          []curation.WorkspaceSourceStatus
+				SuggestedSources []curation.WorkspaceSourceStatus
+				Creators         []curation.CreatorSummary `json:"creators"`
+				ClusteredCount   int                       `json:"clustered_count"`
+			} `json:"board"`
+		}
+		err := a.client.postLong(fmt.Sprintf("/api/workspaces/%d/collect", id), nil, &resp)
+		a.post(func() {
+			if d.seq != seq {
+				return
+			}
+			d.collecting = false
+			d.statusNote = ""
+			a.refreshDeskActivity(id, seq)
+			if err != nil {
+				a.notifyErr(err.Error())
+				return
+			}
+			added, updated, failed, pending := 0, 0, 0, 0
+			var firstErr string
+			for _, r := range resp.Results {
+				if r.Status == "pending" {
+					pending++
+				}
+				added += r.Added
+				updated += r.Updated
+				if r.Error != "" || r.Status == "error" {
+					failed++
+					if firstErr == "" {
+						firstErr = r.Name + ": " + orDefault(r.Error, r.Summary)
+					}
+				}
+			}
+			summary := tr("Collected %d sources · +%d new · %d updated", len(resp.Results), added, updated)
+			if pending > 0 {
+				summary += " · " + tr("%d pending, collect again to check", pending)
+			}
+			if failed > 0 {
+				summary += " · " + tr("%d failed (%s)", failed, truncate(firstErr, 60))
+			}
+			d.collectSummary = summary
+			d.benchmarks = resp.Board.Benchmarks
+			d.sources = resp.Board.Sources
+			d.suggestedSources = resp.Board.SuggestedSources
+			d.creators = resp.Board.Creators
+			d.clusteredCount = resp.Board.ClusteredCount
+			d.runs = resp.Board.Runs
+			d.updated = time.Now()
+			d.count = len(resp.Board.Items)
+			if len(d.runs) > 0 {
+				d.topics = deskTopics(resp.Board.Items, d.runs[0].Groups)
+			} else {
+				d.topics = nil
+			}
+			d.applySamples(resp.Board.States)
+			a.notify(summary)
+		})
+	}()
+}
+
+func (a *App) clusterDesk() {
+	d := &a.desk
+	if d.taskBusy() || d.active.ID == 0 || d.active.Archived {
+		return
+	}
+	d.clustering = true
+	d.statusNote = tr("Clustering topics with AI…")
+	id := d.active.ID
+	seq := d.seq
+	a.startDeskActivityPoll(id, seq)
+	go func() {
+		var resp struct {
+			Clustered int `json:"clustered"`
+			Board     struct {
+				Benchmarks       []Item
+				Items            []Item
+				Runs             []curation.Snapshot
+				States           map[int64]string
+				Sources          []curation.WorkspaceSourceStatus
+				SuggestedSources []curation.WorkspaceSourceStatus
+				Creators         []curation.CreatorSummary `json:"creators"`
+				ClusteredCount   int                       `json:"clustered_count"`
+			} `json:"board"`
+		}
+		err := a.client.postLong(fmt.Sprintf("/api/workspaces/%d/cluster", id), nil, &resp)
+		a.post(func() {
+			if d.seq != seq {
+				return
+			}
+			d.clustering = false
+			d.statusNote = ""
+			a.refreshDeskActivity(id, seq)
+			if err != nil {
+				a.notifyErr(err.Error())
+				return
+			}
+			before := len(d.topics)
+			d.benchmarks = resp.Board.Benchmarks
+			d.sources = resp.Board.Sources
+			d.suggestedSources = resp.Board.SuggestedSources
+			d.creators = resp.Board.Creators
+			d.clusteredCount = resp.Board.ClusteredCount
+			d.runs = resp.Board.Runs
+			d.updated = time.Now()
+			d.count = len(resp.Board.Items)
+			if len(d.runs) > 0 {
+				d.topics = deskTopics(resp.Board.Items, d.runs[0].Groups)
+			}
+			d.applySamples(resp.Board.States)
+			if resp.Clustered == 0 {
+				a.notify(tr("All current items are already semantically clustered."))
+			} else {
+				a.notify(tr("Clustered %d new items · topics %d → %d", resp.Clustered, before, len(d.topics)))
+			}
+		})
+	}()
+}
+
+func (a *App) addSourceToDesk(sourceID string) {
+	d := &a.desk
+	if d.active.ID == 0 || sourceID == "" {
+		return
+	}
+	w := d.active
+	if len(w.Brief.Groups)+len(w.Brief.SourceIDs) == 0 {
+		a.loadDesk(w.ID)
+		return
+	}
+	w.Brief.Groups = append([]string(nil), w.Brief.Groups...)
+	w.Brief.SourceIDs = append([]string(nil), w.Brief.SourceIDs...)
+	for _, existing := range w.Brief.SourceIDs {
+		if existing == sourceID {
+			return
+		}
+	}
+	w.Brief.SourceIDs = append(w.Brief.SourceIDs, sourceID)
+	a.saveDesk(w)
+}
+
+func (a *App) createQuickMonidSource() {
+	d := &a.desk
+	mode := orDefault(strings.TrimSpace(d.quickMode), "youtube")
+	query := strings.TrimSpace(d.quickQuery)
+	if query == "" {
+		a.notifyErr(tr("Enter a keyword, channel, account, or community."))
+		return
+	}
+	name := strings.TrimSpace(d.quickName)
+	if name == "" {
+		name = fmt.Sprintf("Monid · %s · %s", mode, query)
+	}
+	schedule := orDefault(strings.TrimSpace(d.quickSchedule), "0 * * * *")
+	sharedKey := strings.TrimSpace(d.quickKey)
+	cat := "AI"
+	if len(d.active.Brief.Groups) > 0 {
+		cat = d.active.Brief.Groups[0]
+	}
+	if d.active.Feed != "" {
+		i := slices.IndexFunc(d.feeds, func(f CustomFeed) bool { return f.ID == d.active.Feed })
+		if i < 0 || d.feeds[i].Filter.SourceID != "" {
+			a.notifyErr(tr("Change the single-source channel before adding a subscription."))
+			return
+		}
+		if category := d.feeds[i].Filter.SourceCategory; category != "" {
+			cat = category
+		}
+	}
+	sourceID := fmt.Sprintf("monid-%s-%d", mode, time.Now().UnixNano())
+	budget, ok := d.quickBudget(mode)
+	if !ok {
+		a.notifyErr(tr("Enter a positive USD limit and confirm recurring charges."))
+		return
+	}
+	if sharedKey == "" && !a.hasMonidSharedKey() {
+		a.notifyErr(tr("Enter Monid API Key"))
+		return
+	}
+	seq := d.seq
+	raw, _ := json.Marshal(map[string]any{"mode": mode, "query": query, "limit": 10, "max_cost": budget})
+	cfgJSON := string(raw)
+	form := SourceForm{
+		ID:              sourceID,
+		Name:            name,
+		Type:            "monid",
+		URL:             "",
+		Schedule:        schedule,
+		DefaultCategory: "discussion",
+		Category:        cat,
+		Config:          cfgJSON,
+	}
+	d.addingSource = false
+	d.quickQuery = ""
+	d.quickName = ""
+	d.quickKey = ""
+	d.statusNote = tr("Creating source…")
+	go func() {
+		if sharedKey != "" {
+			if _, err := a.client.savePluginSecrets("monid", map[string]string{"api_key": sharedKey}); err != nil {
+				a.post(func() {
+					d.statusNote = ""
+					a.notifyErr(err.Error())
+				})
+				return
+			}
+		}
+		if err := a.client.saveSource(form, false); err != nil {
+			a.post(func() {
+				d.statusNote = ""
+				a.notifyErr(err.Error())
+			})
+			return
+		}
+		a.post(func() {
+			if d.seq != seq {
+				return
+			}
+			d.statusNote = ""
+			a.notify(tr("Created source · %s", name))
+			a.addSourceToDesk(sourceID)
+		})
+	}()
+}
+
+func (a *App) refreshDeskActivity(wsID int64, seq int) {
+	if wsID == 0 {
+		return
+	}
+	go func() {
+		var snap workspace.ActivitySnapshot
+		if err := a.client.get(fmt.Sprintf("/api/workspaces/%d/activity", wsID), &snap); err != nil {
+			return
+		}
+		a.post(func() {
+			if a.desk.seq != seq || a.desk.active.ID != wsID {
+				return
+			}
+			a.desk.activity = snap
+		})
+	}()
+}
+
+func (a *App) startDeskActivityPoll(wsID int64, seq int) {
+	d := &a.desk
+	if wsID == 0 || d.pollingActivity {
+		return
+	}
+	d.pollingActivity = true
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			var snap workspace.ActivitySnapshot
+			err := a.client.get(fmt.Sprintf("/api/workspaces/%d/activity", wsID), &snap)
+			done := make(chan bool, 1)
+			a.post(func() {
+				if a.desk.seq != seq || a.desk.active.ID != wsID {
+					a.desk.pollingActivity = false
+					done <- true
+					return
+				}
+				if err == nil {
+					a.desk.activity = snap
+				}
+				stillRunning := a.desk.collecting || a.desk.clustering || a.desk.generating || (snap.Active != nil && snap.Active.Running)
+				if !stillRunning {
+					a.desk.pollingActivity = false
+					done <- true
+					return
+				}
+				done <- false
+			})
+			if <-done {
+				return
+			}
+		}
+	}()
+}

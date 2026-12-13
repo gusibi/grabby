@@ -84,3 +84,39 @@ func TestClusterItemsCrossSource(t *testing.T) {
 		t.Fatalf("expected VIP blog post as primary and tweet as related, got %+v", clusters[0])
 	}
 }
+
+func TestClusterResourceIdentity(t *testing.T) {
+	a := normalizeURLForCluster("https://youtube.com/watch?v=a")
+	if a == normalizeURLForCluster("https://youtube.com/watch?v=b") || a != normalizeURLForCluster("https://youtube.com/watch?utm_medium=feed&v=a") {
+		t.Fatal("resource identity lost")
+	}
+}
+
+func TestBilingualRelease(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct {
+		title string
+		n     int
+	}{{"OpenAI 正式发布 GPT-5.2", 1}, {"GPT-5.2 价格实测", 2}, {"发布 GPT-5.3", 2}, {"即将发布 GPT-5.2", 2}, {"发布 GPT-5.2 mini", 2}} {
+		got := ClusterItems([]item.ScrapedItemWithAI{{ScrapedItem: item.ScrapedItem{Title: "OpenAI launches GPT-5.2", FetchedAt: now}}, {ScrapedItem: item.ScrapedItem{Title: tc.title, FetchedAt: now}}})
+		if len(got) != tc.n {
+			t.Errorf("%s: got %d", tc.title, len(got))
+		}
+	}
+}
+
+func TestSemanticEventKeyClustering(t *testing.T) {
+	now := time.Now()
+	items := []item.ScrapedItemWithAI{
+		{ScrapedItem: item.ScrapedItem{ID: 1, Title: "OpenAI launches new coding agent", FetchedAt: now}, EventKey: "openai-codex:release"},
+		{ScrapedItem: item.ScrapedItem{ID: 2, Title: "实测这个新工具，程序员又要失眠了", FetchedAt: now}, EventKey: "openai-codex:release"},
+		{ScrapedItem: item.ScrapedItem{ID: 3, Title: "OpenAI Codex pricing breakdown", FetchedAt: now}, EventKey: "openai-codex:pricing"},
+	}
+	got := ClusterItems(items)
+	if len(got) != 2 {
+		t.Fatalf("expected 2 clusters (same event merged, pricing separate), got %d", len(got))
+	}
+	if len(got[0].Related) != 1 || got[0].Related[0].ID != 2 {
+		t.Fatalf("expected bilingual items to merge under shared event key, got %+v", got[0])
+	}
+}

@@ -18,6 +18,9 @@ var shortcutViewKeys = []ui.Key{
 // leave the reader or a chat. They work wherever the focus is, except inside
 // a dialog, which comes first as the window's own controls do.
 func (a *App) bindShortcuts() {
+	ui.Shortcut(ui.Cmd, ui.KeyK, a.action(func() {
+		a.ensureCommandPalette().Open.Set(true)
+	}))
 	ui.Shortcut(ui.Cmd, ui.KeyF, a.action(func() { a.shortcutFocusSearch() }))
 	ui.Shortcut(ui.Cmd, ui.KeyR, a.action(func() { a.shortcutRefresh() }))
 	for i, view := range shortcutViews {
@@ -25,7 +28,14 @@ func (a *App) bindShortcuts() {
 		ui.Shortcut(ui.Cmd, shortcutViewKeys[i], a.action(func() { a.shortcutGo(view) }))
 	}
 	ui.Shortcut(0, ui.KeyEscape, a.action(func() { a.shortcutEscape() }))
+}
 
+// A registered shortcut consumes the key even if its callback does nothing.
+// Bind these only for the lifetime of a browsing page, outside text editing.
+func (a *App) bindTriageShortcuts() {
+	if !a.canTriage() {
+		return
+	}
 	// Keyboard triage in feed views (j/k navigate, o open, s star, l read later, e read, x hide).
 	ui.Shortcut(0, ui.KeyJ, a.action(func() { a.shortcutTriageMove(1) }))
 	ui.Shortcut(0, ui.KeyK, a.action(func() { a.shortcutTriageMove(-1) }))
@@ -57,6 +67,10 @@ func (a *App) shortcutRefresh() {
 	}
 	a.post(func() {
 		switch a.view {
+		case "workspace":
+			if !a.desk.busy && !a.desk.editing {
+				a.loadDesk(a.desk.active.ID)
+			}
 		case "today", "library", "subscriptions":
 			a.reloadItems(a.view)
 		default:

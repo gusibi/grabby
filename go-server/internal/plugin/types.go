@@ -52,12 +52,13 @@ func (m Manifest) Descriptor() ingestion.ProviderDescriptor {
 
 // PluginInfo is the management view returned by the HTTP API and Settings UI.
 type PluginInfo struct {
-	Type      string    `json:"type"`
-	FileName  string    `json:"file_name"`
-	Enabled   bool      `json:"enabled"`
-	Manifest  Manifest  `json:"manifest"`
-	LoadError string    `json:"load_error,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Type      string                  `json:"type"`
+	FileName  string                  `json:"file_name"`
+	Enabled   bool                    `json:"enabled"`
+	Manifest  Manifest                `json:"manifest"`
+	Secrets   map[string]SecretStatus `json:"secrets,omitempty"`
+	LoadError string                  `json:"load_error,omitempty"`
+	UpdatedAt time.Time               `json:"updated_at"`
 }
 
 // DryRunResult is returned when testing a plugin from the Settings UI or API.

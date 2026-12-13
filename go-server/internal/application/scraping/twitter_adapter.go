@@ -116,6 +116,11 @@ func (a *TwitterAdapter) FetchWithReports(ctx context.Context, src source.Source
 		// does not re-trigger AI analysis on the same tweets.
 		if a.scraper != nil && a.scraper.db != nil {
 			if existing, err := a.scraper.db.GetScrapedItemFullByURL(tweetURL); err == nil && existing != nil {
+				_ = a.scraper.db.PatchItemCounters(existing.ID, map[string]any{
+					"view_count":     t.ViewCount,
+					"favorite_count": t.FavoriteCount,
+					"reply_count":    t.ReplyCount,
+				})
 				reports = append(reports, ItemReport{
 					ItemID:   existing.ID,
 					Title:    firstNonEmpty(existing.Title, title),

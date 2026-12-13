@@ -108,6 +108,7 @@ func (d *Database) GetScrapedItems(f ItemsFilter) ([]ScrapedItem, string, error)
 	}
 
 	// Cursor clause
+	query, args = editorialScope(query, args, f.Editorial)
 	if f.Cursor != "" {
 		cursorTime, cursorID, err := decodeCursor(f.Cursor)
 		if err == nil {
@@ -195,10 +196,79 @@ func (d *Database) InsertScrapedItem(item ScrapedItem) (int64, error) {
 		return 0, err
 	}
 	rows, err := res.RowsAffected()
+	if err == nil && rows == 0 && metadata != "{}" {
+		// Merge only counters supplied by this source, retaining richer text and metadata.
+		var incoming map[string]any
+		if json.Unmarshal([]byte(metadata), &incoming) == nil {
+			patch := map[string]any{}
+			for _, k := range []string{"view_count", "collected_count", "score", "liked_count", "favorite_count", "like_count", "reply_count", "comment_count", "num_comments"} {
+				switch v := incoming[k].(type) {
+				case float64:
+					patch[k] = v
+				case string:
+					if len(v) > 0 && len(v) < 32 {
+						patch[k] = v
+					}
+				}
+			}
+			if len(patch) > 0 {
+				raw, _ := json.Marshal(patch)
+				_, err = d.db.Exec("UPDATE scraped_items SET metadata=json_patch(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,?) WHERE url=? AND source_id=?", string(raw), item.URL, item.SourceID)
+			}
+		}
+	}
 	if err != nil || rows == 0 {
 		return 0, err
 	}
 	return res.LastInsertId()
+}
+
+// PatchItemCounters merges fresh public engagement counters onto an existing
+// scraped_items row so SQLite's observe_update trigger records a new
+// item_observations sample without re-triggering AI analysis or overwriting
+// richer content/metadata.
+func (d *Database) PatchItemCounters(itemID int64, counters map[string]any) error {
+	if itemID <= 0 || len(counters) == 0 {
+		return nil
+	}
+	patch := map[string]any{}
+	for _, k := range []string{"view_count", "collected_count", "score", "liked_count", "favorite_count", "like_count", "reply_count", "comment_count", "num_comments"} {
+		v, ok := counters[k]
+		if !ok || v == nil {
+			continue
+		}
+		switch n := v.(type) {
+		case int:
+			if n > 0 || (k == "score" && n != 0) {
+				patch[k] = n
+			}
+		case int64:
+			if n > 0 || (k == "score" && n != 0) {
+				patch[k] = n
+			}
+		case float64:
+			if n > 0 || (k == "score" && n != 0) {
+				patch[k] = n
+			}
+		case string:
+			s := strings.TrimSpace(n)
+			if len(s) > 0 && len(s) < 32 && s != "0" {
+				patch[k] = s
+			}
+		}
+	}
+	if len(patch) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(patch)
+	if err != nil {
+		return err
+	}
+	_, err = d.db.Exec(
+		"UPDATE scraped_items SET metadata=json_patch(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,?) WHERE id=?",
+		string(raw), itemID,
+	)
+	return err
 }
 
 // UpsertScrapedItem inserts a new scraped item or updates an existing item with the

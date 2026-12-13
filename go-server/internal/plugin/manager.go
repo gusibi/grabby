@@ -207,7 +207,9 @@ func (m *Manager) List() []PluginInfo {
 func (m *Manager) listLocked() []PluginInfo {
 	out := make([]PluginInfo, 0, len(m.plugins))
 	for _, lp := range m.plugins {
-		out = append(out, lp.info)
+		info := lp.info
+		info.Secrets = m.secretSummary(info.Type)
+		out = append(out, info)
 	}
 	sort.Slice(out, func(i, j int) bool {
 		return out[i].Type < out[j].Type

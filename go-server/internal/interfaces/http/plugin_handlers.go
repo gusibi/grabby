@@ -22,6 +22,8 @@ func RegisterPluginHandlers(openAPI, api *echo.Group, deps Dependencies) {
 	api.POST("/plugins", h.installPlugin)
 	api.POST("/plugins/reload", h.reloadPlugins)
 	api.GET("/plugins/:type/code", h.getPluginCode)
+	api.GET("/plugins/:type/secrets", h.getPluginSecrets)
+	api.POST("/plugins/:type/secrets", h.savePluginSecrets)
 	api.POST("/plugins/:type/toggle", h.togglePlugin)
 	api.DELETE("/plugins/:type", h.deletePlugin)
 	api.POST("/plugins/:type/dry-run", h.dryRunPlugin)
@@ -91,6 +93,40 @@ func (h *pluginHandlers) getPluginCode(c echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{
 		"plugin": info,
 		"code":   code,
+	})
+}
+
+func (h *pluginHandlers) getPluginSecrets(c echo.Context) error {
+	if h.deps.PluginManager == nil {
+		return detailErr(c, http.StatusServiceUnavailable, "Plugin manager not available")
+	}
+	status, err := h.deps.PluginManager.GetSecretStatus(c.Param("type"))
+	if err != nil {
+		return detailErr(c, http.StatusNotFound, err.Error())
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"type":    c.Param("type"),
+		"secrets": status,
+	})
+}
+
+func (h *pluginHandlers) savePluginSecrets(c echo.Context) error {
+	if h.deps.PluginManager == nil {
+		return detailErr(c, http.StatusServiceUnavailable, "Plugin manager not available")
+	}
+	var body struct {
+		Secrets map[string]string `json:"secrets"`
+	}
+	if err := c.Bind(&body); err != nil {
+		return detailErr(c, http.StatusBadRequest, "Invalid body")
+	}
+	status, err := h.deps.PluginManager.SaveSecrets(c.Param("type"), body.Secrets)
+	if err != nil {
+		return detailErr(c, http.StatusBadRequest, err.Error())
+	}
+	return c.JSON(http.StatusOK, map[string]any{
+		"type":    c.Param("type"),
+		"secrets": status,
 	})
 }
 

@@ -59,6 +59,7 @@ type ProviderDescriptor struct {
 // HealthHint lets a Provider signal source-level health conditions (for example
 // expired browser cookies) back to the unified ingestion engine.
 type HealthHint struct {
+	Pending bool   `json:"pending,omitempty"`
 	State   string `json:"state"` // "", "ok", "warning", "auth_expired", "error"
 	Message string `json:"message,omitempty"`
 }

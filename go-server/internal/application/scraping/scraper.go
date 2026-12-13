@@ -359,7 +359,9 @@ func (s *Scraper) runProvider(ctx context.Context, src *source.Source, trigger s
 			if res.NotModified {
 				run.notModified = true
 			}
-			if res.OverrideStatus != "" {
+			if res.Health != nil && res.Health.Pending {
+				run.overrideStatus = "pending"
+			} else if res.OverrideStatus != "" {
 				run.overrideStatus = res.OverrideStatus
 			}
 			if res.HandledPersistence {

@@ -458,6 +458,10 @@ func sourceTypeLabel(t string) string {
 		return "GitHub Trending"
 	case "github_releases":
 		return "GitHub Releases"
+	case "github_issues":
+		return "GitHub Issues"
+	case "v2ex":
+		return "V2EX"
 	case "web_scrape":
 		return tr("Web page")
 	case "api":
@@ -668,7 +672,9 @@ func (a *App) renderDynamicProviderFields(desc *ProviderDescriptor, advancedOnly
 					if f.Type == "int" {
 						w = 140
 					}
-					textInput(ptr).Placeholder(tr(f.Placeholder)).Style(style.MaxWidth(w))
+					key := strings.ToLower(f.Key)
+					sensitive := key == "api_key" || key == "apikey" || key == "token" || key == "password" || strings.HasSuffix(key, "_token") || strings.HasSuffix(key, "_secret")
+					textInput(ptr).Password(sensitive).Placeholder(tr(f.Placeholder)).Style(style.MaxWidth(w))
 				}
 				if f.HelpText != "" {
 					hint(tr(f.HelpText))
@@ -755,16 +761,21 @@ func (a *App) buildSourceConfig() string {
 
 func (a *App) sourceDialog() {
 	c := ui.Current()
-	if a.sourceEditing == nil {
+	if a.sourceEditing == nil || !a.sourceDialogOpen {
 		return
 	}
 	f := a.sourceEditing
 	editing := a.sourceIsEdit
 	wasOpen := a.sourceDialogOpen
-	a.modal(&a.sourceDialogOpen, func() {
-		ui.Column().Style(style.MinWidth(560), style.MaxWidth(640), style.Padding(6), style.Gap(16)).Children(func() {
+	ui.Dialog(a.dialogOpen(&a.sourceDialogOpen), func(panel ui.Element) {
+		panel.Style(style.Width(func() float32 { return min(640, c.Size().Get().Width-32) }), style.MaxWidth(640))
+		ui.Column().Style(style.MinWidth(0), style.Padding(6), style.Gap(12)).Children(func() {
 			ui.Text(map[bool]string{true: tr("Edit source"), false: tr("Add source")}[editing]).Style(style.FontSize(20), style.FontWeight(700), style.LetterSpacing(-0.3))
-			hint(tr("A name and URL are all you need to save. Captured items land in the library and trigger AI analysis."))
+			if desc := a.providerByType(f.Type); desc != nil && !desc.URLRequired {
+				hint(tr("Configure this source below. The URL is optional."))
+			} else {
+				hint(tr("A name and URL are all you need to save. Captured items land in the library and trigger AI analysis."))
+			}
 
 			renderForm := func() {
 				ui.Field(tr("Name"), func() {
@@ -900,7 +911,7 @@ func (a *App) sourceDialog() {
 				})
 			}
 			ui.ScrollView().TrackScroll(a.scrollState("source:edit")).
-				Style(style.MaxHeight(func() float32 { return c.Size().Get().Height - 180 })).Children(func() {
+				Style(style.MaxHeight(func() float32 { return c.Size().Get().Height - 206 })).Children(func() {
 				ui.Form(renderForm)
 			})
 			if f.Type == "" {

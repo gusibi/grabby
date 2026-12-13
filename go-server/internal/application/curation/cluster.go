@@ -17,8 +17,9 @@ type StoryCluster struct {
 }
 
 const (
-	clusterWindow    = 36 * time.Hour
-	jaccardThreshold = 0.48
+	clusterWindow         = 36 * time.Hour
+	semanticClusterWindow = 72 * time.Hour
+	jaccardThreshold      = 0.48
 )
 
 // ClusterItems groups items describing the same story within a 36h window.
@@ -35,6 +36,9 @@ func ClusterItems(items []item.ScrapedItemWithAI) []StoryCluster {
 	}
 
 	type sig struct {
+		eventKey     string
+		release      string
+		han          bool
 		canonicalURL string
 		tokens       map[string]struct{}
 		ts           time.Time
@@ -47,6 +51,9 @@ func ClusterItems(items []item.ScrapedItemWithAI) []StoryCluster {
 			ts = *it.PublishedAt
 		}
 		sigs[i] = sig{
+			eventKey:     strings.TrimSpace(strings.ToLower(it.EventKey)),
+			release:      releaseKey(it.Title),
+			han:          hasHan(it.Title),
 			canonicalURL: normalizeURLForCluster(it.URL),
 			tokens:       tokenizeTitle(it.Title),
 			ts:           ts,
@@ -59,12 +66,30 @@ func ClusterItems(items []item.ScrapedItemWithAI) []StoryCluster {
 	for i, it := range items {
 		matched := -1
 		for cIdx, cs := range clusterSigs {
+			if sigs[i].eventKey != "" && cs.eventKey != "" {
+				if sigs[i].eventKey == cs.eventKey && withinWindow(sigs[i].ts, cs.ts, semanticClusterWindow) {
+					matched = cIdx
+					break
+				}
+				if sigs[i].canonicalURL == "" || sigs[i].canonicalURL != cs.canonicalURL {
+					continue
+				}
+			}
 			if !withinWindow(sigs[i].ts, cs.ts, clusterWindow) {
 				continue
 			}
 			if sigs[i].canonicalURL != "" && sigs[i].canonicalURL == cs.canonicalURL {
 				matched = cIdx
 				break
+			}
+			if sigs[i].release != "" && cs.release != "" {
+				if sigs[i].release != cs.release {
+					continue
+				}
+				if sigs[i].han != cs.han {
+					matched = cIdx
+					break
+				}
 			}
 			if titleJaccard(sigs[i].tokens, cs.tokens) >= jaccardThreshold {
 				matched = cIdx
@@ -123,6 +148,17 @@ func normalizeURLForCluster(raw string) string {
 	}
 	host := strings.ToLower(strings.TrimPrefix(u.Host, "www."))
 	path := strings.TrimRight(u.Path, "/")
+	// Query parameters can identify distinct resources sharing a path
+	// (for example YouTube /watch?v=...). Drop tracking parameters only.
+	q := u.Query()
+	for k := range q {
+		if strings.HasPrefix(strings.ToLower(k), "utm_") || k == "fbclid" || k == "gclid" {
+			q.Del(k)
+		}
+	}
+	if len(q) > 0 {
+		return host + path + "?" + q.Encode()
+	}
 	return host + path
 }
 
@@ -194,4 +230,37 @@ func isStopWord(w string) bool {
 		return true
 	}
 	return false
+}
+
+// StoryURL returns the same tracking-free identity used by clustering.
+func StoryURL(raw string) string { return normalizeURLForCluster(raw) }
+
+// ConservativeTitleMatch decides whether two titles from different days describe
+// the same specific event. It requires either a matching specific release key
+// (e.g. "gpt-5" / "claude-4") or at least 3 shared meaningful tokens with high
+// Jaccard overlap (>= 0.45), so a single shared brand/keyword never merges
+// unrelated stories.
+func ConservativeTitleMatch(titleA, titleB string) bool {
+	if strings.TrimSpace(titleA) == "" || strings.TrimSpace(titleB) == "" {
+		return false
+	}
+	ra, rb := releaseKey(titleA), releaseKey(titleB)
+	if ra != "" && rb != "" {
+		return ra == rb
+	}
+	ta, tb := tokenizeTitle(titleA), tokenizeTitle(titleB)
+	if len(ta) < 3 || len(tb) < 3 {
+		return false
+	}
+	inter := 0
+	for k := range ta {
+		if _, ok := tb[k]; ok {
+			inter++
+		}
+	}
+	if inter < 3 {
+		return false
+	}
+	union := len(ta) + len(tb) - inter
+	return float64(inter)/float64(union) >= 0.45
 }

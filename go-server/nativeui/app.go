@@ -12,6 +12,8 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/command"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 // Filter is the per-view feed filter, mirroring the web UI's state.
@@ -121,6 +123,7 @@ type viewData struct {
 
 // App is the native UI's root state and view.
 type App struct {
+	desk   workspaceState
 	client *Client
 	win    *mygo.Window
 
@@ -190,8 +193,11 @@ type App struct {
 	pluginEditorOpen           bool
 	pluginDraftFile            string
 	pluginDraftCode            string
+	pluginCodeEditor           *editor.State
+	cmdPalette                 *command.State
 	pluginDryRunTarget         string
 	pluginDryRunResult         *PluginDryRunResult
+	pluginSecretDraft          map[string]string
 	todayTab                   int
 	todayDaily                 *DailyReport
 	todayPicks                 []Item
@@ -624,7 +630,7 @@ func (a *App) modal(open *bool, content func()) {
 }
 
 func readerEligible(view string) bool {
-	return view == "today" || view == "library" || view == "subscriptions" || view == "readlater" || view == "ai"
+	return view == "workspace" || view == "today" || view == "library" || view == "subscriptions" || view == "readlater" || view == "ai"
 }
 
 // pageMaxWidth caps the page column on large screens, where a card or a line
@@ -695,7 +701,13 @@ func (a *App) pageArea() ui.Element {
 
 // page renders the current view in the content column.
 func (a *App) page() ui.Element {
+	// These feed pages have no search field to own the bindings.
+	if a.view == "readlater" || (a.view == "today" && a.todayTab == 0) {
+		a.bindTriageShortcuts()
+	}
 	switch a.view {
+	case "workspace":
+		return a.workspacePage()
 	case "library", "subscriptions":
 		return a.library(a.view)
 	case "readlater":
@@ -779,6 +791,7 @@ func (a *App) sidebar() {
 			ui.Column().Style(s.Padding(0, 12, 12, 12), s.Gap(2)).Children(func() {
 				a.navItem("today", iconToday, tr("Today"), "")
 				a.navItem("library", iconLibrary, tr("Library"), countLabel(a.stats.UnreadCount))
+				a.navItem("workspace", iconWorkspace, tr("Workspace"), "")
 				a.navItem("readlater", iconReadLater, tr("Read Later"), countLabel(a.stats.ReadLaterCount))
 				a.navItem("daily", iconDaily, tr("AI Digest"), "")
 				ui.Dynamic(func() {
@@ -893,6 +906,9 @@ func (a *App) navigate(view string) {
 		a.chat.Open = false
 	}
 	a.view = view
+	if view == "workspace" && a.win != nil && !a.desk.busy {
+		a.loadDesk(a.desk.active.ID)
+	}
 	if f := a.filters[view]; f != nil {
 		a.searchDraft = f.Query
 	}
@@ -906,7 +922,7 @@ func (a *App) navigate(view string) {
 
 func (a *App) header() {
 	titles := map[string]string{
-		"today": tr("Today"), "library": tr("Library"), "readlater": tr("Read Later"), "sources": tr("RSS Feeds"), "news": tr("News"),
+		"workspace": tr("Workspace"), "today": tr("Today"), "library": tr("Library"), "readlater": tr("Read Later"), "sources": tr("RSS Feeds"), "news": tr("News"),
 		"ai": tr("AI Analysis"), "daily": tr("AI Digest"), "devices": tr("Browsers"),
 		"apihub": tr("API Access"), "settings": tr("Settings"),
 	}
@@ -1032,6 +1048,20 @@ func (a *App) refreshPage(update func(func())) {
 		a.pageRefreshTimer = nil
 	}
 	switch a.view {
+	case "workspace":
+		if a.desk.active.DailyAt == "" || a.desk.active.Archived {
+			return
+		}
+		a.pageRefreshTimer = c.After(pageRefreshInterval, func() {
+			if a.view != "workspace" {
+				return
+			}
+			if !a.reader.Open && a.desk.refreshDue(time.Now()) {
+				a.loadDesk(a.desk.active.ID)
+			}
+			a.refreshPage(update)
+		})
+		return
 	case "today", "library", "subscriptions", "readlater", "sources", "news", "ai", "daily":
 	default:
 		return
@@ -1524,6 +1554,69 @@ func (a *App) dialogs() {
 	a.readerChatDialog()
 	a.consentDialog()
 	a.onboardingDialog()
+	a.commandPalette()
+}
+
+func (a *App) ensureCommandPalette() *command.State {
+	if a.cmdPalette == nil {
+		a.cmdPalette = command.NewState()
+	}
+	return a.cmdPalette
+}
+
+func (a *App) commandPalette() {
+	pal := a.ensureCommandPalette()
+	items := []command.Item{
+		{ID: "go:workspace:today", Title: tr("Workspace · Discover topics"), Detail: tr("1. Discover"), Keywords: "workspace discover topics 选题 发现"},
+		{ID: "go:workspace:history", Title: tr("Workspace · Writing studio"), Detail: tr("2. Create"), Keywords: "workspace draft create 创作 草稿"},
+		{ID: "go:workspace:published", Title: tr("Workspace · Publish & review"), Detail: tr("3. Review"), Keywords: "workspace review published 复盘 已发布"},
+		{ID: "go:workspace:sources", Title: tr("Workspace · Data & setup"), Detail: tr("4. Setup"), Keywords: "workspace sources setup 数据源 配置"},
+		{ID: "act:workspace:collect", Title: tr("Collect workspace sources now"), Detail: tr("Workspace"), Keywords: "collect fetch 搜集 抓取"},
+		{ID: "act:workspace:blank", Title: tr("New blank draft"), Detail: tr("2. Create"), Keywords: "new draft 空白稿 草稿"},
+		{ID: "go:today", Title: tr("Today"), Keywords: "today 今天"},
+		{ID: "go:library", Title: tr("Library"), Keywords: "library 内容库"},
+		{ID: "go:readlater", Title: tr("Read Later"), Keywords: "later 稍后读"},
+		{ID: "go:daily", Title: tr("AI Daily"), Keywords: "daily 日报"},
+		{ID: "go:sources", Title: tr("RSS Feeds"), Keywords: "sources feeds 订阅"},
+		{ID: "go:settings", Title: tr("Settings"), Keywords: "settings 设置"},
+	}
+	command.Palette(pal, items, func(id string) {
+		a.action(func() {
+			switch id {
+			case "go:workspace:today":
+				a.navigateFromSidebar("workspace")
+				a.desk.navigate("today")
+			case "go:workspace:history":
+				a.navigateFromSidebar("workspace")
+				a.desk.navigate("history")
+			case "go:workspace:published":
+				a.navigateFromSidebar("workspace")
+				a.desk.navigate("published")
+			case "go:workspace:sources":
+				a.navigateFromSidebar("workspace")
+				a.desk.navigate("sources")
+			case "act:workspace:collect":
+				a.navigateFromSidebar("workspace")
+				a.collectDesk()
+			case "act:workspace:blank":
+				a.navigateFromSidebar("workspace")
+				a.desk.navigate("history")
+				a.manageDraft(nil)
+			case "go:today":
+				a.navigateFromSidebar("today")
+			case "go:library":
+				a.navigateFromSidebar("library")
+			case "go:readlater":
+				a.navigateFromSidebar("readlater")
+			case "go:daily":
+				a.navigateFromSidebar("daily")
+			case "go:sources":
+				a.navigateFromSidebar("sources")
+			case "go:settings":
+				a.navigateFromSidebar("settings")
+			}
+		})()
+	})
 }
 
 func (a *App) ask(title, message, action string, run func() error) {
@@ -1635,6 +1728,13 @@ func (a *App) searchBar(view string) {
 	ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 		field := searchInput(&a.searchDraft).Placeholder(tr("Search titles, summaries and content…"))
 		field.Style(s.Grow(1), s.Height(36)).Label(tr("Search"))
+		if a.canTriage() {
+			ui.DynamicOn(field.FocusWithin, func(editing bool) {
+				if !editing {
+					a.bindTriageShortcuts()
+				}
+			})
+		}
 		if a.focusSearch {
 			field.AutoFocus()
 			a.focusSearch = false

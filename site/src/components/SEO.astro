@@ -1,20 +1,24 @@
 ---
 export interface Props {
-  pageType: 'home' | 'setup' | 'api';
+  pageType: 'home' | 'workspace' | 'setup' | 'api' | 'plugins';
 }
 
 const { pageType } = Astro.props;
 
 const titles: Record<string, string> = {
   home: 'Grabby — Web Capture, RSS & AI Reading | Local-first Content Desk',
+  workspace: 'Grabby Creator Workspace — Topic Discovery, Architecture & Setup',
   setup: 'Grabby Setup Guide — Installation & Configuration',
   api: 'Grabby API Reference — HTTP, MCP & WebSocket',
+  plugins: 'Grabby Plugin Development — Custom JS Data Sources',
 };
 
 const descriptions: Record<string, string> = {
   home: 'Grabby is a local-first content desk: capture any page to clean Markdown with a real Chrome browser, collect RSS feeds and platforms, then let AI score, summarize and turn everything into a daily briefing. Ships as a self-contained Go desktop app with MCP support and local SQLite storage.',
+  workspace: 'Spend 10 minutes a day discovering high-potential topics from Xiaohongshu, X, Reddit, YouTube and RSS — local zero-token ranking, on-demand AI drafting, benchmark creator radar, and publish performance review.',
   setup: 'Install and configure Grabby — desktop app, Chrome extension, WebSocket connection, RSS feeds, AI models, and MCP integration.',
   api: 'Complete API reference for Grabby — HTTP REST endpoints, MCP tools (screenshot, extract), WebSocket protocol, and error codes.',
+  plugins: 'Build custom JavaScript data source plugins for Grabby to collect any website or API into your local library.',
 };
 
 const title = titles[pageType] || titles.home;

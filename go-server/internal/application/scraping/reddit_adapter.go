@@ -179,6 +179,10 @@ func (p *RedditProvider) Fetch(ctx context.Context, req ingestion.FetchRequest) 
 
 		if p.scraper != nil && p.scraper.db != nil {
 			if existing, err := p.scraper.db.GetScrapedItemFullByURL(postURL); err == nil && existing != nil {
+				_ = p.scraper.db.PatchItemCounters(existing.ID, map[string]any{
+					"score":        post.Score,
+					"num_comments": post.NumComments,
+				})
 				reports = append(reports, ingestion.ItemReport{
 					ItemID:   existing.ID,
 					Title:    title,

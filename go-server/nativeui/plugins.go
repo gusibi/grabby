@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 )
 
 func (a *App) ensurePluginsLoaded() {
@@ -166,6 +167,7 @@ func (a *App) pluginsSettingsTab() {
 						if pl.LoadError != "" {
 							ui.Text(pl.LoadError).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger), s.MaxLines(2))
 						}
+						a.pluginSharedSecretsRow(pl)
 						ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 							for _, perm := range pl.Manifest.Permissions {
 								accentChip(perm)
@@ -244,20 +246,38 @@ func (a *App) pluginEditorDialog() {
 				textInput(&a.pluginDraftFile).Placeholder("my_source.js").Style(s.Font("monospace"), s.MaxWidth(260))
 			})
 			ui.Field(tr("JavaScript code"), func() {
-				textArea(&a.pluginDraftCode).Style(s.Height(320), s.Font("monospace"), s.MaxWidth(640))
+				if a.pluginCodeEditor == nil {
+					buf := editor.NewBuffer(a.pluginDraftCode)
+					buf.SetLanguage(editor.LanguageFor("plugin.js"))
+					a.pluginCodeEditor = &editor.State{
+						Buffer:            buf,
+						SoftWrap:          true,
+						NoScrollbarCarets: true,
+						Label:             tr("JavaScript code"),
+					}
+				}
+				ui.Box().Style(s.Height(340), s.Width(s.Fill), s.MaxWidth(640), s.Radius(8), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Overflow(s.Clip)).Children(func() {
+					editor.View(a.pluginCodeEditor).Style(s.Width(s.Fill), s.Height(s.Fill))
+				})
 			})
 			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 				quietButton(tr("Cancel")).OnClick(a.action(func() {
 					a.pluginEditorOpen = false
+					a.pluginCodeEditor = nil
 				}))
 				primaryButton(tr("Install & Enable"), false).OnClick(a.action(func() {
 					file := strings.TrimSpace(a.pluginDraftFile)
 					code := a.pluginDraftCode
+					if a.pluginCodeEditor != nil && a.pluginCodeEditor.Buffer != nil {
+						code = a.pluginCodeEditor.Buffer.String()
+						a.pluginDraftCode = code
+					}
 					if strings.TrimSpace(code) == "" {
 						a.notifyErr(tr("Plugin code is required"))
 						return
 					}
 					a.pluginEditorOpen = false
+					a.pluginCodeEditor = nil
 					a.runAsync(tr("Plugin installed"), func() error {
 						if _, err := a.client.installPlugin(file, code, true); err != nil {
 							return err
@@ -269,4 +289,88 @@ func (a *App) pluginEditorDialog() {
 			})
 		})
 	})
+}
+
+func isSensitivePluginKey(key string) bool {
+	k := strings.ToLower(strings.TrimSpace(key))
+	return k == "api_key" || k == "apikey" || k == "token" || k == "password" ||
+		strings.HasSuffix(k, "_key") || strings.HasSuffix(k, "_token") || strings.HasSuffix(k, "_secret")
+}
+
+func (a *App) pluginSharedSecretsRow(pl PluginInfo) {
+	if pl.LoadError != "" {
+		return
+	}
+	var fields []ProviderFieldSpec
+	for _, f := range pl.Manifest.ConfigSchema {
+		if isSensitivePluginKey(f.Key) {
+			fields = append(fields, f)
+		}
+	}
+	if len(fields) == 0 {
+		return
+	}
+	if a.pluginSecretDraft == nil {
+		a.pluginSecretDraft = map[string]string{}
+	}
+	for _, f := range fields {
+		field := f
+		draftKey := pl.Type + ":" + field.Key
+		val := a.pluginSecretDraft[draftKey]
+		st := pl.Secrets[field.Key]
+		placeholder := tr("Enter shared %s", field.Key)
+		if st.Set {
+			placeholder = tr("Configured (%s) · enter new value to replace", st.Masked)
+		}
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			if st.Set {
+				accentChip(tr("Shared key set"))
+			} else {
+				softChip(tr("Shared key unset"))
+			}
+			textInput(&val).Password(true).Placeholder(placeholder).Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(340)).OnChange(a.action(func() {
+				a.pluginSecretDraft[draftKey] = val
+			}))
+			quietButton(tr("Save key")).Style(s.FontSize(11)).OnClick(a.action(func() {
+				v := strings.TrimSpace(a.pluginSecretDraft[draftKey])
+				if v == "" {
+					a.notifyErr(tr("Enter a key first."))
+					return
+				}
+				a.runAsync(tr("Shared plugin key saved"), func() error {
+					updated, err := a.client.savePluginSecrets(pl.Type, map[string]string{field.Key: v})
+					if err != nil {
+						return err
+					}
+					a.post(func() {
+						delete(a.pluginSecretDraft, draftKey)
+						for i := range a.plugins {
+							if a.plugins[i].Type == pl.Type {
+								a.plugins[i].Secrets = updated
+							}
+						}
+					})
+					return nil
+				})
+			}))
+			if st.Set {
+				quietButton(tr("Clear")).Style(s.FontSize(11)).OnClick(a.action(func() {
+					a.runAsync(tr("Shared plugin key cleared"), func() error {
+						updated, err := a.client.savePluginSecrets(pl.Type, map[string]string{field.Key: ""})
+						if err != nil {
+							return err
+						}
+						a.post(func() {
+							for i := range a.plugins {
+								if a.plugins[i].Type == pl.Type {
+									a.plugins[i].Secrets = updated
+								}
+							}
+						})
+						return nil
+					})
+				}))
+			}
+		})
+	}
 }

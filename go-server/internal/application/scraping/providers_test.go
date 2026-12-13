@@ -3,6 +3,7 @@ package scraping
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -213,5 +214,98 @@ func TestXiaohongshuProviderFetchAndFilter(t *testing.T) {
 	}
 	if stored.OriginSource != "小红书 · 作者B" {
 		t.Fatalf("unexpected origin_source: %q", stored.OriginSource)
+	}
+}
+
+func TestXiaohongshuProviderEnrichesFullContentAndDedupsTokenURL(t *testing.T) {
+	db, _ := newBenchmarkDB(t)
+	s := newFastScraper(db)
+
+	xp := NewXiaohongshuProvider(s)
+	xp.detailPause = 0
+	token := "tok1"
+	detailCalls := 0
+	xp.fetchFn = func(_ context.Context, _ source.Source, _ XiaohongshuConfig) ([]xiaohongshu.Note, error) {
+		return []xiaohongshu.Note{
+			{
+				ID:         "n3",
+				Title:      "学习属性大爆发 | 附 Prompt",
+				Desc:       "",
+				Author:     "数字生命卡兹克",
+				AuthorID:   "62c98736000000001501e075",
+				LikedCount: "827",
+				URL:        "https://www.xiaohongshu.com/explore/n3?xsec_token=" + token,
+				Images:     []string{"https://img.example.com/cover.jpg"},
+			},
+		}, nil
+	}
+	xp.fetchNoteFn = func(_ context.Context, noteURL string, _ XiaohongshuConfig) (*xiaohongshu.Note, error) {
+		detailCalls++
+		if !strings.Contains(noteURL, "xsec_token=tok1") {
+			t.Fatalf("expected tokenized URL for detail fetch, got %q", noteURL)
+		}
+		return &xiaohongshu.Note{
+			ID:             "n3",
+			Title:          "学习属性大爆发 | 附 Prompt",
+			Desc:           "这是完整的正文内容，包含具体 Prompt 与思考过程。",
+			Author:         "数字生命卡兹克",
+			AuthorID:       "62c98736000000001501e075",
+			LikedCount:     "827",
+			CollectedCount: "520",
+			CommentCount:   "35",
+			Images:         []string{"https://img.example.com/1.jpg", "https://img.example.com/2.jpg"},
+			Comments: []xiaohongshu.Comment{
+				{
+					Author:    "读者甲",
+					LikeCount: "13",
+					Content:   "这些 prompt 怎么管理？",
+					SubComments: []xiaohongshu.Comment{
+						{Author: "数字生命卡兹克", Content: "放剪贴板收藏或 md 文档里。"},
+					},
+				},
+			},
+		}, nil
+	}
+	if err := s.RegisterProvider(xp); err != nil {
+		t.Fatalf("register stubbed xhs provider: %v", err)
+	}
+
+	src := source.Source{
+		ID:       "src-xhs-user",
+		Name:     "卡兹克小红书",
+		Type:     "xiaohongshu",
+		URL:      "https://www.xiaohongshu.com/user/profile/62c98736000000001501e075",
+		Config:   `{"mode":"user_notes"}`,
+		Category: "AI",
+		Enabled:  1,
+	}
+	insertTestSource(t, db, src)
+
+	added, _, err := s.RunSource(context.Background(), src, "manual")
+	if err != nil || added != 1 {
+		t.Fatalf("first run failed: added=%d err=%v", added, err)
+	}
+	if detailCalls != 1 {
+		t.Fatalf("expected 1 detail fetch, got %d", detailCalls)
+	}
+	stored, err := db.GetScrapedItemFullByURL("https://www.xiaohongshu.com/explore/n3")
+	if err != nil || stored == nil {
+		t.Fatalf("expected canonical URL item stored: %v", err)
+	}
+	if !strings.Contains(stored.Content, "这是完整的正文内容") || !strings.Contains(stored.Content, "https://img.example.com/2.jpg") || !strings.Contains(stored.Content, "### 热门评论") {
+		t.Fatalf("expected full body, images, and comments in stored content, got:\n%s", stored.Content)
+	}
+	if !strings.Contains(stored.Metadata, `"collected_count":"520"`) {
+		t.Fatalf("expected enriched collected_count in metadata, got: %s", stored.Metadata)
+	}
+
+	// Second run with rotated xsec_token must dedup and skip detail fetch.
+	token = "tok2"
+	added2, _, err := s.RunSource(context.Background(), src, "manual")
+	if err != nil || added2 != 0 {
+		t.Fatalf("second run should dedup: added=%d err=%v", added2, err)
+	}
+	if detailCalls != 1 {
+		t.Fatalf("expected no second detail fetch on existing item, got %d", detailCalls)
 	}
 }

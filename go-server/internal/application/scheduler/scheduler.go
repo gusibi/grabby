@@ -3,6 +3,7 @@ package scheduler
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 
 	appai "go-server/internal/application/ai"
 	"go-server/internal/application/scraping"
+	"go-server/internal/application/workspace"
 	"go-server/internal/config"
 	"go-server/internal/domain/source"
 	"go-server/internal/infrastructure/sqlite"
@@ -24,6 +26,11 @@ type Scheduler struct {
 	logger       *zap.Logger
 	entryMap     map[string]cron.EntryID
 	dailyManager *appai.AIDailyManager
+
+	flightMu    sync.Mutex
+	inFlight    map[string]bool
+	sem         chan struct{}
+	runSourceFn func(ctx context.Context, src source.Source, trigger string) (int, error)
 }
 
 func NewScheduler(db *sqlite.Database, scraper *scraping.Scraper, dailyManager *appai.AIDailyManager, logger *zap.Logger) *Scheduler {
@@ -35,6 +42,8 @@ func NewScheduler(db *sqlite.Database, scraper *scraping.Scraper, dailyManager *
 		logger:       logger,
 		entryMap:     make(map[string]cron.EntryID),
 		dailyManager: dailyManager,
+		inFlight:     make(map[string]bool),
+		sem:          make(chan struct{}, DefaultCatchupConcurrency),
 	}
 }
 
@@ -126,7 +135,11 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		}
 	}
 
+	if _, err = s.cron.AddFunc("* * * * *", func() { s.runWorkspaces(time.Now()) }); err != nil {
+		return err
+	}
 	s.cron.Start()
+	go s.runWorkspaces(time.Now())
 	s.logger.Info("Scheduler started successfully")
 	return nil
 }
@@ -172,7 +185,7 @@ func (s *Scheduler) scheduleSource(src source.Source) {
 		if err != nil || latest == nil || latest.Enabled != 1 {
 			return
 		}
-		_, _ = s.scraper.ScrapeSourceWithTrigger(ctx, *latest, "scheduled")
+		_, _, _ = s.executeSource(ctx, *latest, "scheduled")
 	})
 
 	if err != nil {
@@ -196,4 +209,40 @@ func splitTime(hhmm string) [2]int {
 		fmt.Sscanf(hhmm[3:5], "%d", &min)
 	}
 	return [2]int{hour, min}
+}
+
+// Read settings on each tick so edits and archives need no service restart.
+func (s *Scheduler) runWorkspaces(now time.Time) {
+	list, err := s.db.Workspaces()
+	if err != nil {
+		s.logger.Warn("Workspace schedule lookup failed", zap.Error(err))
+		return
+	}
+	for _, w := range list {
+		if w.Archived || w.DailyAt == "" || w.DailyAt > now.Format("15:04") {
+			continue
+		}
+		if done, err := s.db.WorkspaceScheduled(w.ID, now.Format("2006-01-02")); err != nil || done {
+			continue
+		}
+		// Catch up any missed/due sources for this workspace before freezing
+		// today's scheduled snapshot so wake-from-sleep never locks stale data.
+		catchupCtx, cancel := context.WithTimeout(context.Background(), DefaultCatchupTimeout)
+		summary := s.CatchUpWorkspace(catchupCtx, w.ID, now)
+		cancel()
+
+		completeness := "complete"
+		var missingParts []string
+		if len(summary.FailedSources) > 0 {
+			completeness = "partial"
+			missingParts = append(missingParts, "采集失败: "+strings.Join(summary.FailedSources, ", "))
+		}
+		if summary.TimedOut {
+			completeness = "partial"
+			missingParts = append(missingParts, "部分数据源补跑超时")
+		}
+		if _, err := workspace.RunWithStatus(s.db, w.ID, "scheduled", now, completeness, strings.Join(missingParts, " · ")); err != nil {
+			s.logger.Warn("Workspace refresh failed", zap.Int64("workspace", w.ID), zap.Error(err))
+		}
+	}
 }

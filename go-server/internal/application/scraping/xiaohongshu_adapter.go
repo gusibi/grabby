@@ -15,31 +15,47 @@ import (
 )
 
 const (
-	defaultXHSLimit        = 20
-	defaultXHSScrollRounds = 4
-	defaultXHSFetchTimeout = 120 * time.Second
+	defaultXHSLimit             = 20
+	defaultXHSScrollRounds      = 4
+	defaultXHSFetchTimeout      = 300 * time.Second
+	defaultXHSNoteDetailTimeout = 25 * time.Second
+	defaultXHSDetailPause       = 800 * time.Millisecond
 )
 
 // XiaohongshuConfig controls a Xiaohongshu subscription source (stored in source.Config JSON).
 type XiaohongshuConfig struct {
-	Mode         string `json:"mode,omitempty"`          // "search" (default) or "user_notes"
-	Query        string `json:"query,omitempty"`         // search keyword when mode == "search"
-	Browser      string `json:"browser,omitempty"`       // optional target browser name
-	Limit        int    `json:"limit,omitempty"`         // default 20
-	ScrollRounds int    `json:"scroll_rounds,omitempty"` // default 4
-	MinLikes     int    `json:"min_likes,omitempty"`     // minimum likes required to store
+	Mode             string `json:"mode,omitempty"`               // "search" (default) or "user_notes"
+	Query            string `json:"query,omitempty"`              // search keyword when mode == "search"
+	Browser          string `json:"browser,omitempty"`            // optional target browser name
+	Limit            int    `json:"limit,omitempty"`              // default 20
+	ScrollRounds     int    `json:"scroll_rounds,omitempty"`      // default 4
+	MinLikes         int    `json:"min_likes,omitempty"`          // minimum likes required to store
+	FetchFullContent *bool  `json:"fetch_full_content,omitempty"` // default true: open each new note for full body, images & comments
+}
+
+func (c XiaohongshuConfig) shouldFetchFullContent() bool {
+	if c.FetchFullContent == nil {
+		return true
+	}
+	return *c.FetchFullContent
 }
 
 // XiaohongshuProvider fetches Xiaohongshu search results or user notes via the
 // connected browser extension and stores them as unified ScrapedItems.
 type XiaohongshuProvider struct {
-	scraper *Scraper
-	fetchFn func(ctx context.Context, src source.Source, cfg XiaohongshuConfig) ([]xiaohongshu.Note, error)
+	scraper     *Scraper
+	fetchFn     func(ctx context.Context, src source.Source, cfg XiaohongshuConfig) ([]xiaohongshu.Note, error)
+	fetchNoteFn func(ctx context.Context, noteURL string, cfg XiaohongshuConfig) (*xiaohongshu.Note, error)
+	detailPause time.Duration
 }
 
 func NewXiaohongshuProvider(s *Scraper) *XiaohongshuProvider {
-	p := &XiaohongshuProvider{scraper: s}
+	p := &XiaohongshuProvider{
+		scraper:     s,
+		detailPause: defaultXHSDetailPause,
+	}
 	p.fetchFn = p.fetchFromBrowser
+	p.fetchNoteFn = p.fetchNoteFromBrowser
 	return p
 }
 
@@ -100,6 +116,14 @@ func (p *XiaohongshuProvider) Descriptor() ingestion.ProviderDescriptor {
 				Placeholder: "Optional target browser",
 				Advanced:    true,
 			},
+			{
+				Key:      "fetch_full_content",
+				Label:    "Fetch full note content",
+				Type:     ingestion.FieldBool,
+				Default:  true,
+				HelpText: "Open each new note in the browser to capture full text, all images, saves, and top comments.",
+				Advanced: true,
+			},
 		},
 	}
 }
@@ -137,18 +161,23 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 	reports := make([]ingestion.ItemReport, 0, len(notes))
 	seen := make(map[string]struct{}, len(notes))
 
+	detailFetches := 0
 	for _, n := range notes {
-		noteURL := strings.TrimSpace(n.URL)
-		if noteURL == "" && n.ID != "" {
-			noteURL = "https://www.xiaohongshu.com/explore/" + n.ID
+		rawURL := strings.TrimSpace(n.URL)
+		canonicalURL := rawURL
+		if strings.TrimSpace(n.ID) != "" {
+			canonicalURL = "https://www.xiaohongshu.com/explore/" + strings.TrimSpace(n.ID)
 		}
-		if noteURL == "" {
+		if rawURL == "" {
+			rawURL = canonicalURL
+		}
+		if canonicalURL == "" {
 			continue
 		}
-		if _, dup := seen[noteURL]; dup {
+		if _, dup := seen[canonicalURL]; dup {
 			continue
 		}
-		seen[noteURL] = struct{}{}
+		seen[canonicalURL] = struct{}{}
 
 		title := strings.TrimSpace(n.Title)
 		if title == "" {
@@ -158,14 +187,14 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			}
 		}
 		if title == "" {
-			title = noteURL
+			title = canonicalURL
 		}
 
 		likes := parseChineseCount(n.LikedCount)
 		if cfg.MinLikes > 0 && likes < cfg.MinLikes {
 			reports = append(reports, ingestion.ItemReport{
 				Title:    title,
-				URL:      noteURL,
+				URL:      canonicalURL,
 				Category: category,
 				Status:   "skipped",
 				Reason:   fmt.Sprintf("likes %d < min_likes %d", likes, cfg.MinLikes),
@@ -174,11 +203,20 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 		}
 
 		if p.scraper != nil && p.scraper.db != nil {
-			if existing, err := p.scraper.db.GetScrapedItemFullByURL(noteURL); err == nil && existing != nil {
+			existing, err := p.scraper.db.GetScrapedItemFullByURL(canonicalURL)
+			if (err != nil || existing == nil) && rawURL != canonicalURL {
+				existing, err = p.scraper.db.GetScrapedItemFullByURL(rawURL)
+			}
+			if err == nil && existing != nil {
+				_ = p.scraper.db.PatchItemCounters(existing.ID, map[string]any{
+					"liked_count":     n.LikedCount,
+					"collected_count": n.CollectedCount,
+					"comment_count":   n.CommentCount,
+				})
 				reports = append(reports, ingestion.ItemReport{
 					ItemID:   existing.ID,
 					Title:    title,
-					URL:      noteURL,
+					URL:      canonicalURL,
 					Category: category,
 					Status:   "kept_existing",
 					Reason:   "条目已存在，跳过重复分析",
@@ -187,21 +225,30 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			}
 		}
 
-		body := strings.TrimSpace(n.Desc)
-		if body == "" {
-			body = title
-		}
-		if len(n.Images) > 0 {
-			var sb strings.Builder
-			sb.WriteString(body)
-			sb.WriteString("\n\n")
-			for _, img := range n.Images {
-				if strings.TrimSpace(img) != "" {
-					sb.WriteString(fmt.Sprintf("![](%s)\n", strings.TrimSpace(img)))
+		// List cards (user_notes / search) do not include full desc, all images, saves, or comments.
+		// Enrich each new note via FetchNote using the tokenized URL before storing.
+		if strings.TrimSpace(n.Desc) == "" && cfg.shouldFetchFullContent() && p.fetchNoteFn != nil && fetchCtx.Err() == nil {
+			if detailFetches > 0 && p.detailPause > 0 {
+				select {
+				case <-time.After(p.detailPause):
+				case <-fetchCtx.Done():
 				}
 			}
-			body = sb.String()
+			if fetchCtx.Err() == nil {
+				detailCtx, detailCancel := context.WithTimeout(fetchCtx, defaultXHSNoteDetailTimeout)
+				detail, err := p.fetchNoteFn(detailCtx, rawURL, cfg)
+				detailCancel()
+				detailFetches++
+				if err == nil && detail != nil {
+					mergeXiaohongshuNote(&n, detail)
+					if t := strings.TrimSpace(n.Title); t != "" {
+						title = t
+					}
+				}
+			}
 		}
+
+		body := buildXiaohongshuMarkdown(n, title)
 		summary := strings.TrimSpace(n.Desc)
 		if summary == "" {
 			summary = title
@@ -219,9 +266,13 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			"liked_count":     n.LikedCount,
 			"collected_count": n.CollectedCount,
 			"comment_count":   n.CommentCount,
+			"share_count":     n.ShareCount,
 		}
 		if len(n.Images) > 0 {
 			metaMap["images"] = n.Images
+		}
+		if len(n.Comments) > 0 {
+			metaMap["comments_captured"] = len(n.Comments)
 		}
 		metaBytes, _ := json.Marshal(metaMap)
 
@@ -235,7 +286,7 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			SourceID:       src.ID,
 			OriginSource:   origin,
 			Title:          title,
-			URL:            noteURL,
+			URL:            canonicalURL,
 			Summary:        summary,
 			Content:        body,
 			Category:       category,
@@ -245,14 +296,14 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 		})
 		reports = append(reports, ingestion.ItemReport{
 			Title:    title,
-			URL:      noteURL,
+			URL:      canonicalURL,
 			Category: category,
 			Status:   "stored",
 			Texts: []source.FetchTextResult{{
 				Kind:   "content",
 				Status: "stored",
 				Source: "xiaohongshu",
-				URL:    noteURL,
+				URL:    canonicalURL,
 				Chars:  len([]rune(body)),
 			}},
 		})
@@ -297,6 +348,105 @@ func (p *XiaohongshuProvider) fetchFromBrowser(ctx context.Context, src source.S
 		return nil, fmt.Errorf("xiaohongshu search requires query in config")
 	}
 	return xiaohongshu.Search(ctx, p.scraper.wsManager, p.scraper.logger, query, opts)
+}
+
+func (p *XiaohongshuProvider) fetchNoteFromBrowser(ctx context.Context, noteURL string, cfg XiaohongshuConfig) (*xiaohongshu.Note, error) {
+	if p.scraper == nil || p.scraper.wsManager == nil {
+		return nil, fmt.Errorf("browser connection not available")
+	}
+	return xiaohongshu.FetchNote(ctx, p.scraper.wsManager, p.scraper.logger, noteURL, xiaohongshu.Options{
+		Browser: cfg.Browser,
+	})
+}
+
+func mergeXiaohongshuNote(dst *xiaohongshu.Note, detail *xiaohongshu.Note) {
+	if detail == nil {
+		return
+	}
+	if s := strings.TrimSpace(detail.Title); s != "" {
+		dst.Title = s
+	}
+	if s := strings.TrimSpace(detail.Desc); s != "" {
+		dst.Desc = s
+	}
+	if s := strings.TrimSpace(detail.Type); s != "" {
+		dst.Type = s
+	}
+	if s := strings.TrimSpace(detail.Author); s != "" {
+		dst.Author = s
+	}
+	if s := strings.TrimSpace(detail.AuthorID); s != "" {
+		dst.AuthorID = s
+	}
+	if s := strings.TrimSpace(detail.LikedCount); s != "" {
+		dst.LikedCount = s
+	}
+	if s := strings.TrimSpace(detail.CollectedCount); s != "" {
+		dst.CollectedCount = s
+	}
+	if s := strings.TrimSpace(detail.CommentCount); s != "" {
+		dst.CommentCount = s
+	}
+	if s := strings.TrimSpace(detail.ShareCount); s != "" {
+		dst.ShareCount = s
+	}
+	if len(detail.Images) > 0 {
+		dst.Images = detail.Images
+	}
+	if len(detail.Comments) > 0 {
+		dst.Comments = detail.Comments
+	}
+}
+
+func buildXiaohongshuMarkdown(n xiaohongshu.Note, title string) string {
+	var sb strings.Builder
+	body := strings.TrimSpace(n.Desc)
+	if body == "" {
+		body = title
+	}
+	sb.WriteString(body)
+	if len(n.Images) > 0 {
+		sb.WriteString("\n\n")
+		for _, img := range n.Images {
+			if u := strings.TrimSpace(img); u != "" {
+				sb.WriteString(fmt.Sprintf("![](%s)\n", u))
+			}
+		}
+	}
+	if len(n.Comments) > 0 {
+		sb.WriteString("\n### 热门评论\n\n")
+		limit := min(len(n.Comments), 10)
+		for _, c := range n.Comments[:limit] {
+			text := strings.TrimSpace(c.Content)
+			if text == "" {
+				continue
+			}
+			author := strings.TrimSpace(c.Author)
+			if author == "" {
+				author = "用户"
+			}
+			if likes := strings.TrimSpace(c.LikeCount); likes != "" && likes != "0" {
+				sb.WriteString(fmt.Sprintf("- **%s**（%s 赞）：%s\n", author, likes, text))
+			} else {
+				sb.WriteString(fmt.Sprintf("- **%s**：%s\n", author, text))
+			}
+			for j, sub := range c.SubComments {
+				if j >= 2 {
+					break
+				}
+				subText := strings.TrimSpace(sub.Content)
+				if subText == "" {
+					continue
+				}
+				subAuthor := strings.TrimSpace(sub.Author)
+				if subAuthor == "" {
+					subAuthor = "回复"
+				}
+				sb.WriteString(fmt.Sprintf("  - **%s**：%s\n", subAuthor, subText))
+			}
+		}
+	}
+	return sb.String()
 }
 
 func parseXiaohongshuConfig(raw string) XiaohongshuConfig {

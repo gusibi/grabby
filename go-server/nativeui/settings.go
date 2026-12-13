@@ -612,7 +612,7 @@ func (a *App) wipeAllData() {
 	if a.dataBusy {
 		return
 	}
-	a.ask(tr("Delete all content"), tr("This deletes every captured item, capture log, AI analysis and digest. Sources and AI settings are kept. It cannot be undone — export your data first if you want a copy."), tr("Delete"), func() error {
+	a.ask(tr("Delete all content"), tr("This deletes every captured item, capture log, AI analysis, digest and workspace draft. Sources and AI settings are kept. It cannot be undone — export your data first if you want a copy."), tr("Delete"), func() error {
 		a.post(func() { a.dataBusy = true })
 		defer a.post(func() { a.dataBusy = false })
 		if err := a.client.wipeData(); err != nil {
@@ -620,6 +620,7 @@ func (a *App) wipeAllData() {
 		}
 		a.post(func() {
 			a.items = nil
+			a.desk = workspaceState{seq: a.desk.seq + 1}
 			a.viewItems = map[string][]Item{}
 			a.viewCursors = map[string]string{}
 			a.loadedView = ""
