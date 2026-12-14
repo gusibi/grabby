@@ -8,7 +8,7 @@ import (
 
 // Only store public counters. A repeated fetch may update them even if the
 // article text didn't change. Opening a workspace never creates observations.
-func (d *Database) migrateObservations() error {
+func (d *Database) migrateObservations(version int) error {
 	tx, err := d.db.Begin()
 	if err != nil {
 		return err
@@ -25,10 +25,12 @@ func (d *Database) migrateObservations() error {
 		if event != "INSERT" {
 			name = "observe_update"
 		}
-		_, err = tx.Exec(`CREATE TRIGGER IF NOT EXISTS ` + name + ` AFTER ` + event + ` ON scraped_items
- WHEN CASE WHEN json_valid(NEW.metadata) THEN coalesce(NEW.metadata->>'view_count',NEW.metadata->>'collected_count',NEW.metadata->>'score',NEW.metadata->>'liked_count',NEW.metadata->>'favorite_count',NEW.metadata->>'like_count',NEW.metadata->>'comment_count',NEW.metadata->>'reply_count',NEW.metadata->>'num_comments') IS NOT NULL ELSE 0 END
+		_, err = tx.Exec(`DROP TRIGGER IF EXISTS ` + name + `; CREATE TRIGGER ` + name + ` AFTER ` + event + ` ON scraped_items
+ WHEN CASE WHEN json_valid(NEW.metadata) THEN coalesce(NEW.metadata->>'share_count',NEW.metadata->>'retweet_count',NEW.metadata->>'quote_count',NEW.metadata->>'bookmark_count',NEW.metadata->>'view_count',NEW.metadata->>'collected_count',NEW.metadata->>'score',NEW.metadata->>'liked_count',NEW.metadata->>'favorite_count',NEW.metadata->>'like_count',NEW.metadata->>'comment_count',NEW.metadata->>'reply_count',NEW.metadata->>'num_comments') IS NOT NULL ELSE 0 END
  BEGIN
  INSERT INTO item_observations VALUES(NEW.id,unixepoch(),json_object(
+ 'share_count',NEW.metadata->>'share_count','retweet_count',NEW.metadata->>'retweet_count',
+ 'quote_count',NEW.metadata->>'quote_count','bookmark_count',NEW.metadata->>'bookmark_count',
  'view_count',NEW.metadata->>'view_count','score',NEW.metadata->>'score','collected_count',NEW.metadata->>'collected_count',
  'liked_count',NEW.metadata->>'liked_count','favorite_count',NEW.metadata->>'favorite_count','like_count',NEW.metadata->>'like_count',
  'reply_count',NEW.metadata->>'reply_count','comment_count',NEW.metadata->>'comment_count','num_comments',NEW.metadata->>'num_comments'))
@@ -39,7 +41,11 @@ func (d *Database) migrateObservations() error {
 			return err
 		}
 	}
-	if _, err = tx.Exec("PRAGMA user_version=15"); err != nil {
+	pragma := "PRAGMA user_version=15"
+	if version == 19 {
+		pragma = "PRAGMA user_version=19"
+	}
+	if _, err = tx.Exec(pragma); err != nil {
 		return err
 	}
 	return tx.Commit()

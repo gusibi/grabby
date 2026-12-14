@@ -215,3 +215,39 @@ func TestApplyWithoutSectionsFails(t *testing.T) {
 		t.Fatalf("expected a section-selection error, got %v", err)
 	}
 }
+
+func TestBuildSourcesRoundTripSupportsPluginAndEmptyURL(t *testing.T) {
+	sources := []source.Source{
+		{ID: "monid-ai", Name: "Monid", Type: "monid", URL: "", Schedule: "0 */2 * * *", Enabled: 1, DefaultCategory: "auto", Config: `{"mode":"reddit"}`, Category: "AI"},
+		{ID: "rss", Name: "RSS", Type: "rss", URL: "https://example.com/feed", Schedule: "0 * * * *", Enabled: 0, DefaultCategory: "article", Config: "{}", Category: "News"},
+	}
+	plugins := []PluginConfig{{
+		Type: "monid", FileName: "monid.js", Enabled: true, Code: "export const manifest = { type: 'monid' }",
+	}}
+	raw, err := Encode(BuildSources(sources, plugins))
+	if err != nil {
+		t.Fatalf("Encode: %v", err)
+	}
+	doc, err := Parse(raw)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if doc.AI != nil {
+		t.Fatalf("sources-only export must not carry AI settings: %+v", doc.AI)
+	}
+	if len(doc.Sources) != 2 || len(doc.Plugins) != 1 {
+		t.Fatalf("unexpected document: %+v", doc)
+	}
+	if doc.Sources[0].ID != "monid-ai" || doc.Sources[0].URL != "" || doc.Sources[0].Config != `{"mode":"reddit"}` {
+		t.Fatalf("plugin source not preserved: %+v", doc.Sources[0])
+	}
+	if doc.Plugins[0].Type != "monid" || doc.Plugins[0].Code == "" || !doc.Plugins[0].Enabled {
+		t.Fatalf("plugin config not preserved: %+v", doc.Plugins[0])
+	}
+}
+
+func TestParseRejectsIncompletePlugin(t *testing.T) {
+	if _, err := Parse([]byte(`{"version":1,"sources":[{"id":"x","url":"https://example.com"}],"plugins":[{"type":"demo","code":""}]}`)); err == nil {
+		t.Fatal("expected plugin without code to be rejected")
+	}
+}

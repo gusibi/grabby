@@ -21,6 +21,14 @@ type Evidence struct {
 	Title, URL, Source string
 }
 
+// TopicKey is the AI-assigned identity of one item's topic.
+// Key is the exact clustering key; ParentKey is a broader product/subject
+// roll-up used only for display and navigation, never for merging.
+type TopicKey struct {
+	Key       string `json:"key"`
+	ParentKey string `json:"parent_key,omitempty"`
+}
+
 type Pitch struct {
 	Title, Reason, Format, Hook string
 	Angles                      []string
@@ -92,6 +100,7 @@ type TopicSample struct {
 	Growth                        []Growth
 	Momentum                      int
 	Engagement                    int
+	Velocity                      int
 	Boost                         int
 	IDs                           []int64
 	Sources                       int

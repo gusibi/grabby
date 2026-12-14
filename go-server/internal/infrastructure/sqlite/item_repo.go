@@ -201,7 +201,7 @@ func (d *Database) InsertScrapedItem(item ScrapedItem) (int64, error) {
 		var incoming map[string]any
 		if json.Unmarshal([]byte(metadata), &incoming) == nil {
 			patch := map[string]any{}
-			for _, k := range []string{"view_count", "collected_count", "score", "liked_count", "favorite_count", "like_count", "reply_count", "comment_count", "num_comments"} {
+			for _, k := range []string{"view_count", "share_count", "retweet_count", "quote_count", "bookmark_count", "collected_count", "score", "liked_count", "favorite_count", "like_count", "reply_count", "comment_count", "num_comments"} {
 				switch v := incoming[k].(type) {
 				case float64:
 					patch[k] = v
@@ -232,7 +232,7 @@ func (d *Database) PatchItemCounters(itemID int64, counters map[string]any) erro
 		return nil
 	}
 	patch := map[string]any{}
-	for _, k := range []string{"view_count", "collected_count", "score", "liked_count", "favorite_count", "like_count", "reply_count", "comment_count", "num_comments"} {
+	for _, k := range []string{"view_count", "share_count", "retweet_count", "quote_count", "bookmark_count", "collected_count", "score", "liked_count", "favorite_count", "like_count", "reply_count", "comment_count", "num_comments"} {
 		v, ok := counters[k]
 		if !ok || v == nil {
 			continue
@@ -252,7 +252,7 @@ func (d *Database) PatchItemCounters(itemID int64, counters map[string]any) erro
 			}
 		case string:
 			s := strings.TrimSpace(n)
-			if len(s) > 0 && len(s) < 32 && s != "0" {
+			if len(s) > 0 && len(s) < 32 {
 				patch[k] = s
 			}
 		}
@@ -268,6 +268,24 @@ func (d *Database) PatchItemCounters(itemID int64, counters map[string]any) erro
 		"UPDATE scraped_items SET metadata=json_patch(CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,?) WHERE id=?",
 		string(raw), itemID,
 	)
+	return err
+}
+
+// PatchItemPublishedAt stores a verified publication time without touching user
+// state, and records it in metadata so later runs know the timestamp was checked.
+func (d *Database) PatchItemPublishedAt(itemID int64, publishedAt time.Time) error {
+	if itemID <= 0 || publishedAt.IsZero() {
+		return nil
+	}
+	_, err := d.db.Exec(`
+		UPDATE scraped_items
+		SET published_at = ?,
+		    metadata = json_patch(
+			    CASE WHEN json_valid(metadata) THEN metadata ELSE '{}' END,
+			    json_object('publish_time', ?)
+		    )
+		WHERE id = ?
+	`, utcTimestampArg(&publishedAt), publishedAt.UnixMilli(), itemID)
 	return err
 }
 
@@ -308,6 +326,198 @@ func (d *Database) UpsertScrapedItem(item ScrapedItem) (int64, bool, error) {
 		}
 	}
 	return existingID, false, nil
+}
+
+// UpsertProviderItem applies explicit provider write semantics for plugin and
+// adapter items. Unlike UpsertScrapedItem, a non-empty title/summary/content/
+// category/origin in the incoming item always replaces the existing value (even
+// when shorter), and metadata is merged key by key so refreshed counters and
+// partial updates accumulate. Metadata keys set to null are removed; empty
+// string metadata values are ignored so a partial payload cannot wipe fields.
+// User state (read, starred, tags) is never touched.
+//
+// When allowCreate is false (action "update") a missing URL is not inserted;
+// the method returns (0, false, false, nil).
+func (d *Database) UpsertProviderItem(item ScrapedItem, allowCreate bool) (id int64, created bool, updated bool, err error) {
+	if strings.TrimSpace(item.URL) == "" {
+		return 0, false, false, fmt.Errorf("item url is required")
+	}
+
+	var existingID int64
+	var existingOrigin, existingTitle, existingSummary, existingContent, existingCategory, existingMeta string
+	var existingPub sql.NullTime
+	query := func() error {
+		return d.db.QueryRow(`
+			SELECT id, COALESCE(origin_source, ''), title, COALESCE(summary, ''), COALESCE(content, ''),
+			       COALESCE(category, ''), published_at, COALESCE(metadata, '{}')
+			FROM scraped_items WHERE url = ?
+		`, item.URL).Scan(&existingID, &existingOrigin, &existingTitle, &existingSummary, &existingContent,
+			&existingCategory, &existingPub, &existingMeta)
+	}
+	err = query()
+	if err == sql.ErrNoRows {
+		if !allowCreate {
+			return 0, false, false, nil
+		}
+		if strings.TrimSpace(item.Title) == "" {
+			return 0, false, false, fmt.Errorf("item title is required to create %s", item.URL)
+		}
+		insertID, insertErr := d.InsertScrapedItem(item)
+		if insertErr != nil {
+			return 0, false, false, insertErr
+		}
+		if insertID > 0 {
+			return insertID, true, false, nil
+		}
+		// A concurrent writer inserted the same URL first; fall through and update it.
+		if err = query(); err != nil {
+			return 0, false, false, err
+		}
+	} else if err != nil {
+		return 0, false, false, err
+	}
+
+	newOrigin := existingOrigin
+	if s := strings.TrimSpace(item.OriginSource); s != "" {
+		newOrigin = item.OriginSource
+	}
+	newTitle := existingTitle
+	if s := strings.TrimSpace(item.Title); s != "" {
+		newTitle = item.Title
+	}
+	newSummary := existingSummary
+	if s := strings.TrimSpace(item.Summary); s != "" {
+		newSummary = item.Summary
+	}
+	newContent := existingContent
+	if s := strings.TrimSpace(item.Content); s != "" {
+		newContent = item.Content
+	}
+	newCategory := existingCategory
+	if s := strings.TrimSpace(item.Category); s != "" {
+		newCategory = item.Category
+	}
+	newPub := existingPub
+	if item.PublishedAt != nil && !item.PublishedAt.IsZero() {
+		if !existingPub.Valid || !existingPub.Time.Equal(*item.PublishedAt) {
+			newPub = sql.NullTime{Time: *item.PublishedAt, Valid: true}
+		}
+	}
+	newMeta, metaChanged := mergeItemMetadata(existingMeta, item.Metadata)
+	metaChanged = metaChanged || (newMeta != existingMeta && !sameJSON(newMeta, existingMeta))
+
+	changed := newOrigin != existingOrigin || newTitle != existingTitle ||
+		newSummary != existingSummary || newContent != existingContent ||
+		newCategory != existingCategory || newPub != existingPub || metaChanged
+	if !changed {
+		return existingID, false, false, nil
+	}
+
+	if newMeta == "" {
+		newMeta = "{}"
+	}
+	_, err = d.db.Exec(`
+		UPDATE scraped_items
+		SET origin_source = ?, title = ?, summary = ?, content = ?, category = ?,
+		    published_at = ?, metadata = ?
+		WHERE id = ?
+	`, newOrigin, newTitle, newSummary, newContent, newCategory, utcTimestampArg(timeArg(newPub)), newMeta, existingID)
+	if err != nil {
+		return existingID, false, false, err
+	}
+	return existingID, false, true, nil
+}
+
+func timeArg(v sql.NullTime) *time.Time {
+	if !v.Valid {
+		return nil
+	}
+	t := v.Time
+	return &t
+}
+
+func sameJSON(a, b string) bool {
+	var av, bv any
+	if json.Unmarshal([]byte(a), &av) != nil || json.Unmarshal([]byte(b), &bv) != nil {
+		return strings.TrimSpace(a) == strings.TrimSpace(b)
+	}
+	ab, _ := json.Marshal(av)
+	bb, _ := json.Marshal(bv)
+	return string(ab) == string(bb)
+}
+
+func mergeItemMetadata(existingRaw, incomingRaw string) (string, bool) {
+	if strings.TrimSpace(incomingRaw) == "" {
+		return existingRaw, false
+	}
+	incoming := map[string]any{}
+	if err := json.Unmarshal([]byte(incomingRaw), &incoming); err != nil || len(incoming) == 0 {
+		return existingRaw, false
+	}
+	existing := map[string]any{}
+	if strings.TrimSpace(existingRaw) != "" {
+		_ = json.Unmarshal([]byte(existingRaw), &existing)
+	}
+	if existing == nil {
+		existing = map[string]any{}
+	}
+	before, _ := json.Marshal(existing)
+	for k, v := range incoming {
+		if v == nil {
+			delete(existing, k)
+			continue
+		}
+		if s, ok := v.(string); ok && strings.TrimSpace(s) == "" {
+			continue
+		}
+		existing[k] = v
+	}
+	after, _ := json.Marshal(existing)
+	if string(before) == string(after) {
+		return existingRaw, false
+	}
+	return string(after), true
+}
+
+// DeleteScrapedItemByURLForSource removes an item owned by a source (URL is
+// unique). Associated observations and AI analyses are removed with it, while
+// fetch log rows keep their historical reports. Returns the deleted item id.
+func (d *Database) DeleteScrapedItemByURLForSource(sourceID, itemURL string) (int64, bool, error) {
+	itemURL = strings.TrimSpace(itemURL)
+	if itemURL == "" {
+		return 0, false, nil
+	}
+	tx, err := d.db.Begin()
+	if err != nil {
+		return 0, false, err
+	}
+	defer tx.Rollback()
+
+	var id int64
+	if strings.TrimSpace(sourceID) == "" {
+		err = tx.QueryRow("SELECT id FROM scraped_items WHERE url = ?", itemURL).Scan(&id)
+	} else {
+		err = tx.QueryRow("SELECT id FROM scraped_items WHERE url = ? AND source_id = ?", itemURL, sourceID).Scan(&id)
+	}
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if _, err = tx.Exec("DELETE FROM item_observations WHERE item_id = ?", id); err != nil {
+		return 0, false, err
+	}
+	if _, err = tx.Exec("DELETE FROM ai_analyses WHERE item_id = ?", id); err != nil {
+		return 0, false, err
+	}
+	if _, err = tx.Exec("DELETE FROM scraped_items WHERE id = ?", id); err != nil {
+		return 0, false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
 }
 
 // UpdateSourceItemMedia upgrades an existing item with audio metadata captured
@@ -808,6 +1018,52 @@ func (d *Database) GetScrapedItemFullByURL(url string) (*ScrapedItem, error) {
 		it.PublishedAt = &pubAt.Time
 	}
 	return &it, nil
+}
+
+// FindScrapedItemByURLPrefix finds an existing item whose URL equals prefix or
+// starts with prefix + "?" (e.g. Xiaohongshu notes whose stored URL carries
+// rotating xsec_token query parameters).
+func (d *Database) FindScrapedItemByURLPrefix(prefix string) (*ScrapedItem, error) {
+	prefix = strings.TrimSpace(prefix)
+	if prefix == "" {
+		return nil, nil
+	}
+	var it ScrapedItem
+	var pubAt sql.NullTime
+	err := d.db.QueryRow(`
+		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category,
+		       COALESCE(s.category, ''), i.published_at, i.fetched_at, i.read_status, i.starred, i.tags,
+		       COALESCE(i.metadata, '{}')
+		FROM scraped_items i
+		LEFT JOIN sources s ON i.source_id = s.id
+		WHERE i.url = ? OR i.url LIKE ? || '?%'
+		ORDER BY i.id DESC
+		LIMIT 1
+	`, prefix, prefix).Scan(
+		&it.ID, &it.SourceID, &it.OriginSource, &it.Title, &it.URL, &it.Summary, &it.Content, &it.Category,
+		&it.SourceCategory, &pubAt, &it.FetchedAt, &it.ReadStatus, &it.Starred, &it.Tags, &it.Metadata,
+	)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if pubAt.Valid {
+		it.PublishedAt = &pubAt.Time
+	}
+	return &it, nil
+}
+
+// UpdateScrapedItemURL updates an existing item's URL (for example to refresh
+// a Xiaohongshu note's xsec_token query parameter so the link stays openable).
+func (d *Database) UpdateScrapedItemURL(id int64, newURL string) error {
+	newURL = strings.TrimSpace(newURL)
+	if id <= 0 || newURL == "" {
+		return nil
+	}
+	_, err := d.db.Exec(`UPDATE OR IGNORE scraped_items SET url = ? WHERE id = ?`, newURL, id)
+	return err
 }
 
 // FindScrapedItemByVideoID resolves a YouTube video by identity, not just by

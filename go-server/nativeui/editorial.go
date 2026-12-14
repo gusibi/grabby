@@ -133,6 +133,12 @@ func metricText(m curation.Metrics) string {
 	if m.Saves > 0 {
 		parts = append(parts, tr("%s saves", formatCount(m.Saves)))
 	}
+	if m.Shares > 0 {
+		parts = append(parts, tr("%s shares", formatCount(m.Shares)))
+	}
+	if m.Quotes > 0 {
+		parts = append(parts, tr("%s quotes", formatCount(m.Quotes)))
+	}
 	if m.Score != 0 {
 		parts = append(parts, tr("Score %d", m.Score))
 	}
@@ -191,6 +197,9 @@ func (d *workspaceState) why(t deskTopic) string {
 	}
 	if t.engagement > 0 {
 		parts = append(parts, tr("Heat +%d", t.engagement))
+	}
+	if t.velocity > 0 {
+		parts = append(parts, tr("Spread +%d", t.velocity))
 	}
 	if t.momentum > 0 {
 		parts = append(parts, tr("Growth +%d", t.momentum))

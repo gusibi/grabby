@@ -47,7 +47,7 @@ func (d *workspaceState) currentStage() string {
 		return "create"
 	case "published":
 		return "review"
-	case "sources", "config", "ops", "runs":
+	case "sources", "config", "ops", "runs", "audit":
 		return "setup"
 	default:
 		return "discover"
@@ -267,6 +267,7 @@ func (a *App) deskPageControls(narrow bool) {
 			}))
 			if !d.active.Archived {
 				pill(tr("Operations & logs"), tab == "ops").OnClick(a.action(func() { d.navigate("ops") }))
+				pill(tr("Selection audit"), tab == "audit").OnClick(a.action(a.openSelectionAudit))
 			}
 		})
 	}

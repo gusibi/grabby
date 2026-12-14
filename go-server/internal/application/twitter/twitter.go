@@ -24,23 +24,24 @@ import (
 
 // Tweet is a structured tweet extracted from a GraphQL response.
 type Tweet struct {
-	ID            string   `json:"id"`
-	Text          string   `json:"text"`
-	Author        string   `json:"author"`      // @screen_name
-	AuthorName    string   `json:"author_name"` // display name
-	CreatedAt     string   `json:"created_at"`
-	FavoriteCount int      `json:"favorite_count"`
-	RetweetCount  int      `json:"retweet_count"`
-	ReplyCount    int      `json:"reply_count"`
-	QuoteCount    int      `json:"quote_count"`
-	ViewCount     int      `json:"view_count,omitempty"`
-	URL           string   `json:"url"`
-	Media         []string `json:"media,omitempty"`
-	Links         []string `json:"links,omitempty"`
-	IsArticle     bool     `json:"is_article,omitempty"`
-	ArticleTitle  string   `json:"article_title,omitempty"`
-	ArticleText   string   `json:"article_text,omitempty"`
-	ArticleURL    string   `json:"article_url,omitempty"`
+	Counters      map[string]any `json:"-"`
+	ID            string         `json:"id"`
+	Text          string         `json:"text"`
+	Author        string         `json:"author"`      // @screen_name
+	AuthorName    string         `json:"author_name"` // display name
+	CreatedAt     string         `json:"created_at"`
+	FavoriteCount int            `json:"favorite_count"`
+	RetweetCount  int            `json:"retweet_count"`
+	ReplyCount    int            `json:"reply_count"`
+	QuoteCount    int            `json:"quote_count"`
+	ViewCount     int            `json:"view_count,omitempty"`
+	URL           string         `json:"url"`
+	Media         []string       `json:"media,omitempty"`
+	Links         []string       `json:"links,omitempty"`
+	IsArticle     bool           `json:"is_article,omitempty"`
+	ArticleTitle  string         `json:"article_title,omitempty"`
+	ArticleText   string         `json:"article_text,omitempty"`
+	ArticleURL    string         `json:"article_url,omitempty"`
 }
 
 // capturedRecord mirrors one item produced by the browser intercept hook.
@@ -311,7 +312,16 @@ func tweetFromResult(n map[string]any) (Tweet, bool) {
 		ReplyCount:    asInt(legacy["reply_count"]),
 		QuoteCount:    asInt(legacy["quote_count"]),
 	}
+	t.Counters = map[string]any{}
+	for _, key := range []string{"favorite_count", "retweet_count", "quote_count", "bookmark_count", "reply_count"} {
+		if legacy[key] != nil {
+			t.Counters[key] = strconv.Itoa(asInt(legacy[key]))
+		}
+	}
 	if views, ok := asMap(n["views"]); ok {
+		if views["count"] != nil {
+			t.Counters["view_count"] = strconv.Itoa(asInt(views["count"]))
+		}
 		t.ViewCount = asInt(views["count"])
 	}
 

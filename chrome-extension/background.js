@@ -1288,6 +1288,103 @@ async function handleRunPageScriptCommand(data) {
                         const fromScript = notesFromScript();
                         return { notes: fromScript.notes, __debug: { source: fromScript.source, href: location.href, hasInitialState: !!window.__INITIAL_STATE__, userKeys: Object.keys(window.__INITIAL_STATE__?.user || {}), scriptFound: fromScript.scriptFound, parseError: fromScript.parseError, prefix: fromScript.prefix } };
                     }
+                    case 'xiaohongshu.searchNotes': {
+                        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+                        const rounds = Math.min(Math.max(Number(params?.scrollRounds) || 3, 1), 10);
+                        const limit = Math.min(Math.max(Number(params?.limit) || 40, 1), 120);
+                        const collectedById = new Map();
+                        const stateItems = [];
+                        const seenStateId = new Set();
+
+                        const extractNoteId = (href) => {
+                            if (!href) return '';
+                            const m = href.match(/\/(?:explore|search_result|discovery\/item)\/([0-9a-zA-Z]{16,32})/);
+                            return m ? m[1] : '';
+                        };
+
+                        const collectFromState = () => {
+                            try {
+                                const st = window.__INITIAL_STATE__;
+                                const rawFeeds = st?.search?.feeds?._rawValue || st?.search?.feeds?.value || st?.search?.feeds || st?.search?.notes || [];
+                                if (Array.isArray(rawFeeds)) {
+                                    for (const item of rawFeeds) {
+                                        if (!item || typeof item !== 'object') continue;
+                                        const card = item.noteCard || item.note_card || item;
+                                        const id = String(item.id || card.noteId || card.note_id || card.id || '').trim();
+                                        if (!id || seenStateId.has(id)) continue;
+                                        seenStateId.add(id);
+                                        stateItems.push(item);
+                                    }
+                                }
+                            } catch (_) {}
+                        };
+
+                        const collectFromDom = () => {
+                            const anchors = document.querySelectorAll('a[href*="/search_result/"], a[href*="/explore/"], a[href*="/discovery/item/"]');
+                            for (const a of anchors) {
+                                try {
+                                    const rawHref = a.getAttribute('href') || '';
+                                    const fullUrl = new URL(rawHref, location.origin).href;
+                                    const id = extractNoteId(fullUrl);
+                                    if (!id) continue;
+                                    const parsed = new URL(fullUrl);
+                                    const token = parsed.searchParams.get('xsec_token') || '';
+                                    const source = parsed.searchParams.get('xsec_source') || 'pc_search';
+                                    const exploreUrl = token
+                                        ? `https://www.xiaohongshu.com/explore/${id}?xsec_token=${encodeURIComponent(token)}&xsec_source=${encodeURIComponent(source)}`
+                                        : `https://www.xiaohongshu.com/explore/${id}`;
+
+                                    const card = a.closest('section, .note-item, [class*="note-item"], [class*="feed-card"], article') || a.parentElement;
+                                    const titleEl = card?.querySelector('.title, a.title, [class*="title"], span[class*="title"]');
+                                    const authorEl = card?.querySelector('.author-wrapper .name, .author .name, [class*="author"] .name, [class*="nickname"]');
+                                    const likeEl = card?.querySelector('.like-wrapper .count, [class*="like"] .count, .count');
+                                    const imgEl = card?.querySelector('img[src]');
+
+                                    const title = (titleEl?.textContent || a.textContent || imgEl?.getAttribute('alt') || '').trim();
+                                    const author = (authorEl?.textContent || '').trim();
+                                    const likedCount = (likeEl?.textContent || '').trim();
+                                    const cover = imgEl?.getAttribute('src') || '';
+
+                                    const prev = collectedById.get(id);
+                                    if (!prev || (!prev.xsec_token && token) || (!prev.title && title)) {
+                                        collectedById.set(id, {
+                                            id,
+                                            url: exploreUrl,
+                                            xsec_token: token || prev?.xsec_token || '',
+                                            title: title || prev?.title || '',
+                                            author: author || prev?.author || '',
+                                            liked_count: likedCount || prev?.liked_count || '',
+                                            cover: cover || prev?.cover || ''
+                                        });
+                                    }
+                                } catch (_) {}
+                            }
+                        };
+
+                        for (let i = 0; i < 24; i++) {
+                            collectFromState();
+                            collectFromDom();
+                            if (stateItems.length > 0 || collectedById.size > 0) break;
+                            await sleep(250);
+                        }
+
+                        for (let r = 0; r < rounds && stateItems.length < limit && collectedById.size < limit; r++) {
+                            window.scrollBy(0, Math.max(window.innerHeight * 0.9, 700));
+                            await sleep(1100);
+                            collectFromState();
+                            collectFromDom();
+                        }
+
+                        return {
+                            notes: stateItems.slice(0, limit),
+                            domNotes: Array.from(collectedById.values()).slice(0, limit),
+                            __debug: {
+                                href: location.href,
+                                stateCount: stateItems.length,
+                                domCount: collectedById.size
+                            }
+                        };
+                    }
                     case 'page.extractJsonLd': {
                         const items = [];
                         document.querySelectorAll('script[type="application/ld+json"]').forEach((s) => {

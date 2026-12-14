@@ -30,7 +30,7 @@ func TestPatchItemCountersAppendsObservation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err = db.PatchItemCounters(id, map[string]any{"view_count": 450, "favorite_count": 42}); err != nil {
+	if err = db.PatchItemCounters(id, map[string]any{"view_count": 450, "favorite_count": 42, "reply_count": 7, "retweet_count": 6, "quote_count": 3, "bookmark_count": 2}); err != nil {
 		t.Fatalf("PatchItemCounters failed: %v", err)
 	}
 
@@ -40,6 +40,9 @@ func TestPatchItemCountersAppendsObservation(t *testing.T) {
 	}
 	if len(obs[id]) != 2 {
 		t.Fatalf("observations=%d want 2 (%+v)", len(obs[id]), obs[id])
+	}
+	if latest := obs[id][0].Metrics; latest.Likes != 42 || latest.Replies != 7 || latest.Shares != 6 || latest.Quotes != 3 || latest.Saves != 2 {
+		t.Fatalf("missing counters: %+v", latest)
 	}
 	if obs[id][0].Metrics.Views != 450 || obs[id][1].Metrics.Views != 100 {
 		t.Fatalf("unexpected views sequence: latest=%d prev=%d", obs[id][0].Metrics.Views, obs[id][1].Metrics.Views)

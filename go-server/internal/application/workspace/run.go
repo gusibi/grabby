@@ -159,7 +159,7 @@ func RunWithStatus(db *sqlite.Database, id int64, trigger string, now time.Time,
 
 // Ignore clock-only score decay unless it changes the actual ordering.
 func sameTopic(a, b curation.TopicSample) bool {
-	return a.CrossScore == b.CrossScore && a.Accelerating == b.Accelerating && a.Momentum == b.Momentum && a.Title == b.Title && a.Engagement == b.Engagement && a.Boost == b.Boost && a.Quality == b.Quality && a.Sources == b.Sources && slices.Equal(a.IDs, b.IDs)
+	return a.CrossScore == b.CrossScore && a.Accelerating == b.Accelerating && a.Momentum == b.Momentum && a.Title == b.Title && a.Engagement == b.Engagement && a.Velocity == b.Velocity && a.Boost == b.Boost && a.Quality == b.Quality && a.Sources == b.Sources && slices.Equal(a.IDs, b.IDs)
 }
 
 // RankObserved is shared by the board and AI selection. It never writes a snapshot.
@@ -187,6 +187,7 @@ func rank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Brief)
 func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Brief) []curation.TopicSample {
 	var groups []curation.TopicSample
 	scores := activity(items)
+	velocities := velocityScores(items, now)
 	for _, group := range appcur.ClusterItems(items) {
 		g := curation.TopicSample{Title: group.Primary.Title}
 		sources := map[string]bool{}
@@ -195,7 +196,8 @@ func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Br
 		var earliestFetch time.Time
 		for _, it := range append([]sqlite.ScrapedItemWithAI{group.Primary}, group.Related...) {
 			g.IDs = append(g.IDs, it.ID)
-			g.Engagement = max(g.Engagement, scores[it.ID])
+			g.Engagement = max(g.Engagement, scores[it.ID]*12/25)
+			g.Velocity = max(g.Velocity, velocities[it.ID])
 			m := curation.ReadMetrics(it.Metadata, it.URL)
 			if brief.Matches(m.Author) {
 				g.Boost = 12
@@ -215,9 +217,10 @@ func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Br
 			if voiceKey != "" && unique.accept(it, m.Author) {
 				independent[voiceKey] = true
 			}
-			// AI quality acts as a light noise-floor tiebreaker (0-12) so viral social
-			// posts with high engagement/discussion aren't buried by academic rubrics.
-			g.Quality = max(g.Quality, min(10, it.QualityScore)*12/10)
+			// AI quality is deliberately a small tiebreaker: a human-editorial
+			// rubric is a weak (sometimes negative) predictor of spread, so it
+			// must not outweigh freshness, reach or cross-source evidence.
+			g.Quality = max(g.Quality, min(10, it.QualityScore)*4/10)
 			stamp := it.FetchedAt
 			if !stamp.IsZero() && (earliestFetch.IsZero() || stamp.Before(earliestFetch)) {
 				earliestFetch = stamp
@@ -245,7 +248,7 @@ func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Br
 		if n := len(independent); n > 0 {
 			g.SourceScore = min(40, 4+(n-1)*9)
 		}
-		g.Score = g.SourceScore + g.Quality + g.Recency + g.Boost + g.Engagement
+		g.Score = g.SourceScore + g.Quality + g.Recency + g.Boost + g.Engagement + g.Velocity
 		groups = append(groups, g)
 	}
 	sort.SliceStable(groups, func(i, j int) bool {
@@ -260,49 +263,70 @@ func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Br
 	return groups
 }
 
-// Compare a post only to others from its own platform with the same metric.
-// Social heat carries up to 25 pts so viral/high-engagement posts surface even
-// when an academic AI quality rubric scores them modestly.
 func activity(items []sqlite.ScrapedItemWithAI) map[int64]int {
-	samples := map[string][]int{}
-	values := map[int64]int{}
-	platform := map[int64]string{}
+	type cohort struct {
+		platform string
+		metric   int
+	}
+	type signals [7]int
+	samples := map[cohort][]int{}
+	values := map[int64]signals{}
+	platforms := map[int64]string{}
 	for _, it := range items {
-		m := curation.ReadMetrics(it.Metadata, it.URL)
-		value := m.Views
-		switch m.Platform {
-		case "X":
-			if value <= 0 && m.Likes > 0 {
-				value = m.Likes * 20
-			}
-		case "小红书":
-			value = m.Saves
-			if value <= 0 {
-				value = m.Likes
-			}
-		case "Reddit":
-			value = m.Score
-		case "Web":
+		metrics := curation.ReadMetrics(it.Metadata, it.URL)
+		if metrics.Platform == "Web" {
 			continue
 		}
-		if value <= 0 {
-			continue
+		counts := signals{metrics.Views, metrics.Likes, metrics.Replies, metrics.Saves, metrics.Shares + metrics.Quotes, 0, metrics.Score}
+		for index := 0; index < 5; index++ {
+			if counts[index] == 0 && metrics.Known&(1<<index) == 0 {
+				counts[index] = -1
+			}
 		}
-		samples[m.Platform] = append(samples[m.Platform], value)
-		values[it.ID] = value
-		platform[it.ID] = m.Platform
+		counts[5] = -1
+		if metrics.Views > 0 && counts[1] >= 0 {
+			counts[5] = metrics.Likes * 1000000 / (metrics.Views + 1000)
+		}
+		values[it.ID] = counts
+		platforms[it.ID] = metrics.Platform
+		for index, value := range counts {
+			if value >= 0 {
+				key := cohort{metrics.Platform, index}
+				samples[key] = append(samples[key], value)
+			}
+		}
 	}
 	for _, list := range samples {
 		sort.Ints(list)
 	}
 	result := map[int64]int{}
-	for id, v := range values {
-		list := samples[platform[id]]
-		if len(list) >= 5 {
-			result[id] = 25 * sort.SearchInts(list, v) / (len(list) - 1)
-		} else if len(list) >= 2 {
-			// Small cohorts still reward clear standout posts, capped at 15 pts.
-			result[id] = 15 * sort.SearchInts(list, v) / (len(list) - 1)
+	for id, counts := range values {
+		platform := platforms[id]
+		weights := signals{25, 25, 15, 10, 10, 15, 0}
+		switch platform {
+		case "小红书":
+			weights = signals{15, 20, 15, 25, 15, 10, 0}
+		case "Reddit":
+			// Weight comments over score: the board answers "what is being
+			// discussed", and comment percentiles are harder to game than
+			// upvotes.
+			weights = signals{0, 0, 60, 0, 0, 0, 40}
+		}
+		total, points := 0, 0
+		for index, value := range counts {
+			list := samples[cohort{platform, index}]
+			if value < 0 || len(list) < 2 || weights[index] == 0 || list[0] == list[len(list)-1] {
+				continue
+			}
+			limit := 25
+			if len(list) < 5 {
+				limit = 15
+			}
+			points += weights[index] * limit * sort.SearchInts(list, value) / (len(list) - 1)
+			total += weights[index]
+		}
+		if total > 0 {
+			result[id] = points / total
 		}
 	}
 	return result

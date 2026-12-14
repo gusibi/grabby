@@ -3,11 +3,15 @@ package nativeui
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -50,7 +54,17 @@ func (a *App) sourcesView() ui.Element {
 					return tr("Sources")
 				}).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3), style.Grow(1))
 				if !fromAlert {
-					quietButton(tr("Run all")).OnClick(a.action(func() {
+					quietButtonDisabled(tr("Import"), false).Tooltip(tr("Import sources")).OnClick(a.action(func() {
+						go a.pickImportSources()
+					}))
+					quietButtonDisabled(tr("Export"), len(a.sources) == 0).Tooltip(tr("Export sources")).OnClick(a.action(func() {
+						go a.exportSources()
+					}))
+					label := tr("Run all")
+					if a.fetchingAllSources {
+						label = orDefault(a.fetchingAllProgress, tr("Fetching…"))
+					}
+					quietButton(label).Disabled(a.fetchingAllSources).OnClick(a.action(func() {
 						a.runAllSources()
 					}))
 				}
@@ -409,6 +423,67 @@ func (a *App) sourceEnabled(s Source) bool {
 	return s.Enabled == 1
 }
 
+func (a *App) exportSources() {
+	path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+		Parent:      a.win,
+		Title:       tr("Export sources"),
+		DefaultPath: fmt.Sprintf("grabby-sources-%s.json", time.Now().Format("20060102-150405")),
+		Filters:     []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+	})
+	if err != nil || path == "" {
+		return
+	}
+	raw, err := a.client.sourcesExport()
+	if err != nil {
+		a.notifyErr(err.Error())
+		return
+	}
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		a.notifyErr(tr("Write failed: %s", err.Error()))
+		return
+	}
+	a.notify(tr("Exported to %s", path))
+}
+
+func (a *App) pickImportSources() {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:  a.win,
+		Title:   tr("Import sources"),
+		Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+	})
+	if err != nil || len(paths) == 0 {
+		return
+	}
+	raw, err := os.ReadFile(paths[0])
+	if err != nil {
+		a.notifyErr(tr("Read failed: %s", err.Error()))
+		return
+	}
+	if len(raw) > 16<<20 {
+		a.notifyErr(tr("That backup is too large (16 MB limit)"))
+		return
+	}
+	a.ask(tr("Import sources"), tr("Sources are added or updated by ID, so a local source with the same ID is replaced; captured content is untouched. Bundled JS plugins are installed only when missing, and existing plugins are never overwritten. Source configs may contain plaintext API keys or tokens."), tr("Import"), func() error {
+		out, err := a.client.sourcesImport(raw)
+		if err != nil {
+			return err
+		}
+		a.post(func() {
+			if out.PluginsInstalled > 0 {
+				a.pluginsLoaded = false
+			}
+			a.reloadView("sources")
+			if out.SourcesCreated+out.SourcesUpdated > 0 {
+				a.notify(tr("Imported %d sources", out.SourcesCreated+out.SourcesUpdated))
+			}
+			if len(out.Warnings) > 0 {
+				a.notifyErr(strings.Join(out.Warnings, "；"))
+			}
+		})
+		return nil
+	})
+}
+
 func (a *App) toggleSource(id string, enabled bool) {
 	if a.sourceToggles == nil {
 		a.sourceToggles = make(map[string]bool)
@@ -471,30 +546,99 @@ func sourceTypeLabel(t string) string {
 }
 
 func (a *App) runAllSources() {
-	var enabled []Source
-	for _, s := range a.sources {
-		if s.Enabled == 1 {
-			enabled = append(enabled, s)
-		}
-	}
-	if len(enabled) == 0 {
-		a.notifyErr(tr("No enabled sources"))
+	if a.fetchingAllSources {
 		return
 	}
+	cachedSources := append([]Source(nil), a.sources...)
+	a.fetchingAllSources = true
+	a.fetchingAllProgress = tr("Fetching…")
 	go func() {
-		var firstErr error
-		for _, s := range enabled {
-			if err := a.client.runSource(s.ID); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-		a.post(func() {
-			a.refreshAfterFetch()
-			if firstErr != nil {
-				a.toasts = append(a.toasts, toastMsg{Text: firstErr.Error(), Error: true})
+		sources, err := a.client.sources()
+		if err != nil {
+			if len(cachedSources) == 0 {
+				a.post(func() {
+					a.fetchingAllSources = false
+					a.fetchingAllProgress = ""
+					a.notifyErr(err.Error())
+				})
 				return
 			}
-			a.toasts = append(a.toasts, toastMsg{Text: fmt.Sprintf(trn(len(enabled), "Finished fetching %d source", "Finished fetching %d sources"), len(enabled))})
+			sources = cachedSources
+		}
+		var enabled []Source
+		for _, s := range sources {
+			if s.Enabled == 1 {
+				enabled = append(enabled, s)
+			}
+		}
+		if len(enabled) == 0 {
+			a.post(func() {
+				a.sources = sources
+				a.fetchingAllSources = false
+				a.fetchingAllProgress = ""
+				a.notifyErr(tr("No enabled sources"))
+			})
+			return
+		}
+		a.post(func() {
+			a.sources = sources
+			a.fetchingAllProgress = tr("Fetching %d/%d", 0, len(enabled))
+			a.toasts = append(a.toasts, toastMsg{Text: tr("Fetching %d sources…", len(enabled))})
+		})
+
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		var mu sync.Mutex
+		var done atomic.Int64
+		var totalAdded, totalUpdated, failedCount int
+		var firstErr error
+
+		for _, s := range enabled {
+			wg.Add(1)
+			go func(src Source) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+
+				res, runErr := a.client.runSourceWithResult(src.ID)
+				mu.Lock()
+				if runErr != nil {
+					failedCount++
+					if firstErr == nil {
+						firstErr = runErr
+					}
+				} else {
+					totalAdded += res.ItemsAdded
+					totalUpdated += res.ItemsUpdated
+					if res.Status == "error" {
+						failedCount++
+					}
+				}
+				mu.Unlock()
+
+				cur := int(done.Add(1))
+				a.post(func() {
+					if a.fetchingAllSources {
+						a.fetchingAllProgress = tr("Fetching %d/%d", cur, len(enabled))
+					}
+				})
+			}(s)
+		}
+		wg.Wait()
+
+		a.post(func() {
+			a.fetchingAllSources = false
+			a.fetchingAllProgress = ""
+			a.refreshAfterFetch()
+			if failedCount > 0 {
+				msg := tr("Fetched %d sources · +%d new · %d updated · %d failed", len(enabled), totalAdded, totalUpdated, failedCount)
+				if firstErr != nil && failedCount == len(enabled) {
+					msg = firstErr.Error()
+				}
+				a.toasts = append(a.toasts, toastMsg{Text: msg, Error: true})
+				return
+			}
+			a.toasts = append(a.toasts, toastMsg{Text: tr("Fetched %d sources · +%d new · %d updated", len(enabled), totalAdded, totalUpdated)})
 		})
 	}()
 }
@@ -1082,6 +1226,8 @@ func logStatusLabel(status string) string {
 		return tr("Saved")
 	case "updated":
 		return tr("Updated")
+	case "deleted":
+		return tr("Deleted")
 	case "kept_existing":
 		return tr("Kept existing")
 	case "no_public_text":
@@ -1096,7 +1242,7 @@ func logStatusLabel(status string) string {
 
 func logStatusColor(status string, t *ui.Theme) style.Color {
 	switch status {
-	case "success", "stored", "updated":
+	case "success", "stored", "updated", "deleted":
 		return t.Success
 	case "partial", "not_modified", "no_new_items", "kept_existing", "skipped",
 		"no_public_text", "unverified", "not_attempted":

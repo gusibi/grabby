@@ -30,6 +30,7 @@ type XiaohongshuConfig struct {
 	Limit            int    `json:"limit,omitempty"`              // default 20
 	ScrollRounds     int    `json:"scroll_rounds,omitempty"`      // default 4
 	MinLikes         int    `json:"min_likes,omitempty"`          // minimum likes required to store
+	MaxAgeDays       int    `json:"max_age_days,omitempty"`       // skip notes older than this many days when publish time is known
 	FetchFullContent *bool  `json:"fetch_full_content,omitempty"` // default true: open each new note for full body, images & comments
 }
 
@@ -91,6 +92,14 @@ func (p *XiaohongshuProvider) Descriptor() ingestion.ProviderDescriptor {
 				Label:       "Minimum likes",
 				Type:        ingestion.FieldInt,
 				Placeholder: "50",
+				Advanced:    true,
+			},
+			{
+				Key:         "max_age_days",
+				Label:       "Max age (days)",
+				Type:        ingestion.FieldInt,
+				Placeholder: "0",
+				HelpText:    "Skip notes published more than this many days ago. 0 disables the filter.",
 				Advanced:    true,
 			},
 			{
@@ -161,7 +170,7 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 	reports := make([]ingestion.ItemReport, 0, len(notes))
 	seen := make(map[string]struct{}, len(notes))
 
-	detailFetches := 0
+	detailFetches, refreshes := 0, 0
 	for _, n := range notes {
 		rawURL := strings.TrimSpace(n.URL)
 		canonicalURL := rawURL
@@ -190,29 +199,48 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			title = canonicalURL
 		}
 
-		likes := parseChineseCount(n.LikedCount)
-		if cfg.MinLikes > 0 && likes < cfg.MinLikes {
-			reports = append(reports, ingestion.ItemReport{
-				Title:    title,
-				URL:      canonicalURL,
-				Category: category,
-				Status:   "skipped",
-				Reason:   fmt.Sprintf("likes %d < min_likes %d", likes, cfg.MinLikes),
-			})
-			continue
-		}
-
 		if p.scraper != nil && p.scraper.db != nil {
-			existing, err := p.scraper.db.GetScrapedItemFullByURL(canonicalURL)
+			existing, err := p.scraper.db.FindScrapedItemByURLPrefix(canonicalURL)
 			if (err != nil || existing == nil) && rawURL != canonicalURL {
 				existing, err = p.scraper.db.GetScrapedItemFullByURL(rawURL)
 			}
 			if err == nil && existing != nil {
-				_ = p.scraper.db.PatchItemCounters(existing.ID, map[string]any{
+				// Refresh stored URL when we have a newer xsec_token URL so links stay openable.
+				if strings.Contains(rawURL, "xsec_token=") && rawURL != existing.URL {
+					_ = p.scraper.db.UpdateScrapedItemURL(existing.ID, rawURL)
+				}
+				if t := notePublishedAt(n); t != nil {
+					_ = p.scraper.db.PatchItemPublishedAt(existing.ID, *t)
+				}
+				needsTime := n.PublishTime == 0 && !strings.Contains(existing.Metadata, `"publish_time"`)
+				if refreshes < 3 && (n.CommentCount == "" || n.CollectedCount == "" || needsTime) && cfg.shouldFetchFullContent() && p.fetchNoteFn != nil && fetchCtx.Err() == nil {
+					if detailFetches > 0 && p.detailPause > 0 {
+						select {
+						case <-time.After(p.detailPause):
+						case <-fetchCtx.Done():
+						}
+					}
+					detailCtx, cancel := context.WithTimeout(fetchCtx, defaultXHSNoteDetailTimeout)
+					detail, detailErr := p.fetchNoteFn(detailCtx, rawURL, cfg)
+					cancel()
+					refreshes++
+					detailFetches++
+					if detailErr == nil && detail != nil {
+						mergeXiaohongshuNote(&n, detail)
+						if t := notePublishedAt(n); t != nil {
+							_ = p.scraper.db.PatchItemPublishedAt(existing.ID, *t)
+						}
+					}
+				}
+				if err := p.scraper.db.PatchItemCounters(existing.ID, map[string]any{
+					"view_count":      n.ViewCount,
 					"liked_count":     n.LikedCount,
 					"collected_count": n.CollectedCount,
 					"comment_count":   n.CommentCount,
-				})
+					"share_count":     n.ShareCount,
+				}); err != nil {
+					return nil, err
+				}
 				reports = append(reports, ingestion.ItemReport{
 					ItemID:   existing.ID,
 					Title:    title,
@@ -225,9 +253,23 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			}
 		}
 
-		// List cards (user_notes / search) do not include full desc, all images, saves, or comments.
-		// Enrich each new note via FetchNote using the tokenized URL before storing.
-		if strings.TrimSpace(n.Desc) == "" && cfg.shouldFetchFullContent() && p.fetchNoteFn != nil && fetchCtx.Err() == nil {
+		likes := parseChineseCount(n.LikedCount)
+		if cfg.MinLikes > 0 && likes < cfg.MinLikes {
+			reports = append(reports, ingestion.ItemReport{
+				Title:    title,
+				URL:      canonicalURL,
+				Category: category,
+				Status:   "skipped",
+				Reason:   fmt.Sprintf("likes %d < min_likes %d", likes, cfg.MinLikes),
+			})
+			continue
+		}
+
+		// List cards (user_notes / search) do not include full desc, all images,
+		// saves/comments, or publish time. Enrich each new note via FetchNote using
+		// the tokenized URL before storing whenever any of those are missing.
+		if cfg.shouldFetchFullContent() && p.fetchNoteFn != nil && fetchCtx.Err() == nil &&
+			(strings.TrimSpace(n.Desc) == "" || n.PublishTime == 0 || n.CollectedCount == "" || n.CommentCount == "") {
 			if detailFetches > 0 && p.detailPause > 0 {
 				select {
 				case <-time.After(p.detailPause):
@@ -248,6 +290,21 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			}
 		}
 
+		publishedAt := notePublishedAt(n)
+		if cfg.MaxAgeDays > 0 && publishedAt != nil {
+			cutoff := time.Now().AddDate(0, 0, -cfg.MaxAgeDays)
+			if publishedAt.Before(cutoff) {
+				reports = append(reports, ingestion.ItemReport{
+					Title:    title,
+					URL:      canonicalURL,
+					Category: category,
+					Status:   "skipped",
+					Reason:   fmt.Sprintf("published %s is older than %d days", publishedAt.Format("2006-01-02"), cfg.MaxAgeDays),
+				})
+				continue
+			}
+		}
+
 		body := buildXiaohongshuMarkdown(n, title)
 		summary := strings.TrimSpace(n.Desc)
 		if summary == "" {
@@ -263,6 +320,7 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			"author":          n.Author,
 			"author_id":       n.AuthorID,
 			"note_type":       n.Type,
+			"view_count":      n.ViewCount,
 			"liked_count":     n.LikedCount,
 			"collected_count": n.CollectedCount,
 			"comment_count":   n.CommentCount,
@@ -274,6 +332,9 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 		if len(n.Comments) > 0 {
 			metaMap["comments_captured"] = len(n.Comments)
 		}
+		if n.PublishTime > 0 {
+			metaMap["publish_time"] = n.PublishTime
+		}
 		metaBytes, _ := json.Marshal(metaMap)
 
 		origin := src.Name
@@ -281,29 +342,32 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			origin = "小红书 · " + strings.TrimSpace(n.Author)
 		}
 
-		now := time.Now()
+		storeURL := rawURL
+		if storeURL == "" {
+			storeURL = canonicalURL
+		}
 		items = append(items, item.ScrapedItem{
 			SourceID:       src.ID,
 			OriginSource:   origin,
 			Title:          title,
-			URL:            canonicalURL,
+			URL:            storeURL,
 			Summary:        summary,
 			Content:        body,
 			Category:       category,
 			SourceCategory: src.Category,
-			PublishedAt:    &now,
+			PublishedAt:    publishedAt,
 			Metadata:       string(metaBytes),
 		})
 		reports = append(reports, ingestion.ItemReport{
 			Title:    title,
-			URL:      canonicalURL,
+			URL:      storeURL,
 			Category: category,
 			Status:   "stored",
 			Texts: []source.FetchTextResult{{
 				Kind:   "content",
 				Status: "stored",
 				Source: "xiaohongshu",
-				URL:    canonicalURL,
+				URL:    storeURL,
 				Chars:  len([]rune(body)),
 			}},
 		})
@@ -378,6 +442,9 @@ func mergeXiaohongshuNote(dst *xiaohongshu.Note, detail *xiaohongshu.Note) {
 	if s := strings.TrimSpace(detail.AuthorID); s != "" {
 		dst.AuthorID = s
 	}
+	if detail.ViewCount != "" {
+		dst.ViewCount = detail.ViewCount
+	}
 	if s := strings.TrimSpace(detail.LikedCount); s != "" {
 		dst.LikedCount = s
 	}
@@ -389,6 +456,9 @@ func mergeXiaohongshuNote(dst *xiaohongshu.Note, detail *xiaohongshu.Note) {
 	}
 	if s := strings.TrimSpace(detail.ShareCount); s != "" {
 		dst.ShareCount = s
+	}
+	if detail.PublishTime > 0 {
+		dst.PublishTime = detail.PublishTime
 	}
 	if len(detail.Images) > 0 {
 		dst.Images = detail.Images
@@ -449,6 +519,14 @@ func buildXiaohongshuMarkdown(n xiaohongshu.Note, title string) string {
 	return sb.String()
 }
 
+func notePublishedAt(n xiaohongshu.Note) *time.Time {
+	if n.PublishTime <= 0 {
+		return nil
+	}
+	t := time.UnixMilli(n.PublishTime).UTC()
+	return &t
+}
+
 func parseXiaohongshuConfig(raw string) XiaohongshuConfig {
 	var cfg XiaohongshuConfig
 	if strings.TrimSpace(raw) != "" {
@@ -464,6 +542,9 @@ func parseXiaohongshuConfig(raw string) XiaohongshuConfig {
 		}
 		if cfg.MinLikes == 0 {
 			cfg.MinLikes = anyToInt(generic["min_likes"])
+		}
+		if cfg.MaxAgeDays == 0 {
+			cfg.MaxAgeDays = anyToInt(generic["max_age_days"])
 		}
 	}
 	return cfg

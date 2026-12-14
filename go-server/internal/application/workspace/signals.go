@@ -3,6 +3,7 @@ package workspace
 import (
 	"math"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -17,11 +18,98 @@ func freshness(first time.Time, now time.Time, estimated bool) int {
 	if first.IsZero() || first.After(now) {
 		return 0
 	}
-	points := int(math.Round(18 * math.Exp2(-now.Sub(first).Hours()/12)))
+	points := int(math.Round(36 * math.Exp2(-now.Sub(first).Hours()/12)))
 	if estimated {
-		return min(8, points)
+		return min(12, points)
 	}
 	return points
+}
+
+// velocityScores rewards content that is accumulating attention fast relative
+// to its age. Absolute counters mostly measure account size; dividing by age
+// is what separates a fresh breakout from a mature hit. Scores are percentile
+// ranks inside the same platform cohort, capped at 30.
+//
+// A missing publish time is not evidence of freshness: search endpoints often
+// omit it, and treating the fetch time as publication would turn an old post
+// into a fake breakout on every refresh. Such items get no velocity score.
+func velocityScores(items []sqlite.ScrapedItemWithAI, now time.Time) map[int64]int {
+	rates := map[int64]float64{}
+	platforms := map[int64]string{}
+	cohorts := map[string][]float64{}
+	for _, it := range items {
+		m := curation.ReadMetrics(it.Metadata, it.URL)
+		if m.Platform == "Web" {
+			continue
+		}
+		v := velocityCounter(m, m.Platform)
+		if v <= 0 {
+			continue
+		}
+		if it.PublishedAt == nil || it.PublishedAt.IsZero() {
+			continue
+		}
+		at := *it.PublishedAt
+		if at.After(now) {
+			continue
+		}
+		age := now.Sub(at).Hours()
+		if age < 0.5 {
+			age = 0.5
+		}
+		if age > 72 {
+			continue
+		}
+		rate := float64(v) / age
+		rates[it.ID] = rate
+		platforms[it.ID] = m.Platform
+		cohorts[m.Platform] = append(cohorts[m.Platform], rate)
+	}
+	for _, list := range cohorts {
+		sort.Float64s(list)
+	}
+	out := map[int64]int{}
+	for id, rate := range rates {
+		list := cohorts[platforms[id]]
+		if len(list) >= 5 {
+			out[id] = 30 * sort.SearchFloat64s(list, rate) / (len(list) - 1)
+			continue
+		}
+		// Sparse cohorts cannot support percentiles. Rank against the hottest
+		// item in the same cohort instead of saturating every rate at a cap.
+		top := list[len(list)-1]
+		if top <= 0 {
+			continue
+		}
+		out[id] = min(24, int(30*math.Log1p(rate)/math.Log1p(top)))
+	}
+	return out
+}
+
+func velocityCounter(m curation.Metrics, platform string) int {
+	switch platform {
+	case "小红书":
+		if m.Saves > 0 {
+			return m.Saves
+		}
+		if m.Likes > 0 {
+			return m.Likes
+		}
+	case "Reddit":
+		// Comments are the discussion signal; upvotes alone reward memes and
+		// account size. Keep score as a secondary term for link/video posts
+		// that do not collect comments at the same rate.
+		if m.Replies > 0 || m.Score > 0 {
+			return m.Replies*4 + m.Score
+		}
+		if m.Likes > 0 {
+			return m.Likes
+		}
+	}
+	if m.Views > 0 {
+		return m.Views
+	}
+	return max(m.Likes, m.Saves, m.Replies)
 }
 
 func fingerprint(v string) string {

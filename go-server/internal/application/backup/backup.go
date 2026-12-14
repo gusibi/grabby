@@ -46,6 +46,15 @@ type SourceConfig struct {
 	Category        string `json:"category"`
 }
 
+// PluginConfig is one imported JS data-source plugin. Secrets configured
+// through the plugin secret store are not included.
+type PluginConfig struct {
+	Type     string `json:"type"`
+	FileName string `json:"file_name"`
+	Enabled  bool   `json:"enabled"`
+	Code     string `json:"code"`
+}
+
 // Document is the on-disk backup file.
 type Document struct {
 	Version    int            `json:"version"`
@@ -53,6 +62,7 @@ type Document struct {
 	ExportedAt time.Time      `json:"exported_at"`
 	AI         *ai.AISettings `json:"ai,omitempty"`
 	Sources    []SourceConfig `json:"sources"`
+	Plugins    []PluginConfig `json:"plugins,omitempty"`
 }
 
 // Options selects which sections an import applies.
@@ -71,15 +81,21 @@ type Result struct {
 
 // Build assembles a document from the live settings and source list.
 func Build(settings ai.AISettings, sources []source.Source) Document {
+	doc := BuildSources(sources, nil)
+	settingsCopy := settings
+	doc.AI = &settingsCopy
+	return doc
+}
+
+// BuildSources assembles a sources-only document. Plugins are optional; the
+// caller supplies the JS code needed by plugin-backed sources.
+func BuildSources(sources []source.Source, plugins []PluginConfig) Document {
 	doc := Document{
 		Version:    Version,
 		App:        AppName,
 		ExportedAt: time.Now().UTC(),
 		Sources:    make([]SourceConfig, 0, len(sources)),
 	}
-	settingsCopy := settings
-	doc.AI = &settingsCopy
-
 	for _, src := range sources {
 		doc.Sources = append(doc.Sources, SourceConfig{
 			ID:              src.ID,
@@ -95,6 +111,17 @@ func Build(settings ai.AISettings, sources []source.Source) Document {
 	}
 	// Stable order keeps diffs between two backups readable.
 	sort.Slice(doc.Sources, func(i, j int) bool { return doc.Sources[i].ID < doc.Sources[j].ID })
+	if len(plugins) > 0 {
+		doc.Plugins = make([]PluginConfig, 0, len(plugins))
+		for _, p := range plugins {
+			p.Type = strings.ToLower(strings.TrimSpace(p.Type))
+			if p.FileName == "" && p.Type != "" {
+				p.FileName = p.Type + ".js"
+			}
+			doc.Plugins = append(doc.Plugins, p)
+		}
+		sort.Slice(doc.Plugins, func(i, j int) bool { return doc.Plugins[i].Type < doc.Plugins[j].Type })
+	}
 	return doc
 }
 
@@ -126,8 +153,8 @@ func Parse(raw []byte) (Document, error) {
 	if doc.Version > Version {
 		return Document{}, fmt.Errorf("配置文件的版本为 %d，高于当前支持的最高版本 %d，请升级 Grabby 后再导入", doc.Version, Version)
 	}
-	if doc.AI == nil && len(doc.Sources) == 0 {
-		return Document{}, fmt.Errorf("配置文件中没有 AI 设置或数据源")
+	if doc.AI == nil && len(doc.Sources) == 0 && len(doc.Plugins) == 0 {
+		return Document{}, fmt.Errorf("配置文件中没有 AI 设置、数据源或插件")
 	}
 
 	// Keep the last definition for a duplicated id, matching how an upsert
@@ -147,8 +174,44 @@ func Parse(raw []byte) (Document, error) {
 		deduped = append(deduped, entry)
 	}
 	doc.Sources = deduped
+
+	seenPlugins := make(map[string]int, len(doc.Plugins))
+	dedupedPlugins := make([]PluginConfig, 0, len(doc.Plugins))
+	for i := range doc.Plugins {
+		entry := doc.Plugins[i]
+		if err := entry.normalize(i); err != nil {
+			return Document{}, err
+		}
+		if pos, ok := seenPlugins[entry.Type]; ok {
+			dedupedPlugins[pos] = entry
+			continue
+		}
+		seenPlugins[entry.Type] = len(dedupedPlugins)
+		dedupedPlugins = append(dedupedPlugins, entry)
+	}
+	doc.Plugins = dedupedPlugins
 	doc.App = AppName
 	return doc, nil
+}
+
+func (p *PluginConfig) normalize(index int) error {
+	label := fmt.Sprintf("第 %d 个插件", index+1)
+	p.Type = strings.ToLower(strings.TrimSpace(p.Type))
+	if p.Type == "" {
+		return fmt.Errorf("%s缺少 type", label)
+	}
+	label = fmt.Sprintf("插件 %q", p.Type)
+	p.FileName = strings.TrimSpace(p.FileName)
+	if p.FileName == "" {
+		p.FileName = p.Type + ".js"
+	}
+	if !strings.HasSuffix(strings.ToLower(p.FileName), ".js") {
+		p.FileName += ".js"
+	}
+	if strings.TrimSpace(p.Code) == "" {
+		return fmt.Errorf("%s缺少代码", label)
+	}
+	return nil
 }
 
 func (s *SourceConfig) normalize(index int) error {
@@ -166,10 +229,10 @@ func (s *SourceConfig) normalize(index int) error {
 	if s.Type == "" {
 		s.Type = "rss"
 	}
+	// URL is optional: plugin, Xiaohongshu and other configured sources keep
+	// their parameters in Config. The source form still enforces the field for
+	// provider types that need it.
 	s.URL = strings.TrimSpace(s.URL)
-	if s.URL == "" {
-		return fmt.Errorf("%s缺少 URL", label)
-	}
 	s.Schedule = strings.TrimSpace(s.Schedule)
 	if s.Schedule == "" {
 		s.Schedule = "0 */2 * * *"

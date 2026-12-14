@@ -25,14 +25,15 @@ export function fetch(ctx) {
   const items = [];
   for (const t of topics) {
     if ((t.replies || 0) < minReplies) continue;
-    if (grabby.store.hasItem(t.url)) continue;
     items.push({
       title: t.title,
       url: t.url,
       origin_source: "V2EX · " + (t.node?.title || "热门"),
       summary: (t.content || "").slice(0, 220),
       content: t.content || t.title,
-      published_at: t.created
+      published_at: t.created,
+      // 再次返回同一 URL 会更新已有条目，动态计数也会刷新
+      metadata: { replies: t.replies || 0 }
     });
   }
   return { items };
@@ -104,6 +105,37 @@ const manifestReturnCode = `return {
     message: "请在 Chrome 中重新登录目标网站"
   }
 };`;
+
+const writeProtocolCode = `return {
+  items: [
+    {
+      // 默认 action="upsert"：不存在就新建，存在就更新
+      url: "https://example.com/stock/600519",
+      title: "贵州茅台",
+      content: "午间快照：价格 1500",
+      metadata: { price: "1500", liked_count: 10 },
+      action: "upsert"
+    },
+    {
+      // 半小时后只更新变化的数据；未提供的字段保持原值
+      url: "https://example.com/stock/600519",
+      action: "update",
+      content: "收盘快照：价格 1508",
+      metadata: { price: "1508", liked_count: 20, collected_count: 5 }
+    },
+    {
+      // 也可以只提交计数：metadata 按键合并，不影响正文
+      url: "https://example.com/stock/600519",
+      action: "update",
+      metadata: { liked_count: 25, comment_count: 8 }
+    },
+    {
+      // 删除当前数据源中该 URL 的条目（不会跨数据源误删）
+      url: "https://example.com/stock/old",
+      action: "delete"
+    }
+  ]
+};`;
 ---
 
 <BaseLayout
@@ -132,7 +164,7 @@ const manifestReturnCode = `return {
           <li><a href="#sdk-browser" class="hover:text-accent transition-colors">4. grabby.browser 浏览器能力</a></li>
           <li><a href="#sdk-http-parse" class="hover:text-accent transition-colors">5. HTTP / 解析 / 状态存储</a></li>
           <li><a href="#sdk-ai-media" class="hover:text-accent transition-colors">6. AI / ASR / TTS 能力</a></li>
-          <li><a href="#return-format" class="hover:text-accent transition-colors">7. 返回值与健康上报</a></li>
+          <li><a href="#return-format" class="hover:text-accent transition-colors">7. 返回值、更新与删除</a></li>
           <li><a href="#advanced-example" class="hover:text-accent transition-colors">8. 综合示例（登录态 + AI）</a></li>
         </ul>
       </nav>
@@ -257,7 +289,7 @@ const manifestReturnCode = `return {
           </li>
           <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
             <div class="font-mono text-accent mb-1">grabby.store.hasItem(url) / get(key) / set(key, value)</div>
-            <div><code>hasItem</code> 查询 URL 是否已在内容库中（避免重复抓取详情）；<code>get/set</code> 提供按订阅源隔离的持久化 KV，用于保存增量游标 <code>cursor</code> 或 <code>etag</code>。</div>
+            <div><code>hasItem</code> 查询 URL 是否已在内容库中，可用于避免重复抓取昂贵详情；<strong>如果希望同一 URL 的计数或正文随时间更新，不要用 <code>hasItem</code> 跳过</strong>，直接返回条目即可（默认 upsert）。<code>get/set</code> 提供按订阅源隔离的持久化 KV，用于保存增量游标 <code>cursor</code> 或 <code>etag</code>。</div>
           </li>
           <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
             <div class="font-mono text-accent mb-1">grabby.log.info(msg) / warn(msg) / error(msg)</div>
@@ -294,8 +326,54 @@ const manifestReturnCode = `return {
 
       <!-- 7. Return Format -->
       <section id="return-format" class="mb-16">
-        <h2 class="font-mono text-2xl font-semibold mb-4">7. 返回值与源健康上报</h2>
-        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{manifestReturnCode}</code></pre>
+        <h2 class="font-mono text-2xl font-semibold mb-4">7. 返回值、更新与删除</h2>
+        <p class="text-mute dark:text-[#999] mb-4 leading-relaxed">
+          每条返回的 item 都可以携带 <code class="font-mono">action</code>，控制写入内容库的行为。默认是 <code class="font-mono">upsert</code>：同一个 URL 再次抓取时会更新已有条目，而不是重复新增。
+        </p>
+        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed mb-6"><code>{manifestReturnCode}</code></pre>
+
+        <h3 class="font-mono text-xl font-semibold mb-3">action 写入协议</h3>
+        <div class="overflow-x-auto rounded-xl border border-bord-light dark:border-[#222] mb-6">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-surf-light dark:bg-[#161616] font-mono text-xs text-mute dark:text-[#888]">
+              <tr>
+                <th class="p-3">action</th>
+                <th class="p-3">行为</th>
+                <th class="p-3">适用场景</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-bord-light dark:divide-[#222] text-mute dark:text-[#aaa]">
+              <tr>
+                <td class="p-3 font-mono text-accent">upsert（默认）</td>
+                <td class="p-3">URL 不存在时新增；已存在时更新提供的字段并合并 metadata</td>
+                <td class="p-3">常规抓取、动态计数刷新、先写部分数据后补全</td>
+              </tr>
+              <tr>
+                <td class="p-3 font-mono text-accent">update</td>
+                <td class="p-3">只更新已存在条目；条目不存在时跳过（不会新建）。url 必填，title / content 可以省略</td>
+                <td class="p-3">后续增量补全，例如只提交最新行情或最新点赞/收藏/评论数</td>
+              </tr>
+              <tr>
+                <td class="p-3 font-mono text-accent">delete</td>
+                <td class="p-3">删除当前数据源中该 URL 的条目及其观测和 AI 分析记录；不会跨数据源误删</td>
+                <td class="p-3">清理下线股票、已删除帖子或失效条目</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p class="text-mute dark:text-[#999] mb-3 leading-relaxed">更新规则：</p>
+        <ul class="list-disc list-inside space-y-2 text-sm text-mute dark:text-[#aaa] mb-6">
+          <li>非空的 <code class="font-mono">title</code>、<code class="font-mono">summary</code>、<code class="font-mono">content</code>、<code class="font-mono">category</code>、<code class="font-mono">origin_source</code>、<code class="font-mono">published_at</code> 会覆盖旧值，内容变短也会更新；空字段保持原值。</li>
+          <li><code class="font-mono">metadata</code> 按键合并：新值覆盖旧值，<code class="font-mono">null</code> 删除该键，空字符串忽略。</li>
+          <li>更新不会改动已读、收藏、标签等用户状态；正文变化后会重新进入 AI 分析流程。</li>
+          <li>未提供 <code class="font-mono">published_at</code> 时不会把采集时间写成发布时间，工作台会按未知发布时间处理。</li>
+          <li>更新计数型 metadata（如 <code class="font-mono">liked_count</code>、<code class="font-mono">collected_count</code>、<code class="font-mono">comment_count</code>、<code class="font-mono">score</code> 等）会记录观测样本，供工作台计算增速。</li>
+          <li>只有本轮抓取结果中再次出现的 URL 才会更新；如果旧条目已经不在返回列表中，不会主动回访。</li>
+        </ul>
+
+        <h3 class="font-mono text-xl font-semibold mb-3">增量更新与删除示例</h3>
+        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{writeProtocolCode}</code></pre>
       </section>
 
       <!-- 8. Advanced Example -->

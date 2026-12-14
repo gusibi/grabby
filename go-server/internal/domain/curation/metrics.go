@@ -8,8 +8,9 @@ import (
 )
 
 type Metrics struct {
-	Platform, Author                    string
-	Views, Likes, Saves, Replies, Score int
+	Known                                               uint8 `json:",omitempty"`
+	Platform, Author                                    string
+	Views, Likes, Saves, Replies, Score, Shares, Quotes int
 }
 
 func metric(raw any) int {
@@ -50,9 +51,19 @@ func PublicMetrics(raw string) string {
 	}
 	out.Views = metric(m["view_count"])
 	out.Likes = max(metric(m["like_count"]), metric(m["liked_count"]), metric(m["favorite_count"]))
-	out.Saves = metric(m["collected_count"])
+	out.Saves = max(metric(m["collected_count"]), metric(m["bookmark_count"]))
+	out.Shares = max(metric(m["retweet_count"]), metric(m["share_count"]))
+	out.Quotes = metric(m["quote_count"])
 	out.Score = metric(m["score"])
 	out.Replies = max(metric(m["reply_count"]), metric(m["comment_count"]), metric(m["num_comments"]))
+	for index, keys := range [][]string{{"view_count"}, {"like_count", "liked_count", "favorite_count"}, {"reply_count", "comment_count", "num_comments"}, {"collected_count", "bookmark_count"}, {"retweet_count", "share_count", "quote_count"}} {
+		for _, key := range keys {
+			if m[key] != nil && m[key] != "" {
+				out.Known |= 1 << index
+				break
+			}
+		}
+	}
 	b, _ := json.Marshal(out)
 	return string(b)
 }

@@ -25,6 +25,7 @@ const sampleDetailMap = `{
       "title": "Java→Go无痛入门",
       "desc": "Java工程师转Go实战系列-01/07",
       "type": "normal",
+      "time": 1762870775000,
       "xsecToken": "ABADwXUo_Kq0PtaJCdZ-m__SnWnwJYPATbaoVqN6UomrQ=",
       "user": {
         "nick_name": "执一｜AI与云计算",
@@ -63,6 +64,9 @@ func TestNoteFromDetailMap(t *testing.T) {
 	}
 	if note.LikedCount != "23" || note.CollectedCount != "13" || note.CommentCount != "0" || note.ShareCount != "1" {
 		t.Errorf("interact: got %+v", note)
+	}
+	if note.PublishTime != 1762870775000 {
+		t.Errorf("publish time: got %d", note.PublishTime)
 	}
 	if len(note.Images) != 2 || note.Images[0] != "http://xhscdn.com/img1.jpg" {
 		t.Errorf("images: got %+v", note.Images)
@@ -386,6 +390,38 @@ func TestMatchesAny(t *testing.T) {
 	}
 }
 
+func TestBuildSearchURL(t *testing.T) {
+	aiURL := "https://www.xiaohongshu.com/search_result_ai?keyword=Agent&source=web_explore_feed"
+	if got := BuildSearchURL(aiURL); got != aiURL {
+		t.Fatalf("BuildSearchURL(aiURL) = %q, want %q", got, aiURL)
+	}
+	if got := BuildSearchURL("Agent"); got != "https://www.xiaohongshu.com/search_result?keyword=Agent&source=web_explore_feed" {
+		t.Fatalf("BuildSearchURL(Agent) = %q", got)
+	}
+}
+
+func TestSearchNotesFromScriptResult(t *testing.T) {
+	payload := map[string]any{
+		"domNotes": []any{
+			map[string]any{
+				"id":          "691345f70000000003010c2b",
+				"url":         "https://www.xiaohongshu.com/explore/691345f70000000003010c2b?xsec_token=tok123&xsec_source=pc_search",
+				"xsec_token":  "tok123",
+				"title":       "Agent 工作流实测",
+				"author":      "测试博主",
+				"liked_count": "1.2万",
+			},
+		},
+	}
+	notes, err := searchNotesFromScriptResult(payload, "")
+	if err != nil || len(notes) != 1 {
+		t.Fatalf("notes=%+v err=%v", notes, err)
+	}
+	if !contains(notes[0].URL, "xsec_token=tok123") || notes[0].Title != "Agent 工作流实测" {
+		t.Fatalf("unexpected note: %+v", notes[0])
+	}
+}
+
 func contains(s, sub string) bool {
 	for i := 0; i+len(sub) <= len(s); i++ {
 		if s[i:i+len(sub)] == sub {
@@ -393,4 +429,16 @@ func contains(s, sub string) bool {
 		}
 	}
 	return false
+}
+
+func TestPublishMillisNormalizesSecondsAndStrings(t *testing.T) {
+	if got := publishMillis(float64(1762870775)); got != 1762870775000 {
+		t.Fatalf("seconds: got %d", got)
+	}
+	if got := publishMillis("1762870775000"); got != 1762870775000 {
+		t.Fatalf("millisecond string: got %d", got)
+	}
+	if got := publishMillis("", nil, "not-a-time"); got != 0 {
+		t.Fatalf("invalid: got %d", got)
+	}
 }

@@ -234,3 +234,38 @@ func TestDemoGitHubIssuesPluginManifest(t *testing.T) {
 		t.Fatalf("expected config_schema and permissions in demo manifest: %+v", m)
 	}
 }
+
+func TestPluginItemActionsAndOptionalPublishTime(t *testing.T) {
+	code := `
+export const manifest = { type: "actions_demo", name: "Actions Demo" };
+export function fetch(ctx) {
+  return {
+    items: [
+      { url: "https://example.com/a", title: "Full", content: "body", metadata: { likes: 1 } },
+      { url: "https://example.com/a", action: "update", metadata: { likes: 2 } },
+      { url: "https://example.com/a", action: "delete" }
+    ]
+  };
+}
+`
+	m, err := ParseManifest(code)
+	if err != nil {
+		t.Fatalf("ParseManifest: %v", err)
+	}
+	res, _, err := ExecutePlugin(context.Background(), code, m, source.Source{ID: "s"}, HostDeps{Store: &mockStore{items: map[string]*item.ScrapedItem{}, settings: map[string]string{}}})
+	if err != nil {
+		t.Fatalf("ExecutePlugin: %v", err)
+	}
+	if len(res.Items) != 3 {
+		t.Fatalf("expected 3 items, got %d", len(res.Items))
+	}
+	if res.Items[0].Action != "upsert" || res.Items[0].PublishedAt != nil {
+		t.Fatalf("default item: %+v", res.Items[0])
+	}
+	if res.Items[1].Action != "update" || res.Items[1].Title != "" || res.Items[1].Content != "" || res.Items[1].Metadata != `{"likes":2}` {
+		t.Fatalf("update item: %+v", res.Items[1])
+	}
+	if res.Items[2].Action != "delete" {
+		t.Fatalf("delete item: %+v", res.Items[2])
+	}
+}

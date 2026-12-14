@@ -557,7 +557,7 @@ func (d *Database) migrate() error {
 		}
 	}
 	if version < 15 {
-		if err := d.migrateObservations(); err != nil {
+		if err := d.migrateObservations(15); err != nil {
 			return err
 		}
 		version = 15
@@ -621,7 +621,42 @@ CREATE TABLE IF NOT EXISTS workspace_topic_feedback(
 PRAGMA user_version=18;`); err != nil {
 			return err
 		}
-		return tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 19 {
+		if err := d.migrateObservations(19); err != nil {
+			return err
+		}
+		version = 19
+	}
+	if version < 20 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		var exists int
+		if err = tx.QueryRow("SELECT COUNT(*) FROM pragma_table_info('item_topic_keys') WHERE name='parent_key'").Scan(&exists); err != nil {
+			return err
+		}
+		if exists == 0 {
+			if _, err = tx.Exec("ALTER TABLE item_topic_keys ADD COLUMN parent_key TEXT NOT NULL DEFAULT ''"); err != nil {
+				return err
+			}
+		}
+		// Older rows used the previous entity:event prompt. Drop the derived
+		// cache so items are re-labeled with entity:subject:event.
+		if _, err = tx.Exec("DELETE FROM item_topic_keys"); err != nil {
+			return err
+		}
+		if _, err = tx.Exec("PRAGMA user_version = 20"); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

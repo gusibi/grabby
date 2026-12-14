@@ -10,6 +10,32 @@ import (
 	"go-server/internal/infrastructure/sqlite"
 )
 
+func TestActivityRewardsEngagementBeyondViews(t *testing.T) {
+	items := make([]sqlite.ScrapedItemWithAI, 2)
+	for index := range items {
+		items[index].ID = int64(index + 1)
+		items[index].URL = "https://x.com/test"
+	}
+	items[0].Metadata = curation.PublicMetrics(`{"view_count":100000,"favorite_count":20,"reply_count":1}`)
+	items[1].Metadata = curation.PublicMetrics(`{"view_count":20000,"favorite_count":500,"reply_count":50}`)
+	if scores := activity(items); scores[2] <= scores[1] {
+		t.Fatal(scores)
+	}
+	items[0].Metadata = curation.PublicMetrics(`{"view_count":100000,"reply_count":0}`)
+	items[1].Metadata = curation.PublicMetrics(`{"view_count":100000,"reply_count":15}`)
+	if scores := activity(items); scores[2] <= scores[1] {
+		t.Fatal(scores)
+	}
+	for index := range items {
+		items[index].URL = "https://www.xiaohongshu.com/explore/test"
+	}
+	items[0].Metadata = curation.PublicMetrics(`{"liked_count":"500","collected_count":"5","comment_count":"1"}`)
+	items[1].Metadata = curation.PublicMetrics(`{"liked_count":"100","collected_count":"300","comment_count":"55"}`)
+	if scores := activity(items); scores[2] <= scores[1] {
+		t.Fatal(scores)
+	}
+}
+
 func TestDailyBoardPersistenceStreakAndFollowUp(t *testing.T) {
 	db, err := sqlite.NewDatabase(filepath.Join(t.TempDir(), "streak.db"))
 	if err != nil {

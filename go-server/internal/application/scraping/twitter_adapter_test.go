@@ -100,10 +100,14 @@ func TestTwitterAdapterFetchAndDedupe(t *testing.T) {
 		t.Errorf("content missing engagement stats: %q", stored.Content)
 	}
 
-	// Second run with the same tweets should keep existing and add 0 new items.
+	tweets[0].Counters = map[string]any{"favorite_count": 51, "view_count": 200, "reply_count": 9}
 	added2, err := s.ScrapeSource(context.Background(), src)
 	if err != nil {
 		t.Fatalf("second ScrapeSource failed: %v", err)
+	}
+	updated, err := db.GetScrapedItemFullByURL(stored.URL)
+	if err != nil || updated == nil || updated.ID != stored.ID || !strings.Contains(updated.Metadata, `"favorite_count":51`) || !strings.Contains(updated.Metadata, `"view_count":200`) || !strings.Contains(updated.Metadata, `"reply_count":9`) || !strings.Contains(updated.Metadata, `"retweet_count":7`) {
+		t.Fatalf("existing tweet not refreshed: %v", err)
 	}
 	if added2 != 0 {
 		t.Fatalf("second ScrapeSource added = %d, want 0", added2)

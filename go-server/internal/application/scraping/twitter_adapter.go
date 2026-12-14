@@ -99,28 +99,20 @@ func (a *TwitterAdapter) FetchWithReports(ctx context.Context, src source.Source
 
 		title := formatTweetTitle(t)
 
-		if reason := tweetFilterReason(t, cfg); reason != "" {
-			reports = append(reports, ItemReport{
-				Title:    title,
-				URL:      tweetURL,
-				Category: category,
-				Status:   "skipped",
-				Reason:   reason,
-			})
-			continue
+		counters := t.Counters
+		if counters == nil {
+			counters = map[string]any{"view_count": t.ViewCount, "favorite_count": t.FavoriteCount, "reply_count": t.ReplyCount, "retweet_count": t.RetweetCount, "quote_count": t.QuoteCount}
 		}
-
-		keptForArchive = append(keptForArchive, t)
-
 		// Skip tweets already stored in the library so periodic timeline polling
 		// does not re-trigger AI analysis on the same tweets.
 		if a.scraper != nil && a.scraper.db != nil {
 			if existing, err := a.scraper.db.GetScrapedItemFullByURL(tweetURL); err == nil && existing != nil {
-				_ = a.scraper.db.PatchItemCounters(existing.ID, map[string]any{
-					"view_count":     t.ViewCount,
-					"favorite_count": t.FavoriteCount,
-					"reply_count":    t.ReplyCount,
-				})
+				if err := a.scraper.db.PatchItemCounters(existing.ID, counters); err != nil {
+					return nil, nil, err
+				}
+				if tweetFilterReason(t, cfg) == "" {
+					keptForArchive = append(keptForArchive, t)
+				}
 				reports = append(reports, ItemReport{
 					ItemID:   existing.ID,
 					Title:    firstNonEmpty(existing.Title, title),
@@ -139,6 +131,18 @@ func (a *TwitterAdapter) FetchWithReports(ctx context.Context, src source.Source
 				continue
 			}
 		}
+		if reason := tweetFilterReason(t, cfg); reason != "" {
+			reports = append(reports, ItemReport{
+				Title:    title,
+				URL:      tweetURL,
+				Category: category,
+				Status:   "skipped",
+				Reason:   reason,
+			})
+			continue
+		}
+
+		keptForArchive = append(keptForArchive, t)
 
 		var fetchedArticleTitle, fetchedArticleBody, fetchedArticleURL string
 		var articleTextResult *source.FetchTextResult
@@ -211,11 +215,9 @@ func (a *TwitterAdapter) FetchWithReports(ctx context.Context, src source.Source
 			"tweet_id":       t.ID,
 			"author":         t.Author,
 			"author_name":    t.AuthorName,
-			"favorite_count": t.FavoriteCount,
-			"retweet_count":  t.RetweetCount,
-			"reply_count":    t.ReplyCount,
-			"quote_count":    t.QuoteCount,
-			"view_count":     t.ViewCount,
+		}
+		for key, value := range counters {
+			meta[key] = value
 		}
 		if len(t.Media) > 0 {
 			meta["media"] = t.Media

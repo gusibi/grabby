@@ -374,7 +374,7 @@ func (d *Database) FinalizeFetchLog(logID int64, overrideStatus, summary, errMsg
 		switch e.Status {
 		case "stored":
 			added++
-		case "updated":
+		case "updated", "deleted":
 			updated++
 		case "failed":
 			failed++

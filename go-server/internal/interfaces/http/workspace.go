@@ -360,7 +360,7 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 				failed++
 			}
 		}
-		summary := fmt.Sprintf("搜集完成：%d 个数据源 · 新增 %d 条 · 更新 %d 条", len(results), added, updated)
+		summary := fmt.Sprintf("搜集完成：%d 个数据源 · 新增 %d 条 · 更新 %d 条 · 当前入选 %d 条", len(results), added, updated, len(board.Items))
 		if truncatedBatch {
 			summary += fmt.Sprintf("（共 %d 个启用源，已优先采集最久未更新的 %d 个）", totalEnabled, maxManualCollect)
 		}
@@ -404,7 +404,8 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 		}
 		clustered := 0
 		if len(uncached) > 0 {
-			ctx, cancel := context.WithTimeout(c.Request().Context(), 2*time.Minute)
+			// Topic labeling may run a second, small alias-normalization call.
+			ctx, cancel := context.WithTimeout(c.Request().Context(), 5*time.Minute)
 			defer cancel()
 			tracker.Log(id, taskID, "info", "调用模型 %s 提取 %d 条素材的标准化事件键…", modelName, len(uncached))
 			keys, err := d.AIEngine.ClusterWorkspaceItems(ctx, uncached)
@@ -413,7 +414,7 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 				return detailErr(c, 422, err.Error())
 			}
 			tracker.Update(id, taskID, len(keys), len(uncached), fmt.Sprintf("模型已返回 %d 条归类键，正在写入本地缓存…", len(keys)))
-			if err := d.DB.SaveItemTopicKeys(keys); err != nil {
+			if err := d.DB.SaveTopicKeys(keys); err != nil {
 				tracker.Finish(id, taskID, "", "保存聚类结果失败")
 				return detailErr(c, 500, "保存聚类结果失败")
 			}
@@ -482,6 +483,17 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 			return detailErr(c, 400, "素材读取失败，请检查工作台绑定的频道是否仍然存在")
 		}
 		return c.JSON(200, items)
+	})
+	api.GET("/workspaces/:id/selection-audit", func(c echo.Context) error {
+		id, err := paramInt64(c)
+		if err != nil {
+			return err
+		}
+		audit, err := d.DB.WorkspaceSelectionAudit(id, time.Now())
+		if err != nil {
+			return detailErr(c, 400, "无法读取入选说明，请确认工作台可用")
+		}
+		return c.JSON(200, audit)
 	})
 	api.GET("/workspaces/:id/results", func(c echo.Context) error {
 		id, err := strconv.ParseInt(c.Param("id"), 10, 64)

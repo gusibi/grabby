@@ -19,7 +19,7 @@ type ItemReport struct {
 	URL        string
 	Category   string
 	ItemID     int64
-	Status     string // stored, updated, kept_existing, skipped, no_public_text, failed, pending
+	Status     string // stored, updated, deleted, kept_existing, skipped, no_public_text, failed, pending
 	Reason     string
 	ErrorStage string // access, extract, persist
 	Texts      []source.FetchTextResult
@@ -140,7 +140,7 @@ func (r *scrapeRun) counts() (stored, updated, skipped, failed, pending int) {
 		switch pr.report.Status {
 		case "stored":
 			stored++
-		case "updated":
+		case "updated", "deleted":
 			updated++
 		case "failed":
 			failed++

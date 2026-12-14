@@ -3,11 +3,13 @@ package curation
 import (
 	"regexp"
 	"strings"
-	"unicode"
 )
 
-var productVersion = regexp.MustCompile(`(?i)\b(claude(?:[- ](?:opus|sonnet|haiku|code))?|gpt|qwen|deepseek|gemini|llama|cursor|codex|flux|grok|veo|sora|mistral|windsurf|cline|runway|kling|midjourney|perplexity|notebooklm|manus|devin|copilot)[- ]?v?([0-9]+(?:\.[0-9]+)*(?:[a-z]+)?)(?:[- ](pro|mini|flash|lite|max|turbo|opus|sonnet|haiku|preview|nano|ultra))?\b`)
-var releaseVerb = regexp.MustCompile(`(?i)\b(releases?|launches|announces|released|launched|introducing|debuts|announced)\b|正式发布|上线|推出|发布|官宣`)
+// productVersion accepts a release verb (or punctuation) between the product
+// name and its version, so Chinese headlines like "DeepSeek 发布 V4.1" and
+// English "DeepSeek-V4.1" produce the same identity.
+var productVersion = regexp.MustCompile(`(?i)\b(claude(?:[- ](?:opus|sonnet|haiku|code))?|gpt|qwen|deepseek|gemini|llama|cursor|codex|flux|grok|veo|sora|mistral|windsurf|cline|runway|kling|midjourney|perplexity|notebooklm|manus|devin|copilot)(?:\s*(?:正式)?(?:发布|开源|上线|推出|官宣))?[\s-]*v?([0-9]+(?:\.[0-9]+)*(?:[a-z]+)?)(?:[\s-](pro|mini|flash|lite|max|turbo|opus|sonnet|haiku|preview|nano|ultra))?\b`)
+var releaseVerb = regexp.MustCompile(`(?i)\b(releases?|launches|announces|released|launched|introducing|debuts|announced|is here|is live|now live|now available|available now|out now|has arrived)\b|正式发布|上线|推出|发布|官宣`)
 var otherEvent = regexp.MustCompile(`(?i)\b(price|pricing|leak|rumor|review|benchmark|vs|comparison|tutorial|delay|coming|soon|might|will|may|not|fake|api)\b|传闻|即将|或将|未发布|预告|价格|降价|对比|教程|实测|评测|跑分|泄露|辟谣|[?？]`)
 
 // Join only multilingual release headlines with a shared versioned product.
@@ -17,17 +19,22 @@ func releaseKey(title string) string {
 		return ""
 	}
 	matches := productVersion.FindAllStringSubmatch(title, -1)
-	if len(matches) != 1 {
+	keys := map[string]bool{}
+	for _, m := range matches {
+		name := strings.ToLower(strings.NewReplacer("-", "", " ", "").Replace(m[1]))
+		key := name + ":" + strings.ToLower(m[2])
+		if m[3] != "" {
+			key += ":" + strings.ToLower(m[3])
+		}
+		keys[key] = true
+	}
+	// Ambiguous headlines that mention several versions are not a reliable
+	// event identity; fall back to title similarity instead.
+	if len(keys) != 1 {
 		return ""
 	}
-	m := matches[0]
-	name := strings.ToLower(strings.NewReplacer("-", "", " ", "").Replace(m[1]))
-	kind := "release"
-	if strings.Contains(title, "开源") || strings.Contains(strings.ReplaceAll(strings.ToLower(title), "-", " "), "open source") {
-		kind = "open"
+	for k := range keys {
+		return k
 	}
-	return kind + ":" + name + ":" + strings.ToLower(m[2]+":"+m[3])
-}
-func hasHan(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Han, r) })
+	return ""
 }

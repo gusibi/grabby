@@ -643,8 +643,25 @@ func (c *Client) toggleSource(id string, enabled bool) error {
 	return c.post(sourcePath(id)+"/toggle", map[string]int{"enabled": v}, nil)
 }
 
+type SourceRunResult struct {
+	Success      bool   `json:"success"`
+	ItemsAdded   int    `json:"items_added"`
+	ItemsUpdated int    `json:"items_updated"`
+	ItemsSkipped int    `json:"items_skipped"`
+	ItemsFailed  int    `json:"items_failed"`
+	Status       string `json:"status"`
+	Summary      string `json:"summary"`
+}
+
+func (c *Client) runSourceWithResult(id string) (SourceRunResult, error) {
+	var out SourceRunResult
+	err := c.postLong(sourcePath(id)+"/run", map[string]any{}, &out)
+	return out, err
+}
+
 func (c *Client) runSource(id string) error {
-	return c.postLong(sourcePath(id)+"/run", map[string]any{}, nil)
+	_, err := c.runSourceWithResult(id)
+	return err
 }
 
 func (c *Client) deleteSource(id string) error {
@@ -656,6 +673,26 @@ func (c *Client) saveSource(form SourceForm, editing bool) error {
 		return c.put(sourcePath(form.ID), form, nil)
 	}
 	return c.post("/api/sources", form, nil)
+}
+
+type SourcesImportResult struct {
+	Success          bool     `json:"success"`
+	SourcesCreated   int      `json:"sources_created"`
+	SourcesUpdated   int      `json:"sources_updated"`
+	PluginsInstalled int      `json:"plugins_installed"`
+	PluginsSkipped   int      `json:"plugins_skipped"`
+	Warnings         []string `json:"warnings"`
+}
+
+func (c *Client) sourcesExport() ([]byte, error) {
+	raw, _, err := c.rawGet("/api/sources/export")
+	return raw, err
+}
+
+func (c *Client) sourcesImport(raw []byte) (SourcesImportResult, error) {
+	var out SourcesImportResult
+	err := c.rawPost("/api/sources/import", raw, &out)
+	return out, err
 }
 
 func (c *Client) saveAISettings(s AISettings) error {

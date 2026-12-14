@@ -241,7 +241,7 @@ func TestXiaohongshuProviderEnrichesFullContentAndDedupsTokenURL(t *testing.T) {
 	}
 	xp.fetchNoteFn = func(_ context.Context, noteURL string, _ XiaohongshuConfig) (*xiaohongshu.Note, error) {
 		detailCalls++
-		if !strings.Contains(noteURL, "xsec_token=tok1") {
+		if !strings.Contains(noteURL, "xsec_token="+token) {
 			t.Fatalf("expected tokenized URL for detail fetch, got %q", noteURL)
 		}
 		return &xiaohongshu.Note{
@@ -252,8 +252,9 @@ func TestXiaohongshuProviderEnrichesFullContentAndDedupsTokenURL(t *testing.T) {
 			AuthorID:       "62c98736000000001501e075",
 			LikedCount:     "827",
 			CollectedCount: "520",
-			CommentCount:   "35",
-			Images:         []string{"https://img.example.com/1.jpg", "https://img.example.com/2.jpg"},
+			CommentCount:   []string{"35", "42"}[detailCalls-1],
+			ViewCount:      "1200", ShareCount: "51",
+			Images: []string{"https://img.example.com/1.jpg", "https://img.example.com/2.jpg"},
 			Comments: []xiaohongshu.Comment{
 				{
 					Author:    "读者甲",
@@ -288,9 +289,9 @@ func TestXiaohongshuProviderEnrichesFullContentAndDedupsTokenURL(t *testing.T) {
 	if detailCalls != 1 {
 		t.Fatalf("expected 1 detail fetch, got %d", detailCalls)
 	}
-	stored, err := db.GetScrapedItemFullByURL("https://www.xiaohongshu.com/explore/n3")
-	if err != nil || stored == nil {
-		t.Fatalf("expected canonical URL item stored: %v", err)
+	stored, err := db.FindScrapedItemByURLPrefix("https://www.xiaohongshu.com/explore/n3")
+	if err != nil || stored == nil || !strings.Contains(stored.URL, "xsec_token=tok1") {
+		t.Fatalf("expected tokenized URL item stored: stored=%+v err=%v", stored, err)
 	}
 	if !strings.Contains(stored.Content, "这是完整的正文内容") || !strings.Contains(stored.Content, "https://img.example.com/2.jpg") || !strings.Contains(stored.Content, "### 热门评论") {
 		t.Fatalf("expected full body, images, and comments in stored content, got:\n%s", stored.Content)
@@ -299,13 +300,76 @@ func TestXiaohongshuProviderEnrichesFullContentAndDedupsTokenURL(t *testing.T) {
 		t.Fatalf("expected enriched collected_count in metadata, got: %s", stored.Metadata)
 	}
 
-	// Second run with rotated xsec_token must dedup and skip detail fetch.
 	token = "tok2"
 	added2, _, err := s.RunSource(context.Background(), src, "manual")
 	if err != nil || added2 != 0 {
 		t.Fatalf("second run should dedup: added=%d err=%v", added2, err)
 	}
-	if detailCalls != 1 {
-		t.Fatalf("expected no second detail fetch on existing item, got %d", detailCalls)
+	updated, err := db.FindScrapedItemByURLPrefix("https://www.xiaohongshu.com/explore/n3")
+	if err != nil || updated == nil || updated.ID != stored.ID || !strings.Contains(updated.URL, "xsec_token=tok2") || detailCalls != 2 || !strings.Contains(updated.Metadata, `"comment_count":"42"`) || !strings.Contains(updated.Metadata, `"view_count":"1200"`) || !strings.Contains(updated.Metadata, `"share_count":"51"`) {
+		t.Fatalf("existing note not refreshed: calls=%d updated=%+v err=%v", detailCalls, updated, err)
+	}
+}
+
+func TestXiaohongshuProviderStoresPublishTimeMetricsAndSkipsOldNotes(t *testing.T) {
+	db, _ := newBenchmarkDB(t)
+	s := newFastScraper(db)
+	xp := NewXiaohongshuProvider(s)
+	xp.detailPause = 0
+	recent := time.Now().Add(-2 * time.Hour).UnixMilli()
+	old := time.Now().AddDate(0, 0, -30).UnixMilli()
+
+	xp.fetchFn = func(_ context.Context, _ source.Source, _ XiaohongshuConfig) ([]xiaohongshu.Note, error) {
+		return []xiaohongshu.Note{
+			{ID: "recent", Title: "新笔记", Author: "作者A", LikedCount: "10", URL: "https://www.xiaohongshu.com/explore/recent"},
+			{ID: "old", Title: "旧笔记", Author: "作者B", LikedCount: "10", URL: "https://www.xiaohongshu.com/explore/old"},
+		}, nil
+	}
+	xp.fetchNoteFn = func(_ context.Context, noteURL string, _ XiaohongshuConfig) (*xiaohongshu.Note, error) {
+		published := recent
+		id := "recent"
+		if strings.Contains(noteURL, "/old") {
+			published = old
+			id = "old"
+		}
+		return &xiaohongshu.Note{
+			ID:             id,
+			Title:          "标题 " + id,
+			Desc:           "完整正文",
+			LikedCount:     "1200",
+			CollectedCount: "340",
+			CommentCount:   "56",
+			ShareCount:     "78",
+			ViewCount:      "9000",
+			PublishTime:    published,
+		}, nil
+	}
+	if err := s.RegisterProvider(xp); err != nil {
+		t.Fatalf("register provider: %v", err)
+	}
+	src := source.Source{ID: "src-xhs-age", Name: "小红书", Type: "xiaohongshu", Config: `{"mode":"search","query":"AI","max_age_days":7}`, Category: "AI", Enabled: 1}
+	insertTestSource(t, db, src)
+
+	added, _, err := s.RunSource(context.Background(), src, "manual")
+	if err != nil {
+		t.Fatalf("RunSource: %v", err)
+	}
+	if added != 1 {
+		t.Fatalf("expected only recent note stored, got %d", added)
+	}
+	stored, err := db.FindScrapedItemByURLPrefix("https://www.xiaohongshu.com/explore/recent")
+	if err != nil || stored == nil {
+		t.Fatalf("recent note missing: %v", err)
+	}
+	if stored.PublishedAt == nil || time.Since(*stored.PublishedAt) > 3*time.Hour {
+		t.Fatalf("expected real publish time ~2h ago, got %v", stored.PublishedAt)
+	}
+	for _, want := range []string{`"liked_count":"1200"`, `"collected_count":"340"`, `"comment_count":"56"`, `"share_count":"78"`, `"view_count":"9000"`} {
+		if !strings.Contains(stored.Metadata, want) {
+			t.Fatalf("metadata missing %s: %s", want, stored.Metadata)
+		}
+	}
+	if old, _ := db.FindScrapedItemByURLPrefix("https://www.xiaohongshu.com/explore/old"); old != nil {
+		t.Fatalf("old note should be filtered by max_age_days")
 	}
 }

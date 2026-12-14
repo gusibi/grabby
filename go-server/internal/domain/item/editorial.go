@@ -3,7 +3,7 @@ package item
 import "strings"
 
 type EditorialFilter struct {
-	Authors          string   `json:"-"`
+	Authors          string `json:"-"`
 	Groups           []string
 	SourceIDs        []string `json:",omitempty"`
 	Include, Exclude string

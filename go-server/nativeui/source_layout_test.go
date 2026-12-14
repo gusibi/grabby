@@ -67,3 +67,23 @@ func TestSourcePluginLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestSourcesToolbarShowsTransferActions(t *testing.T) {
+	for _, size := range [][2]int{{580, 690}, {1180, 780}} {
+		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
+			a := fixtureApp()
+			a.view = "sources"
+			tester := ui.NewTester(a.View, float32(size[0]), float32(size[1]))
+			tester.Frame()
+			for _, label := range []string{tr("Import"), tr("Export"), tr("Run all")} {
+				rect, ok := tester.Find(label)
+				if !ok || rect.W <= 0 || rect.H <= 0 {
+					t.Fatalf("%q missing from the sources toolbar", label)
+				}
+				if rect.X < 0 || rect.X+rect.W > float32(size[0]) {
+					t.Fatalf("%q escapes the window: %+v", label, rect)
+				}
+			}
+		})
+	}
+}

@@ -818,10 +818,43 @@ func parsePluginReturn(val goja.Value, src source.Source, manifest Manifest) (*i
 			break
 		}
 		itemURL := strings.TrimSpace(strFromMap(m, "url"))
+		action := strings.ToLower(strings.TrimSpace(strFromMap(m, "action")))
+		if action == "" {
+			action = "upsert"
+		}
+		switch action {
+		case "upsert", "update", "delete":
+		default:
+			return nil, fmt.Errorf("unsupported item action %q (use upsert, update, or delete)", action)
+		}
 		title := strings.TrimSpace(strFromMap(m, "title"))
-		if itemURL == "" || title == "" {
+		if itemURL == "" {
 			continue
 		}
+		if action == "upsert" && title == "" {
+			continue
+		}
+		if action == "delete" {
+			displayTitle := firstNonEmpty(title, itemURL)
+			origin := firstNonEmpty(strFromMap(m, "origin_source"), src.Name, manifest.Name)
+			cat := firstNonEmpty(strFromMap(m, "category"), defaultCat)
+			outItems = append(outItems, item.ScrapedItem{
+				SourceID:       src.ID,
+				OriginSource:   origin,
+				Title:          displayTitle,
+				URL:            itemURL,
+				Category:       cat,
+				SourceCategory: src.Category,
+				Action:         action,
+			})
+			reports = append(reports, ingestion.ItemReport{
+				Title:    displayTitle,
+				URL:      itemURL,
+				Category: cat,
+			})
+			continue
+		}
+
 		summary := strings.TrimSpace(strFromMap(m, "summary"))
 		content := strings.TrimSpace(strFromMap(m, "content"))
 		if content == "" {
@@ -842,15 +875,15 @@ func parsePluginReturn(val goja.Value, src source.Source, manifest Manifest) (*i
 			pub = parseFlexibleTime(m["publishedAt"])
 		}
 		if pub == nil {
-			now := time.Now()
-			pub = &now
+			pub = parseFlexibleTime(m["publishedTime"])
 		}
-		metaStr := "{}"
+		metaStr := ""
 		if meta, ok := m["metadata"]; ok && meta != nil {
 			if b, err := json.Marshal(meta); err == nil {
 				metaStr = string(b)
 			}
 		}
+		displayTitle := firstNonEmpty(title, itemURL)
 
 		outItems = append(outItems, item.ScrapedItem{
 			SourceID:       src.ID,
@@ -863,20 +896,24 @@ func parsePluginReturn(val goja.Value, src source.Source, manifest Manifest) (*i
 			SourceCategory: src.Category,
 			PublishedAt:    pub,
 			Metadata:       metaStr,
+			Action:         action,
 		})
-		reports = append(reports, ingestion.ItemReport{
-			Title:    title,
+		rep := ingestion.ItemReport{
+			Title:    displayTitle,
 			URL:      itemURL,
 			Category: cat,
-			Status:   "stored",
-			Texts: []source.FetchTextResult{{
+		}
+		if content != "" || summary != "" {
+			rep.Status = "stored"
+			rep.Texts = []source.FetchTextResult{{
 				Kind:   "content",
 				Status: "stored",
 				Source: "plugin:" + manifest.Type,
 				URL:    itemURL,
 				Chars:  len([]rune(content)),
-			}},
-		})
+			}}
+		}
+		reports = append(reports, rep)
 	}
 
 	return &ingestion.FetchResult{

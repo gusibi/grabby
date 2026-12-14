@@ -231,7 +231,7 @@ func (a *App) deskOpsPage() {
 							label = tr("Scheduled snapshot")
 						}
 						deskRow(func() {
-							ui.Text(r.At.Local().Format("2006-01-02 15:04:05") + " · " + label).Style(s.FontSize(13), s.FontWeight(650), s.Grow(1))
+							ui.Text(r.At.Local().Format("2006-01-02 15:04:05")+" · "+label).Style(s.FontSize(13), s.FontWeight(650), s.Grow(1))
 							metaLabel(tr("%d items · %d topics", r.Count, len(r.Groups)))
 						})
 						if i+1 < len(d.runs) {
@@ -274,7 +274,12 @@ func (a *App) renderTaskRecord(rec workspace.TaskRecord, expandLogs bool) {
 		if rec.Error != "" {
 			ui.Text(rec.Error).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.MaxLines(2))
 		} else if rec.Summary != "" {
-			ui.Text(rec.Summary).Style(s.FontSize(12), s.TextColor(textSoft()), s.MaxLines(2))
+			deskRow(func() {
+				ui.Text(rec.Summary).Style(s.FontSize(12), s.TextColor(textSoft()), s.Grow(1), s.MinWidth(0), s.MaxLines(2))
+				if rec.Kind == "collect" && !rec.Running {
+					quietButton(tr("Why not selected?")).Style(s.FontSize(11.5), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(a.openSelectionAudit))
+				}
+			})
 		} else if rec.Step != "" {
 			ui.Text(rec.Step).Style(s.FontSize(12), s.TextColor(orange()), s.MaxLines(2))
 		}

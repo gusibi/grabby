@@ -36,7 +36,11 @@ type workspaceState struct {
 	angleID                            int64
 	notes                              map[int64]*topicNote
 	advanced, scopeAdvanced, quickPaid bool
-	setupTab                           string // "", "sources", "config", "ops"
+	setupTab                           string // "", "sources", "config", "ops", "audit"
+	audit                              *curation.SelectionAudit
+	auditLoading                       bool
+	auditErr                           string
+	auditFilter                        string
 	previewKey, previewText, quickCost string
 	previewTimer                       *time.Timer
 	readyID                            int64
@@ -90,6 +94,7 @@ type deskTopic struct {
 	growth                           []curation.Growth
 	momentum                         int
 	engagement                       int
+	velocity                         int
 	boost                            int
 	items                            []Item
 	sources, score, quality, recency int
@@ -107,7 +112,7 @@ func deskTopics(items []Item, groups []curation.TopicSample) []deskTopic {
 	}
 	var topics []deskTopic
 	for _, g := range groups {
-		t := deskTopic{awaitingSample: g.AwaitingSample, firstPublished: g.FirstPublished, estimated: g.Estimated, accelerating: g.Accelerating, platforms: g.Platforms, risingPlatforms: g.RisingPlatforms, sourceScore: g.SourceScore, crossScore: g.CrossScore, growth: g.Growth, momentum: g.Momentum, engagement: g.Engagement, boost: g.Boost, rank: g.Rank, latest: g.Latest, quality: g.Quality, recency: g.Recency, sources: g.Sources, score: g.Score}
+		t := deskTopic{awaitingSample: g.AwaitingSample, firstPublished: g.FirstPublished, estimated: g.Estimated, accelerating: g.Accelerating, platforms: g.Platforms, risingPlatforms: g.RisingPlatforms, sourceScore: g.SourceScore, crossScore: g.CrossScore, growth: g.Growth, momentum: g.Momentum, engagement: g.Engagement, velocity: g.Velocity, boost: g.Boost, rank: g.Rank, latest: g.Latest, quality: g.Quality, recency: g.Recency, sources: g.Sources, score: g.Score}
 		for _, id := range g.IDs {
 			if it, ok := byID[id]; ok {
 				t.items = append(t.items, it)
@@ -285,6 +290,9 @@ func (a *App) openDesk(id int64, refresh bool) {
 				next.err = err.Error()
 			}
 			*s = next
+			if err == nil && s.currentTab() == "audit" && s.active.ID != 0 {
+				a.loadSelectionAudit(s.active.ID)
+			}
 			if err == nil && !refresh && s.active.ID != 0 && !s.active.Archived {
 				a.triggerBackgroundSync(s.active.ID, seq)
 			}

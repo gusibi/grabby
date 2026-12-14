@@ -2,6 +2,7 @@ package curation
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -20,7 +21,18 @@ const (
 	clusterWindow         = 36 * time.Hour
 	semanticClusterWindow = 72 * time.Hour
 	jaccardThreshold      = 0.48
+	containmentThreshold  = 0.75
 )
+
+var versionPattern = regexp.MustCompile(`(?i)\bv?([0-9]+(?:\.[0-9]+)+)`)
+
+type clusterSig struct {
+	eventKey     string
+	release      string
+	canonicalURL string
+	tokens       map[string]struct{}
+	ts           time.Time
+}
 
 // ClusterItems groups items describing the same story within a 36h window.
 // The highest-scoring (or VIP, then newest) item becomes Primary, and the rest
@@ -35,25 +47,15 @@ func ClusterItems(items []item.ScrapedItemWithAI) []StoryCluster {
 		return out
 	}
 
-	type sig struct {
-		eventKey     string
-		release      string
-		han          bool
-		canonicalURL string
-		tokens       map[string]struct{}
-		ts           time.Time
-	}
-
-	sigs := make([]sig, len(items))
+	sigs := make([]clusterSig, len(items))
 	for i, it := range items {
 		ts := it.FetchedAt
 		if it.PublishedAt != nil && !it.PublishedAt.IsZero() {
 			ts = *it.PublishedAt
 		}
-		sigs[i] = sig{
-			eventKey:     strings.TrimSpace(strings.ToLower(it.EventKey)),
+		sigs[i] = clusterSig{
+			eventKey:     normalizeEventKey(it.EventKey),
 			release:      releaseKey(it.Title),
-			han:          hasHan(it.Title),
 			canonicalURL: normalizeURLForCluster(it.URL),
 			tokens:       tokenizeTitle(it.Title),
 			ts:           ts,
@@ -61,59 +63,83 @@ func ClusterItems(items []item.ScrapedItemWithAI) []StoryCluster {
 	}
 
 	clusters := make([]StoryCluster, 0, len(items))
-	clusterSigs := make([]sig, 0, len(items))
+	// Compare against every member, not only the current primary. Otherwise a
+	// long tweet that becomes the primary hides a short RSS headline that the
+	// next article would have matched.
+	clusterSigs := make([][]clusterSig, 0, len(items))
 
 	for i, it := range items {
 		matched := -1
-		for cIdx, cs := range clusterSigs {
-			if sigs[i].eventKey != "" && cs.eventKey != "" {
-				if sigs[i].eventKey == cs.eventKey && withinWindow(sigs[i].ts, cs.ts, semanticClusterWindow) {
-					matched = cIdx
-					break
-				}
-				if sigs[i].canonicalURL == "" || sigs[i].canonicalURL != cs.canonicalURL {
-					continue
-				}
-			}
-			if !withinWindow(sigs[i].ts, cs.ts, clusterWindow) {
-				continue
-			}
-			if sigs[i].canonicalURL != "" && sigs[i].canonicalURL == cs.canonicalURL {
-				matched = cIdx
-				break
-			}
-			if sigs[i].release != "" && cs.release != "" {
-				if sigs[i].release != cs.release {
-					continue
-				}
-				if sigs[i].han != cs.han {
+		for cIdx, members := range clusterSigs {
+			for _, cs := range members {
+				if sameStory(sigs[i], cs) {
 					matched = cIdx
 					break
 				}
 			}
-			if titleJaccard(sigs[i].tokens, cs.tokens) >= jaccardThreshold {
-				matched = cIdx
+			if matched >= 0 {
 				break
 			}
 		}
 
 		if matched < 0 {
 			clusters = append(clusters, StoryCluster{Primary: it})
-			clusterSigs = append(clusterSigs, sigs[i])
+			clusterSigs = append(clusterSigs, []clusterSig{sigs[i]})
 			continue
 		}
 
+		clusterSigs[matched] = append(clusterSigs[matched], sigs[i])
 		if betterPrimary(it, clusters[matched].Primary) {
 			oldPrimary := clusters[matched].Primary
 			clusters[matched].Primary = it
 			clusters[matched].Related = append(clusters[matched].Related, oldPrimary)
-			clusterSigs[matched] = sigs[i]
 		} else {
 			clusters[matched].Related = append(clusters[matched].Related, it)
 		}
 	}
 
 	return clusters
+}
+
+// normalizeEventKey treats the AI's "misc:<id>" sentinel as no key. Otherwise
+// two unrelated fallback items would look like two conflicting real events and
+// block deterministic title/release matching even when their titles match.
+func normalizeEventKey(raw string) string {
+	k := strings.TrimSpace(strings.ToLower(raw))
+	if strings.HasPrefix(k, "misc:") {
+		return ""
+	}
+	return k
+}
+
+func sameStory(a, b clusterSig) bool {
+	if a.eventKey != "" && b.eventKey != "" {
+		if a.eventKey == b.eventKey && withinWindow(a.ts, b.ts, semanticClusterWindow) {
+			return true
+		}
+		if a.canonicalURL == "" || a.canonicalURL != b.canonicalURL {
+			return false
+		}
+	}
+	if !withinWindow(a.ts, b.ts, clusterWindow) {
+		return false
+	}
+	if a.canonicalURL != "" && a.canonicalURL == b.canonicalURL {
+		return true
+	}
+	if a.release != "" && b.release != "" {
+		// Different releases of the same product must never merge by tokens.
+		return a.release == b.release
+	}
+	if titleJaccard(a.tokens, b.tokens) >= jaccardThreshold {
+		return true
+	}
+	// Versioned product titles are often longer or shorter than the source
+	// headline (a tweet adds commentary, an RSS title omits the verb).
+	// Containment catches these without merging titles that only share a brand,
+	// and a shared version token guards against 4.1/4.2 false positives.
+	inter, containment := tokenOverlap(a.tokens, b.tokens)
+	return inter >= 3 && containment >= containmentThreshold && sharesVersionToken(a.tokens, b.tokens)
 }
 
 func betterPrimary(cand, cur item.ScrapedItemWithAI) bool {
@@ -169,6 +195,12 @@ func tokenizeTitle(title string) map[string]struct{} {
 	var word []rune
 	var cjkRun []rune
 
+	// Keep dotted versions intact (v4.1 vs v4.2) instead of letting the word
+	// scanner collapse both to "v4".
+	for _, m := range versionPattern.FindAllStringSubmatch(title, -1) {
+		out["v"+strings.ToLower(m[1])] = struct{}{}
+	}
+
 	flushWord := func() {
 		if len(word) >= 2 {
 			w := strings.ToLower(string(word))
@@ -222,6 +254,39 @@ func titleJaccard(a, b map[string]struct{}) float64 {
 	}
 	union := len(a) + len(b) - inter
 	return float64(inter) / float64(union)
+}
+
+// tokenOverlap returns the intersection size and containment (intersection
+// divided by the smaller title). Containment handles the common case where a
+// tweet title adds commentary to a short source headline.
+func tokenOverlap(a, b map[string]struct{}) (int, float64) {
+	if len(a) == 0 || len(b) == 0 {
+		return 0, 0
+	}
+	inter := 0
+	for k := range a {
+		if _, ok := b[k]; ok {
+			inter++
+		}
+	}
+	small := min(len(a), len(b))
+	return inter, float64(inter) / float64(small)
+}
+
+func sharesVersionToken(a, b map[string]struct{}) bool {
+	for k := range a {
+		if !isVersionToken(k) {
+			continue
+		}
+		if _, ok := b[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func isVersionToken(s string) bool {
+	return strings.HasPrefix(s, "v") && strings.Contains(s, ".")
 }
 
 func isStopWord(w string) bool {

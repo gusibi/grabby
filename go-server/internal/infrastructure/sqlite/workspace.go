@@ -327,23 +327,27 @@ func (d *Database) attachEventKeys(items []ScrapedItemWithAI) {
 		index[it.ID] = i
 	}
 	encoded, _ := json.Marshal(ids)
-	rows, err := d.db.Query(`SELECT item_id, event_key FROM item_topic_keys WHERE item_id IN (SELECT value FROM json_each(?))`, string(encoded))
+	rows, err := d.db.Query(`SELECT item_id, event_key, COALESCE(parent_key,'') FROM item_topic_keys WHERE item_id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id int64
-		var key string
-		if rows.Scan(&id, &key) == nil {
+		var key, parent string
+		if rows.Scan(&id, &key, &parent) == nil {
 			if idx, ok := index[id]; ok {
 				items[idx].EventKey = key
+				items[idx].ParentKey = parent
 			}
 		}
 	}
 }
 
-func (d *Database) SaveItemTopicKeys(keys map[int64]string) error {
+// SaveTopicKeys persists both the exact clustering key and its display-only
+// parent roll-up. The legacy string map helper stays for callers that only
+// need an event key.
+func (d *Database) SaveTopicKeys(keys map[int64]curation.TopicKey) error {
 	if len(keys) == 0 {
 		return nil
 	}
@@ -353,22 +357,31 @@ func (d *Database) SaveItemTopicKeys(keys map[int64]string) error {
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
-	stmt, err := tx.Prepare(`INSERT INTO item_topic_keys(item_id, event_key, updated_at) VALUES(?,?,?)
-		ON CONFLICT(item_id) DO UPDATE SET event_key=excluded.event_key, updated_at=excluded.updated_at`)
+	stmt, err := tx.Prepare(`INSERT INTO item_topic_keys(item_id, event_key, parent_key, updated_at) VALUES(?,?,?,?)
+		ON CONFLICT(item_id) DO UPDATE SET event_key=excluded.event_key, parent_key=excluded.parent_key, updated_at=excluded.updated_at`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
-	for id, key := range keys {
-		key = strings.TrimSpace(strings.ToLower(key))
+	for id, topic := range keys {
+		key := strings.TrimSpace(strings.ToLower(topic.Key))
 		if id <= 0 || key == "" {
 			continue
 		}
-		if _, err := stmt.Exec(id, key, now); err != nil {
+		parent := strings.TrimSpace(strings.ToLower(topic.ParentKey))
+		if _, err := stmt.Exec(id, key, parent, now); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+func (d *Database) SaveItemTopicKeys(keys map[int64]string) error {
+	topicKeys := make(map[int64]curation.TopicKey, len(keys))
+	for id, key := range keys {
+		topicKeys[id] = curation.TopicKey{Key: key}
+	}
+	return d.SaveTopicKeys(topicKeys)
 }
 
 // WorkspaceSources inspects all configured sources and classifies which ones

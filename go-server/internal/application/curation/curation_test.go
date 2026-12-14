@@ -120,3 +120,56 @@ func TestSemanticEventKeyClustering(t *testing.T) {
 		t.Fatalf("expected bilingual items to merge under shared event key, got %+v", got[0])
 	}
 }
+
+// The AI emits misc:<id> for broad/opinion items. Those sentinels are not
+// real event keys: two items must still fall back to title/release matching
+// instead of being treated as two conflicting events.
+func TestMiscEventKeysDoNotBlockFallback(t *testing.T) {
+	now := time.Now()
+	items := []item.ScrapedItemWithAI{
+		{ScrapedItem: item.ScrapedItem{ID: 1, Title: "DeepSeek 发布 V4.1-Flash-1214", FetchedAt: now}, EventKey: "misc:1"},
+		{ScrapedItem: item.ScrapedItem{ID: 2, Title: "DeepSeek-V4.1-Flash-1214", FetchedAt: now}, EventKey: "misc:2"},
+		{ScrapedItem: item.ScrapedItem{ID: 3, Title: "OpenAI launches GPT-6.3", FetchedAt: now}, EventKey: "misc:3"},
+		{ScrapedItem: item.ScrapedItem{ID: 4, Title: "GPT-6.3 pricing breakdown", FetchedAt: now}, EventKey: "openai:gpt-6.3:pricing"},
+	}
+	got := ClusterItems(items)
+	if len(got) != 3 {
+		t.Fatalf("expected 3 clusters (two DeepSeek misc items merge, unrelated items stay apart), got %d: %+v", len(got), got)
+	}
+}
+
+// A long announcement tweet, a short RSS headline, a Chinese release headline
+// with the verb between product and version, and a review of the same model
+// should all become one topic.
+func TestVersionedReleaseClustersAcrossLengthsAndLanguages(t *testing.T) {
+	now := time.Now()
+	titles := []string{
+		"DeepSeek (@deepseek_ai)：🚀 DeepSeek-V4.1-Flash-1214 is here! More autonomy. Less effort. Now live...",
+		"DeepSeek 发布 V4.1-Flash-1214",
+		"DeepSeek-v4.1-Flash-1214",
+		"DeepSeek V4.1 Flash 上线 OpenRouter",
+		"DeepSeek 公布 V4.1-Flash-1214 自训练能力评测",
+	}
+	var items []item.ScrapedItemWithAI
+	for i, title := range titles {
+		items = append(items, item.ScrapedItemWithAI{ScrapedItem: item.ScrapedItem{
+			ID: int64(i + 1), Title: title, URL: "https://example.com/" + string(rune('a'+i)),
+			PublishedAt: &now, FetchedAt: now,
+		}})
+	}
+	got := ClusterItems(items)
+	if len(got) != 1 || len(got[0].Related) != len(titles)-1 {
+		t.Fatalf("expected one topic with %d related items, got %+v", len(titles)-1, got)
+	}
+}
+
+func TestDifferentVersionsStaySeparate(t *testing.T) {
+	now := time.Now()
+	items := []item.ScrapedItemWithAI{
+		{ScrapedItem: item.ScrapedItem{ID: 1, Title: "DeepSeek 发布 V4.1-Flash-1214", FetchedAt: now}},
+		{ScrapedItem: item.ScrapedItem{ID: 2, Title: "DeepSeek 发布 V4.2", FetchedAt: now}},
+	}
+	if got := ClusterItems(items); len(got) != 2 {
+		t.Fatalf("different versions merged: %+v", got)
+	}
+}

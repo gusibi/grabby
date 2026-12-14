@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -43,5 +44,54 @@ func TestRecommendationEvidence(t *testing.T) {
 	applyGrowth(one, items[:1], map[int64][]curation.Observation{1: hist[1][:1]}, now)
 	if !one[0].Estimated || one[0].Recency > 12 || one[0].Momentum != 0 || !one[0].AwaitingSample {
 		t.Fatal(one)
+	}
+}
+
+func TestVelocityRewardsFastFreshCounters(t *testing.T) {
+	now := time.Now().UTC()
+	mk := func(id int64, hours int, views int) sqlite.ScrapedItemWithAI {
+		at := now.Add(-time.Duration(hours) * time.Hour)
+		return sqlite.ScrapedItemWithAI{ScrapedItem: sqlite.ScrapedItem{
+			ID: id, URL: "https://x.com/u/status/" + string(rune('a'+id)),
+			PublishedAt: &at, FetchedAt: now,
+			Metadata: curation.PublicMetrics(fmt.Sprintf(`{"view_count":%d}`, views)),
+		}}
+	}
+	items := []sqlite.ScrapedItemWithAI{
+		mk(1, 1, 100000),  // 100k/hour
+		mk(2, 1, 1000),    // 1k/hour
+		mk(3, 12, 100000), // 8.3k/hour
+	}
+	scores := velocityScores(items, now)
+	if scores[1] <= scores[2] {
+		t.Fatalf("fast fresh item should beat slow fresh item: %v", scores)
+	}
+	if scores[1] <= scores[3] {
+		t.Fatalf("fresh 100k/hour should beat 12h-old 100k total: %v", scores)
+	}
+}
+
+func TestVelocityRequiresPublishTime(t *testing.T) {
+	now := time.Now().UTC()
+	item := sqlite.ScrapedItemWithAI{ScrapedItem: sqlite.ScrapedItem{
+		ID: 1, URL: "https://www.reddit.com/r/demo/comments/1",
+		FetchedAt: now,
+		Metadata:  curation.PublicMetrics(`{"platform":"reddit","score":500,"comment_count":50}`),
+	}}
+	if got := velocityScores([]sqlite.ScrapedItemWithAI{item}, now); len(got) != 0 {
+		t.Fatalf("missing publish time must not produce velocity: %v", got)
+	}
+}
+
+func TestRedditActivityRewardsComments(t *testing.T) {
+	mk := func(id int64, comments int) sqlite.ScrapedItemWithAI {
+		return sqlite.ScrapedItemWithAI{ScrapedItem: sqlite.ScrapedItem{
+			ID: id, URL: "https://www.reddit.com/r/demo/comments/" + string(rune('a'+id)),
+			Metadata: curation.PublicMetrics(fmt.Sprintf(`{"platform":"reddit","score":100,"comment_count":%d}`, comments)),
+		}}
+	}
+	scores := activity([]sqlite.ScrapedItemWithAI{mk(1, 2), mk(2, 80)})
+	if scores[2] <= scores[1] {
+		t.Fatalf("comment-heavy post should outrank upvote-only post: %v", scores)
 	}
 }

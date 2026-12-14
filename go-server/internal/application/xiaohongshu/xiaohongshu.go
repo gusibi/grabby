@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"go.uber.org/zap"
@@ -35,10 +36,12 @@ type Note struct {
 	Type           string    `json:"type"`   // "normal" | "video"
 	Author         string    `json:"author"` // nick_name
 	AuthorID       string    `json:"author_id"`
+	ViewCount      string    `json:"view_count"`
 	LikedCount     string    `json:"liked_count"`
 	CollectedCount string    `json:"collected_count"`
 	CommentCount   string    `json:"comment_count"`
 	ShareCount     string    `json:"share_count"`
+	PublishTime    int64     `json:"publish_time,omitempty"` // Unix milliseconds when available
 	Images         []string  `json:"images,omitempty"`
 	URL            string    `json:"url"`
 	XsecToken      string    `json:"xsec_token,omitempty"`
@@ -267,21 +270,28 @@ func mapFromMaybeJSON(v any) map[string]any {
 
 func noteFromDetail(nc map[string]any, noteURL string) *Note {
 	n := &Note{
-		ID:    asString(nc["noteId"]),
-		Title: asString(nc["title"]),
-		Desc:  asString(nc["desc"]),
-		Type:  asString(nc["type"]),
-		URL:   noteURL,
+		ID:          asString(nc["noteId"]),
+		Title:       asString(nc["title"]),
+		Desc:        asString(nc["desc"]),
+		Type:        asString(nc["type"]),
+		URL:         noteURL,
+		PublishTime: publishMillis(nc["time"], nc["publishTime"], nc["publish_time"], nc["createTime"], nc["create_time"]),
 	}
 	if n.ID == "" {
 		n.ID = asString(nc["id"])
 	}
-	if ii, ok := nc["interactInfo"].(map[string]any); ok {
-		n.LikedCount = asString(ii["likedCount"])
-		n.CollectedCount = asString(ii["collectedCount"])
-		n.CommentCount = asString(ii["commentCount"])
-		n.ShareCount = asString(ii["shareCount"])
+	ii := asMap(nc["interactInfo"])
+	if ii == nil {
+		ii = asMap(nc["interact_info"])
 	}
+	if ii == nil {
+		ii = nc
+	}
+	n.ViewCount = countString(ii["viewCount"], ii["view_count"], ii["readCount"], ii["read_count"], nc["viewCount"], nc["view_count"], nc["readCount"], nc["read_count"])
+	n.LikedCount = countString(ii["likedCount"], ii["liked_count"], ii["likeCount"], ii["like_count"])
+	n.CollectedCount = countString(ii["collectedCount"], ii["collected_count"])
+	n.CommentCount = countString(ii["commentCount"], ii["comment_count"])
+	n.ShareCount = countString(ii["shareCount"], ii["share_count"], ii["sharedCount"], ii["shared_count"])
 	if u, ok := nc["user"].(map[string]any); ok {
 		n.Author = asString(u["nickName"])
 		if n.Author == "" {
@@ -328,13 +338,175 @@ type interceptDiagnostic struct {
 	BodyPrefix string         `json:"body_prefix,omitempty"`
 }
 
-// Search runs a Xiaohongshu search and returns matching notes.
+// BuildSearchURL converts either a plain keyword ("Agent") or a full
+// Xiaohongshu search URL (/search_result or /search_result_ai) into a valid
+// search page URL without double-encoding full URLs.
+func BuildSearchURL(query string) string {
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return ""
+	}
+	if strings.HasPrefix(q, "http://") || strings.HasPrefix(q, "https://") {
+		if u, err := url.Parse(q); err == nil && strings.Contains(strings.ToLower(u.Hostname()), "xiaohongshu.com") {
+			if strings.Contains(u.Path, "/search_result") {
+				return q
+			}
+			if kw := strings.TrimSpace(u.Query().Get("keyword")); kw != "" {
+				q = kw
+			}
+		}
+	}
+	return "https://www.xiaohongshu.com/search_result?keyword=" + url.QueryEscape(q) + "&source=web_explore_feed"
+}
+
+// Search runs a Xiaohongshu search using non-invasive runPageScript (avoiding
+// fetch/XHR hooks that trigger Xiaohongshu anti-bot blocks) and returns notes
+// with usable xsec_token URLs.
 func Search(ctx context.Context, wm Sender, logger *zap.Logger, query string, opts Options) ([]Note, error) {
-	if strings.TrimSpace(query) == "" {
+	pageURL := BuildSearchURL(query)
+	if pageURL == "" {
 		return nil, fmt.Errorf("query is required")
 	}
-	pageURL := "https://www.xiaohongshu.com/search_result?keyword=" + url.QueryEscape(query) + "&source=web_explore_feed"
-	return runIntercept(ctx, wm, logger, opts, pageURL, []string{"/api/sns/web/v1/search/notes"}, "search/notes")
+	notes, err := fetchSearchNotesScript(ctx, wm, logger, pageURL, opts)
+	if err != nil {
+		return nil, err
+	}
+	limit := opts.limit(50)
+	if len(notes) > limit {
+		notes = notes[:limit]
+	}
+	return notes, nil
+}
+
+func fetchSearchNotesScript(ctx context.Context, wm Sender, logger *zap.Logger, pageURL string, opts Options) ([]Note, error) {
+	connID, err := wm.ResolveBrowserConnID(opts.Browser)
+	if err != nil {
+		return nil, fmt.Errorf("browser not available: %w", err)
+	}
+	req := &capture.BrowserRequest{
+		Source:   "mcp_client",
+		Action:   "mcp_request",
+		Command:  "runPageScript",
+		URL:      pageURL,
+		Visible:  true,
+		CloseTab: true,
+		Params: map[string]any{
+			"script": "xiaohongshu.searchNotes",
+			"params": map[string]any{
+				"scrollRounds": opts.scrollRounds(4),
+				"limit":        opts.limit(50),
+			},
+		},
+	}
+	resp, err := wm.SendMessage(ctx, req, connID)
+	if err != nil {
+		return nil, fmt.Errorf("runPageScript search failed: %w", err)
+	}
+	if !resp.Success && resp.Error != "" {
+		return nil, fmt.Errorf("runPageScript search error: %s", resp.Error)
+	}
+	notes, err := searchNotesFromScriptResult(resp.Result.JSON, resp.Result.Text)
+	if err != nil {
+		return nil, err
+	}
+	if logger != nil {
+		logger.Info("xiaohongshu search notes parsed",
+			zap.String("url", pageURL),
+			zap.Int("notes", len(notes)),
+		)
+	}
+	return notes, nil
+}
+
+func searchNotesFromScriptResult(jsonValue map[string]any, text string) ([]Note, error) {
+	if jsonValue == nil && strings.TrimSpace(text) != "" {
+		var parsed map[string]any
+		if err := json.Unmarshal([]byte(text), &parsed); err == nil {
+			jsonValue = parsed
+		}
+	}
+	if jsonValue == nil {
+		return nil, nil
+	}
+
+	notes := make([]Note, 0)
+	byID := make(map[string]int)
+
+	// 1. Prefer structured notes from window.__INITIAL_STATE__.search.feeds
+	if rawNotes := asSlice(jsonValue["notes"]); len(rawNotes) > 0 {
+		for _, raw := range rawNotes {
+			item := asMap(raw)
+			if item == nil {
+				continue
+			}
+			n := noteFromUserInitialStateItem(item)
+			if n.ID == "" {
+				continue
+			}
+			if _, exists := byID[n.ID]; exists {
+				continue
+			}
+			byID[n.ID] = len(notes)
+			notes = append(notes, n)
+		}
+	}
+
+	// 2. Merge/fallback to DOM-extracted search cards (works on both /search_result and /search_result_ai)
+	if domNotes := asSlice(jsonValue["domNotes"]); len(domNotes) > 0 {
+		for _, raw := range domNotes {
+			m := asMap(raw)
+			if m == nil {
+				continue
+			}
+			id := strings.TrimSpace(firstString(m["id"]))
+			if id == "" {
+				continue
+			}
+			token := strings.TrimSpace(firstString(m["xsec_token"]))
+			noteURL := strings.TrimSpace(firstString(m["url"]))
+			if noteURL == "" {
+				noteURL = "https://www.xiaohongshu.com/explore/" + id
+				if token != "" {
+					noteURL += "?xsec_token=" + url.QueryEscape(token) + "&xsec_source=pc_search"
+				}
+			}
+			title := strings.TrimSpace(firstString(m["title"]))
+			author := strings.TrimSpace(firstString(m["author"]))
+			liked := strings.TrimSpace(firstString(m["liked_count"]))
+			cover := strings.TrimSpace(firstString(m["cover"]))
+
+			if idx, exists := byID[id]; exists {
+				if notes[idx].XsecToken == "" && token != "" {
+					notes[idx].XsecToken = token
+					notes[idx].URL = noteURL
+				}
+				if notes[idx].Title == "" && title != "" {
+					notes[idx].Title = title
+				}
+				if notes[idx].Author == "" && author != "" {
+					notes[idx].Author = author
+				}
+				if notes[idx].LikedCount == "" && liked != "" {
+					notes[idx].LikedCount = liked
+				}
+				continue
+			}
+			n := Note{
+				ID:         id,
+				URL:        noteURL,
+				XsecToken:  token,
+				Title:      title,
+				Author:     author,
+				LikedCount: liked,
+			}
+			if cover != "" {
+				n.Images = []string{cover}
+			}
+			byID[id] = len(notes)
+			notes = append(notes, n)
+		}
+	}
+	return notes, nil
 }
 
 // UserNotes fetches a user's posted notes.
@@ -859,12 +1031,14 @@ func noteFromUserInitialStateItem(item map[string]any) Note {
 		asMap(card["user"]),
 		asMap(card["interactInfo"]),
 	)
+	n.PublishTime = publishMillis(item["time"], item["publishTime"], item["publish_time"], card["time"], card["publishTime"], card["publish_time"], card["createTime"], card["create_time"])
 	if n.LikedCount == "" {
 		interact := asMap(card["interact_info"])
-		n.LikedCount = firstString(interact["liked_count"], interact["likedCount"])
-		n.CollectedCount = firstString(interact["collected_count"], interact["collectedCount"])
-		n.CommentCount = firstString(interact["comment_count"], interact["commentCount"])
-		n.ShareCount = firstString(interact["shared_count"], interact["shareCount"])
+		n.ViewCount = countString(interact["view_count"], interact["viewCount"], interact["read_count"], interact["readCount"])
+		n.LikedCount = countString(interact["liked_count"], interact["likedCount"])
+		n.CollectedCount = countString(interact["collected_count"], interact["collectedCount"])
+		n.CommentCount = countString(interact["comment_count"], interact["commentCount"])
+		n.ShareCount = countString(interact["shared_count"], interact["shareCount"])
 	}
 	if cover := asMap(card["cover"]); cover != nil {
 		if imageURL := firstString(cover["urlDefault"], cover["url_default"], cover["urlPre"], cover["url"]); imageURL != "" {
@@ -895,21 +1069,22 @@ func noteFromSearchCard(id, token, typ, title string, user, interact map[string]
 		}
 	}
 	if interact != nil {
-		n.LikedCount = asString(interact["liked_count"])
+		n.ViewCount = countString(interact["view_count"], interact["viewCount"], interact["read_count"], interact["readCount"])
+		n.LikedCount = countString(interact["liked_count"])
 		if n.LikedCount == "" {
-			n.LikedCount = asString(interact["likedCount"])
+			n.LikedCount = countString(interact["likedCount"])
 		}
-		n.CollectedCount = asString(interact["collected_count"])
+		n.CollectedCount = countString(interact["collected_count"])
 		if n.CollectedCount == "" {
-			n.CollectedCount = asString(interact["collectedCount"])
+			n.CollectedCount = countString(interact["collectedCount"])
 		}
-		n.CommentCount = asString(interact["comment_count"])
+		n.CommentCount = countString(interact["comment_count"])
 		if n.CommentCount == "" {
-			n.CommentCount = asString(interact["commentCount"])
+			n.CommentCount = countString(interact["commentCount"])
 		}
-		n.ShareCount = asString(interact["shared_count"])
+		n.ShareCount = countString(interact["shared_count"])
 		if n.ShareCount == "" {
-			n.ShareCount = asString(interact["shareCount"])
+			n.ShareCount = countString(interact["shareCount"])
 		}
 	}
 	if n.ID != "" {
@@ -917,6 +1092,50 @@ func noteFromSearchCard(id, token, typ, title string, user, interact map[string]
 		if token != "" {
 			n.URL += "?xsec_token=" + url.QueryEscape(token) + "&xsec_source=pc_search"
 		}
+	}
+	return n
+}
+
+// publishMillis parses a Xiaohongshu timestamp (milliseconds, seconds, or
+// numeric string) into Unix milliseconds. Unknown or invalid values return 0.
+func publishMillis(values ...any) int64 {
+	for _, value := range values {
+		switch v := value.(type) {
+		case float64:
+			if v > 0 {
+				return normalizeMillis(int64(v))
+			}
+		case int:
+			if v > 0 {
+				return normalizeMillis(int64(v))
+			}
+		case int64:
+			if v > 0 {
+				return normalizeMillis(v)
+			}
+		case json.Number:
+			if n, err := v.Int64(); err == nil && n > 0 {
+				return normalizeMillis(n)
+			}
+		case string:
+			s := strings.TrimSpace(v)
+			if s == "" {
+				continue
+			}
+			if n, err := strconv.ParseInt(s, 10, 64); err == nil && n > 0 {
+				return normalizeMillis(n)
+			}
+		}
+	}
+	return 0
+}
+
+func normalizeMillis(n int64) int64 {
+	if n <= 0 {
+		return 0
+	}
+	if n < 1_000_000_000_000 {
+		return n * 1000
 	}
 	return n
 }
@@ -963,6 +1182,19 @@ func picturesFromAny(v any) []string {
 	return out
 }
 
+func countString(values ...any) string {
+	for _, value := range values {
+		switch number := value.(type) {
+		case string:
+			if number != "" {
+				return number
+			}
+		case float64, int, int64, json.Number:
+			return fmt.Sprint(number)
+		}
+	}
+	return ""
+}
 func firstString(values ...any) string {
 	for _, v := range values {
 		if s := asString(v); s != "" {

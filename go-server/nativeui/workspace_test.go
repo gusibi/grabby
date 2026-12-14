@@ -188,7 +188,7 @@ func TestWorkspaceFlow(t *testing.T) {
 		t.Fatal("opening a workspace persisted a snapshot", err)
 	}
 	d, err := c.deskData(w.ID)
-	if err != nil || len(d.topics) != 2 || d.topics[1].quality != 0 || d.topics[0].items[0].ID != id || d.topics[0].quality != 10 {
+	if err != nil || len(d.topics) != 2 || d.topics[1].quality != 0 || d.topics[0].items[0].ID != id || d.topics[0].quality != 3 {
 		t.Fatalf("load %v, count %d", err, d.count)
 	}
 	if len(d.runs) != 1 || d.runs[0].Groups[0].Rank != 1 || d.runs[0].Groups[0].IDs[0] != id {
@@ -366,6 +366,13 @@ func TestWorkspacePanels(t *testing.T) {
 	if err := tt.Click("全部话题"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
+	// Font metrics can put the comment button below the detail scroll viewport.
+	reason, ok := tt.Find("推荐理由")
+	if !ok {
+		t.Fatal("missing 推荐理由")
+	}
+	tt.Scroll(reason.Center(), 0, 160)
 	tt.Frame()
 	for _, step := range [][2]string{
 		{"评论需求", "读取 Reddit 评论"},

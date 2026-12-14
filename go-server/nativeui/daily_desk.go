@@ -149,7 +149,7 @@ func (a *App) dailyHeader() {
 				quietButton(tr("Dismiss")).Style(s.FontSize(11)).OnClick(a.action(func() { d.showRules = false }))
 			})
 			hint(tr("1. Eligibility: Excludes ignored, done, and already-drafted topics (unless a newer report arrived after your draft). Adopted topics get +30 priority, then the Top 5 enter Today’s picks."))
-			hint(tr("2. Score breakdown: Independent voices/sources (4 for 1, +9 each additional, max 40) + Platform heat (0–25) + 1h/6h Growth momentum (0–50) + Cross-platform resonance (0–28) + Freshness (0–18, halves every 12h) + Benchmark account (+12) + AI Quality tiebreaker (0–12)."))
+			hint(tr("2. Score breakdown: Independent voices/sources (4 for 1, +9 each additional, max 40) + Spread velocity (counter per hour since publication, 0–30) + Platform heat (0–12) + 1h/6h Growth momentum (0–50) + Cross-platform resonance (0–28) + Freshness (0–36, halves every 12h) + Benchmark account (+12) + AI Quality tiebreaker (0–4)."))
 			hint(tr("3. Why single-source posts appear: If many people discuss the same launch using different titles or languages, run “AI cluster” in Setup → Operations & logs to merge them into one multi-source hotspot; growth momentum activates after 2+ fetches of the same post."))
 		})
 	}

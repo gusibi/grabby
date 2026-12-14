@@ -20,6 +20,10 @@ type ScrapedItem struct {
 	Muted          int        `json:"muted,omitempty"`
 	Tags           string     `json:"tags"`
 	Metadata       string     `json:"metadata,omitempty"`
+	// Action is an optional provider write mode for this item: "" (legacy
+	// richer-content upsert), "upsert" (create or update), "update" (update
+	// only), or "delete" (remove by URL). Never persisted on the row.
+	Action string `json:"action,omitempty"`
 }
 
 // SubscriptionScope selects configured sources, optionally in one exact group.
@@ -88,4 +92,5 @@ type ScrapedItemWithAI struct {
 	AIModelUsed    string     `json:"ai_model_used"`
 	AIProcessedAt  *time.Time `json:"ai_processed_at"`
 	EventKey       string     `json:"event_key,omitempty"`
+	ParentKey      string     `json:"parent_key,omitempty"`
 }

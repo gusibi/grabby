@@ -79,6 +79,7 @@ func BuildDailyPicks(
 		ev := make([]curation.Evidence, 0, len(g.IDs))
 		baseline := make(map[int64]curation.Metrics, len(g.IDs))
 		eventKey := ""
+		parentKey := ""
 		for _, id := range g.IDs {
 			it, ok := byID[id]
 			if !ok {
@@ -93,6 +94,9 @@ func BuildDailyPicks(
 			baseline[it.ID] = curation.ReadMetrics(it.Metadata, it.URL)
 			if eventKey == "" && strings.TrimSpace(it.EventKey) != "" {
 				eventKey = strings.TrimSpace(strings.ToLower(it.EventKey))
+			}
+			if parentKey == "" && strings.TrimSpace(it.ParentKey) != "" {
+				parentKey = strings.TrimSpace(strings.ToLower(it.ParentKey))
 			}
 		}
 
@@ -113,6 +117,7 @@ func BuildDailyPicks(
 			Sources:         g.Sources,
 			ItemIDs:         slices.Clone(g.IDs),
 			EventKey:        eventKey,
+			ParentKey:       parentKey,
 			Evidence:        ev,
 			BaselineMetrics: baseline,
 			Status:          in.Status,

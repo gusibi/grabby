@@ -147,6 +147,7 @@ func (a *App) workspacePage() ui.Element {
 		} else if d.collectSummary != "" {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(5, 10), s.Radius(8), s.Background(bgSubtle())).Children(func() {
 				ui.Text(d.collectSummary).Style(s.FontSize(12), s.TextColor(textSoft()), s.Grow(1), s.MaxLines(1))
+				quietButton(tr("Selection audit")).Style(s.FontSize(11)).OnClick(a.action(a.openSelectionAudit))
 				quietButton(tr("Logs")).Style(s.FontSize(11)).OnClick(a.action(func() { d.navigate("ops") }))
 				quietButton(tr("Dismiss")).Style(s.FontSize(11)).OnClick(a.action(func() { d.collectSummary = "" }))
 			})
@@ -168,6 +169,9 @@ func (a *App) workspacePage() ui.Element {
 			return
 		case "ops":
 			a.deskOpsPage()
+			return
+		case "audit":
+			a.deskAuditPage()
 			return
 		}
 
@@ -351,7 +355,7 @@ func (a *App) deskWelcome() {
 					}
 					for _, st := range steps {
 						ui.Column().Style(s.Grow(1), s.MinWidth(140), s.Padding(10, 12), s.Radius(10), s.Background(bgSubtle()), s.Gap(4)).Children(func() {
-							ui.Text(st.num + ". " + st.title).Style(s.FontSize(13), s.FontWeight(650))
+							ui.Text(st.num+". "+st.title).Style(s.FontSize(13), s.FontWeight(650))
 							metaLabel(st.desc)
 						})
 					}

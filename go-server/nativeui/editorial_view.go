@@ -258,7 +258,7 @@ func (a *App) editorialDetail(t deskTopic) {
 			break
 		}
 	}
-	metaLabel(tr("Sources %d · Quality %d · Freshness %d · Growth %d · Cross-platform %d", t.sourceScore, t.quality, t.recency, t.momentum, t.crossScore))
+	metaLabel(tr("Sources %d · Quality %d · Freshness %d · Spread %d · Growth %d · Cross-platform %d", t.sourceScore, t.quality, t.recency, t.velocity, t.momentum, t.crossScore))
 	if len(t.items) > 3 {
 		deskTitle(tr("More sources"))
 		for _, it := range t.items[3:] {

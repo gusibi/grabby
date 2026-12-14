@@ -324,7 +324,7 @@ func (r *scrapeRun) summaryText(override, errMsg string) string {
 	parts := []string{
 		fmt.Sprintf("发现 %d 条", len(r.snapshot())),
 		fmt.Sprintf("新增 %d", stored),
-		fmt.Sprintf("补全 %d", updated),
+		fmt.Sprintf("更新 %d", updated),
 		fmt.Sprintf("跳过 %d", skipped),
 		fmt.Sprintf("失败 %d", failed),
 	}
@@ -429,7 +429,9 @@ func (s *Scraper) persistAdapterResults(src source.Source, items []item.ScrapedI
 		if it.SourceID == "" {
 			it.SourceID = src.ID
 		}
-		if it.PublishedAt == nil {
+		action := strings.ToLower(strings.TrimSpace(it.Action))
+		providerWrite := action != ""
+		if !providerWrite && it.PublishedAt == nil {
 			now := time.Now()
 			it.PublishedAt = &now
 		}
@@ -442,12 +444,50 @@ func (s *Scraper) persistAdapterResults(src source.Source, items []item.ScrapedI
 			consumed[key] = true
 			consumed[it.URL] = true
 		}
+		reportTitle := it.Title
+		if reportTitle == "" {
+			reportTitle = it.URL
+		}
 
-		id, created, upsertErr := s.db.UpsertScrapedItem(it)
+		if action == "delete" {
+			deletedID, deleted, deleteErr := s.db.DeleteScrapedItemByURLForSource(src.ID, it.URL)
+			if deleteErr != nil {
+				if !hasRep {
+					rep = ItemReport{Title: reportTitle, URL: it.URL, Category: it.Category}
+				}
+				rep.Status = "failed"
+				rep.Reason = "删除内容库条目失败: " + deleteErr.Error()
+				rep.ErrorStage = "persist"
+				run.add(rep)
+				continue
+			}
+			if !hasRep {
+				rep = ItemReport{Title: reportTitle, URL: it.URL, Category: it.Category}
+			}
+			rep.ItemID = deletedID
+			if deleted {
+				rep.Status = "deleted"
+				rep.Reason = "已删除条目"
+			} else {
+				rep.Status = "skipped"
+				rep.Reason = "要删除的条目不存在"
+			}
+			run.add(rep)
+			continue
+		}
+
+		var id int64
+		var created, updated bool
+		var upsertErr error
+		if providerWrite {
+			id, created, updated, upsertErr = s.db.UpsertProviderItem(it, action != "update")
+		} else {
+			id, created, upsertErr = s.db.UpsertScrapedItem(it)
+		}
 		if upsertErr != nil {
 			s.logger.Error("Failed to upsert adapter item", zap.String("url", it.URL), zap.Error(upsertErr))
 			if !hasRep {
-				rep = ItemReport{Title: it.Title, URL: it.URL, Category: it.Category}
+				rep = ItemReport{Title: reportTitle, URL: it.URL, Category: it.Category}
 			}
 			rep.Status = "failed"
 			rep.Reason = "保存到内容库失败: " + upsertErr.Error()
@@ -455,21 +495,73 @@ func (s *Scraper) persistAdapterResults(src source.Source, items []item.ScrapedI
 			run.add(rep)
 			continue
 		}
-		adapterPersisted := hasRep && rep.ItemID != 0
-		if created {
-			itemsAdded++
-		} else if adapterPersisted && rep.Status == "stored" {
-			// Adapters persist new rows themselves (to merge captions and
-			// transcripts atomically), so a follow-up upsert sees an existing
-			// row. The report is still authoritative for "new in this run".
-			itemsAdded++
-		} else if !created && !adapterPersisted && hasRep && rep.Status == "stored" {
-			// A concurrent run inserted this URL between the adapter's
-			// existence check and this upsert. Keep the existing row.
-			rep.Status = "kept_existing"
-			rep.Reason = "条目已存在（并发写入），保留已有内容"
+		if providerWrite && action == "update" && id == 0 {
+			if !hasRep {
+				rep = ItemReport{Title: reportTitle, URL: it.URL, Category: it.Category}
+			}
+			rep.Status = "skipped"
+			rep.Reason = "要更新的条目不存在"
+			run.add(rep)
+			continue
 		}
-		if id > 0 {
+
+		if providerWrite {
+			if created {
+				itemsAdded++
+			}
+			if !hasRep {
+				rep = ItemReport{Title: reportTitle, URL: it.URL, Category: it.Category}
+			}
+			rep.ItemID = id
+			switch {
+			case created:
+				rep.Status = "stored"
+				rep.Reason = ""
+				setReportTextStatus(&rep, "stored")
+			case updated:
+				rep.Status = "updated"
+				if rep.Reason == "" {
+					rep.Reason = "已更新条目"
+				}
+				setReportTextStatus(&rep, "updated")
+			default:
+				rep.Status = "kept_existing"
+				if rep.Reason == "" {
+					rep.Reason = "条目内容无变化"
+				}
+				setReportTextStatus(&rep, "kept_existing")
+			}
+		} else {
+			adapterPersisted := hasRep && rep.ItemID != 0
+			if created {
+				itemsAdded++
+			} else if adapterPersisted && rep.Status == "stored" {
+				// Adapters persist new rows themselves (to merge captions and
+				// transcripts atomically), so a follow-up upsert sees an existing
+				// row. The report is still authoritative for "new in this run".
+				itemsAdded++
+			} else if !created && !adapterPersisted && hasRep && rep.Status == "stored" {
+				// A concurrent run inserted this URL between the adapter's
+				// existence check and this upsert. Keep the existing row.
+				rep.Status = "kept_existing"
+				rep.Reason = "条目已存在（并发写入），保留已有内容"
+			}
+			if !hasRep {
+				status := "updated"
+				if created {
+					status = "stored"
+				}
+				rep = ItemReport{Title: it.Title, URL: it.URL, Category: it.Category, Status: status}
+			}
+			rep.ItemID = id
+			if created && (rep.Status == "" || rep.Status == "updated") {
+				rep.Status = "stored"
+			} else if !created && rep.Status == "" {
+				rep.Status = "updated"
+			}
+		}
+
+		if id > 0 && (created || updated || !providerWrite) {
 			muted := false
 			if rules, rErr := s.db.ListCurationRules(); rErr == nil && len(rules) > 0 {
 				eval := appcur.EvaluateRules(rules, it)
@@ -482,22 +574,11 @@ func (s *Scraper) persistAdapterResults(src source.Source, items []item.ScrapedI
 					_ = s.db.SetItemMuted(id, true)
 				}
 			}
-			if !muted && s.aiEngine != nil && (created || utf8.RuneCountInString(it.Content) > 0) {
+			shouldEnqueue := created || (updated && utf8.RuneCountInString(it.Content) > 0) ||
+				(!providerWrite && utf8.RuneCountInString(it.Content) > 0)
+			if !muted && s.aiEngine != nil && shouldEnqueue {
 				s.aiEngine.Enqueue(id)
 			}
-		}
-		if !hasRep {
-			status := "updated"
-			if created {
-				status = "stored"
-			}
-			rep = ItemReport{Title: it.Title, URL: it.URL, Category: it.Category, Status: status}
-		}
-		rep.ItemID = id
-		if created && (rep.Status == "" || rep.Status == "updated") {
-			rep.Status = "stored"
-		} else if !created && rep.Status == "" {
-			rep.Status = "updated"
 		}
 		run.add(rep)
 	}
@@ -515,6 +596,15 @@ func (s *Scraper) persistAdapterResults(src source.Source, items []item.ScrapedI
 		run.add(rep)
 	}
 	return itemsAdded, nil
+}
+
+func setReportTextStatus(rep *ItemReport, status string) {
+	for i := range rep.Texts {
+		switch rep.Texts[i].Status {
+		case "", "stored", "updated":
+			rep.Texts[i].Status = status
+		}
+	}
 }
 
 // ScrapeRSS fetches and parses RSS/Atom feeds.

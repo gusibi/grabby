@@ -135,6 +135,7 @@ type App struct {
 	pageDispatch     func(func())
 	sidebarDispatch  func(func())
 	logsDispatch     func(func())
+	postFn           func(func())
 	sidebarRevision  *ui.Signal[uint64]
 	splitSignal      *ui.Signal[float32]
 	scrollPositions  map[string]*ui.ScrollState
@@ -163,6 +164,8 @@ type App struct {
 	aiCategories               []AICategory
 	dailyList                  []ReportListItem
 	sources                    []Source
+	fetchingAllSources         bool
+	fetchingAllProgress        string
 	expandedSubscriptionGroups map[string]bool
 	showSidebarTools           bool
 	providers                  []ProviderDescriptor
@@ -506,6 +509,13 @@ func (a *App) action(fn func()) func() {
 }
 
 func (a *App) post(fn func()) {
+	if a.postFn != nil {
+		a.postFn(func() {
+			fn()
+			a.invalidateView()
+		})
+		return
+	}
 	if a.win != nil {
 		a.win.Update(func() {
 			fn()
@@ -987,7 +997,13 @@ func (a *App) headerActions() {
 			segmentedInput(&seg, tr("Grid"), tr("List")).OnChange(a.action(func() {
 				a.layout = seg
 			}))
-			iconButton(iconRefresh, tr("Refresh")).OnClick(a.action(func() { a.reloadView(a.view) }))
+			fetchLabel := tr("Fetch all")
+			if a.fetchingAllSources {
+				fetchLabel = orDefault(a.fetchingAllProgress, tr("Fetching…"))
+			}
+			iconTextButton(iconRefresh, fetchLabel).Disabled(a.fetchingAllSources).Tooltip(tr("Fetch and update all enabled subscription sources now")).OnClick(a.action(func() {
+				a.runAllSources()
+			}))
 		case "sources":
 			iconTextButton(iconPlus, tr("Add source")).OnClick(a.action(func() {
 				a.openSourceDialog(nil)

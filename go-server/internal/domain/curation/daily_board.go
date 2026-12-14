@@ -37,9 +37,10 @@ type DailyPick struct {
 	Sources         int                `json:"sources"`
 	ItemIDs         []int64            `json:"item_ids"`
 	EventKey        string             `json:"event_key,omitempty"`
+	ParentKey       string             `json:"parent_key,omitempty"`
 	Evidence        []Evidence         `json:"evidence,omitempty"`
 	BaselineMetrics map[int64]Metrics  `json:"baseline_metrics,omitempty"`
-	Status          string             `json:"status,omitempty"` // "" | adopted | done | ignored | drafted
+	Status          string             `json:"status,omitempty"`  // "" | adopted | done | ignored | drafted
 	Verdict         string             `json:"verdict,omitempty"` // "" | worth | irrelevant
 	FollowUp        *DailyPickFollowUp `json:"follow_up,omitempty"`
 }

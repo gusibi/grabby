@@ -43,11 +43,39 @@ export const manifest = {
       help_text: "每个订阅填一项，例如 AI tools、@频道名、r/aivideo。另建订阅可同时关注多个平台。",
     },
     {
+      key: "sort",
+      label: "排序方式",
+      type: "select",
+      default: "hot",
+      options: [
+        { value: "hot", label: "社区热榜（Reddit 社区）" },
+        { value: "new", label: "最新发布（Reddit 社区）" },
+        { value: "top", label: "最高分（Reddit 社区，配合时间范围）" },
+        { value: "relevance", label: "相关度（TikTok）" },
+        { value: "most-liked", label: "点赞最多（TikTok）" },
+        { value: "date-posted", label: "最新发布（TikTok）" },
+      ],
+      help_text: "Reddit 社区可用 hot/new/top；TikTok 可用 relevance/most-liked/date-posted。其他模式忽略。",
+    },
+    {
+      key: "posted_within",
+      label: "时间范围",
+      type: "select",
+      default: "this-week",
+      options: [
+        { value: "", label: "不限" },
+        { value: "yesterday", label: "过去 24 小时" },
+        { value: "this-week", label: "过去 7 天" },
+        { value: "this-month", label: "过去 30 天" },
+      ],
+      help_text: "对 Reddit 关键词搜索、Reddit 社区 top 和 TikTok 生效；YouTube 免费搜索不支持时间过滤。",
+    },
+    {
       key: "limit",
       label: "最多入库条数",
       type: "int",
       default: 10,
-      help_text: "1–20。部分平台按整页计费。",
+      help_text: "YouTube 1–10，Reddit 关键词 1–10，Reddit 社区 1–25，TikTok 1–20。部分平台按整页计费。",
     },
     {
       key: "max_cost",
@@ -61,7 +89,28 @@ export const manifest = {
   ],
 };
 
-function plan(mode, q, n, cap) {
+function text(value, fallback) {
+  if (value === undefined || value === null) return fallback;
+  return String(value).trim();
+}
+
+function plan(mode, q, n, cap, cfg) {
+  const config = cfg || {};
+  const window = text(config.posted_within, "this-week");
+  const wantedSort = text(config.sort, "");
+  const max = {
+    youtube: 10,
+    channel: 10,
+    reddit: 10,
+    community: 25,
+    tiktok: 20,
+    x: 20,
+    rednote: 20,
+    douyin: 20,
+  }[mode];
+  if (max && n > max) throw Error("该采集方式最多入库 " + max + " 条。");
+  if (window && ["yesterday", "this-week", "this-month"].indexOf(window) < 0)
+    throw Error("时间范围无效，请重新选择。");
   const job = { provider: "sft", maxCost: 0, input: { body: { query: q, limit: n } } };
   switch (mode) {
     case "youtube":
@@ -71,19 +120,30 @@ function plan(mode, q, n, cap) {
       job.endpoint = "/free/youtube/channel-videos";
       job.input.body = { channel: q, limit: n };
       break;
-    case "tiktok":
+    case "tiktok": {
       job.endpoint = "/free/tiktok/search";
-      job.input.body.sortBy = "most-liked";
+      const sort = wantedSort || "date-posted";
+      if (["relevance", "most-liked", "date-posted"].indexOf(sort) < 0)
+        throw Error("TikTok 排序方式无效，请重新选择。");
+      job.input.body.sortBy = sort;
+      if (window) job.input.body.postedWithin = window;
       break;
+    }
     case "reddit":
       job.endpoint = "/free/reddit/search";
+      if (window) job.input.body.postedWithin = window;
       break;
-    case "community":
+    case "community": {
       job.endpoint = "/free/reddit/subreddit-posts";
       const sub = q.replace(/^\/?r\//i, "");
       if (!/^[a-z0-9_]+$/i.test(sub)) throw Error("请填写社区名称，例如 r/aivideo");
-      job.input.body = { subreddit: sub, sort: "new", limit: n };
+      const sort = wantedSort || "hot";
+      if (["hot", "new", "top"].indexOf(sort) < 0)
+        throw Error("Reddit 社区排序方式无效，请重新选择。");
+      job.input.body = { subreddit: sub, sort: sort, limit: n };
+      if (sort === "top" && window) job.input.body.postedWithin = window;
       break;
+    }
     case "x":
       if (!/^@?[a-z0-9_]{1,15}$/i.test(q)) throw Error("请填写单个 X 账号");
       job.provider = "twitterdata.io";
@@ -233,6 +293,10 @@ function normalize(row, mode, q) {
     .trim()
     .slice(0, 160);
   if (!title) return null;
+  // Community moderation accounts and tombstoned posts carry no topic signal.
+  if ((mode === "reddit" || mode === "community") && /^(automoderator|automoderator_bot)$/i.test(author))
+    return null;
+  if (/^\[(removed|deleted)\]$/i.test(title)) return null;
   const metadata = {
     platform: platform,
     author: author,
@@ -287,11 +351,11 @@ export function fetch(ctx) {
   if (!key || /\s/.test(key)) throw Error("请在订阅配置填写有效的 Monid API Key。");
   if (q.indexOf(key) >= 0 && key.length >= 10) throw Error("请勿在查询字段填写 API Key。");
   if (!q || q.length > 200) throw Error("请填写一项查询内容，最多 200 字符。");
-  if (!Number.isInteger(n) || n < 1 || n > 20) throw Error("入库条数应为 1–20。");
+  if (!Number.isInteger(n) || n < 1 || n > 25) throw Error("入库条数应为 1–25。");
   const budget = String(cfg.max_cost || "0").trim();
   if (!/^\d+(\.\d{1,6})?$/.test(budget) || !isFinite(Number(budget)))
     throw Error("请填写美元金额，最多六位小数。");
-  const job = plan(mode, q, n, Number(budget));
+  const job = plan(mode, q, n, Number(budget), cfg);
   const signature = JSON.stringify(job);
   const pending = JSON.parse(grabby.store.get("pending") || "null");
   let run;

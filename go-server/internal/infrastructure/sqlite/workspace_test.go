@@ -133,7 +133,9 @@ func TestWorkspaceEditorialScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = d.SaveItemTopicKeys(map[int64]string{monidItemID: "agent-workflow:release"}); err != nil {
+	if err = d.SaveTopicKeys(map[int64]curation.TopicKey{
+		monidItemID: {Key: "agent-workflow:release", ParentKey: "agent-workflow"},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	rows, err = d.WorkspaceMaterials(w.ID)
@@ -142,7 +144,7 @@ func TestWorkspaceEditorialScope(t *testing.T) {
 	}
 	foundKey := false
 	for _, r := range rows {
-		if r.ID == monidItemID && r.EventKey == "agent-workflow:release" {
+		if r.ID == monidItemID && r.EventKey == "agent-workflow:release" && r.ParentKey == "agent-workflow" {
 			foundKey = true
 		}
 	}

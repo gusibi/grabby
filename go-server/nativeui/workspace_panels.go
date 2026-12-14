@@ -24,7 +24,7 @@ func stageIndex(state string) int {
 
 func (d *workspaceState) setTab(tab string) {
 	d.setupTab = ""
-	if tab == "sources" || tab == "config" || tab == "ops" {
+	if tab == "sources" || tab == "config" || tab == "ops" || tab == "audit" {
 		d.setupTab = tab
 	} else if tab == "runs" {
 		d.setupTab = "ops"
