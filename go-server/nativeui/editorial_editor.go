@@ -7,6 +7,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"go-server/internal/domain/curation"
 )
 
 func (a *App) applyAIToolsPreset() {
@@ -51,6 +53,46 @@ func (a *App) editorialPreset() {
 	ui.Row().Style(s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
 		quietButton(tr("Use AI tools preset")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(a.applyAIToolsPreset))
 		quietButton(tr("Use industry preset")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(a.applyIndustryPreset))
+	})
+}
+
+func (a *App) applyScorePreset(weights curation.ScoreWeights) {
+	a.desk.draft.Brief.Weights = &weights
+}
+
+func weightSlider(label, desc string, value *float64) {
+	signal, save := draftSignal(value)
+	ui.Column().Style(s.Gap(2)).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Text(label).Style(s.FontSize(13), s.FontWeight(550), s.Grow(1))
+			ui.Text(func() string { return fmt.Sprintf("%.1f×", signal.Get()) }).Style(s.FontSize(12), s.FontWeight(600), s.TextColor(s.Palette.Accent))
+		})
+		ui.StepSlider(signal, 0, curation.MaxScoreWeight, 0.5).Label(label).OnChange(save)
+		hint(desc)
+	})
+}
+
+func (a *App) editorialScoringCard() {
+	d := &a.desk
+	b := &d.draft.Brief
+	if b.Weights == nil {
+		defaults := curation.DefaultScoreWeights()
+		b.Weights = &defaults
+	}
+	cardSurface(14).Style(s.Padding(16, 18), s.Gap(12)).Children(func() {
+		deskTitle(tr("3. Scoring focus"))
+		hint(tr("Tune how much each dimension counts when this workspace ranks topics."))
+		ui.Row().Style(s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
+			quietButton(tr("Follow trends")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() { a.applyScorePreset(curation.TrendScoreWeights()) }))
+			quietButton(tr("Prioritize quality")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() { a.applyScorePreset(curation.QualityScoreWeights()) }))
+			quietButton(tr("Balanced")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() { a.applyScorePreset(curation.DefaultScoreWeights()) }))
+		})
+		weightSlider(tr("Heat"), tr("Engagement and propagation velocity"), &b.Weights.Heat)
+		weightSlider(tr("Growth momentum"), tr("Measured counter growth across refreshes"), &b.Weights.Growth)
+		weightSlider(tr("Content quality"), tr("AI quality score of the source material"), &b.Weights.Quality)
+		weightSlider(tr("Freshness"), tr("How recently the story was first published"), &b.Weights.Freshness)
+		weightSlider(tr("Multi-source validation"), tr("Independent sources and cross-platform spread"), &b.Weights.Sources)
+		hint(tr("0 ignores a dimension, 1 keeps the default and 5 heavily prioritizes it."))
 	})
 }
 

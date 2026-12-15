@@ -138,6 +138,10 @@ func (d *workspaceState) prepareDraftConfig() {
 	d.draft.Brief.Samples = append([]string(nil), d.active.Brief.Samples...)
 	d.draft.Brief.Groups = append([]string(nil), d.active.Brief.Groups...)
 	d.draft.Brief.SourceIDs = append([]string(nil), d.active.Brief.SourceIDs...)
+	if w := d.active.Brief.Weights; w != nil {
+		copied := *w
+		d.draft.Brief.Weights = &copied
+	}
 	b := d.draft.Brief
 	d.scopeAdvanced = b.Include != "" || b.Exclude != "" || b.Accounts != "" || len(b.SourceIDs) > 0 || d.draft.Feed != ""
 }

@@ -344,10 +344,10 @@ func (a *App) readerScrollY() int {
 }
 
 func (a *App) readerNav() {
-	items := a.currentItems()
-	if len(items) == 0 || a.reader.Item == nil {
+	if a.reader.Item == nil {
 		return
 	}
+	items := a.currentItems()
 	idx := -1
 	for i := range items {
 		if items[i].ID == a.reader.Item.ID {
@@ -355,14 +355,11 @@ func (a *App) readerNav() {
 			break
 		}
 	}
-	if idx < 0 {
-		return
-	}
 	if idx > 0 {
 		prev := items[idx-1]
 		iconButton(iconChevronL, tr("Previous")).OnClick(a.action(func() { a.openReader(prev) }))
 	}
-	if idx < len(items)-1 {
+	if idx >= 0 && idx < len(items)-1 {
 		next := items[idx+1]
 		iconButton(iconChevronR, tr("Next")).OnClick(a.action(func() { a.openReader(next) }))
 	}

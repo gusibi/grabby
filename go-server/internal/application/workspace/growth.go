@@ -53,6 +53,20 @@ func Rates(id int64, platform string, obs []curation.Observation, now time.Time)
 	return result
 }
 func applyGrowth(groups []curation.TopicSample, items []sqlite.ScrapedItemWithAI, history map[int64][]curation.Observation, now time.Time) {
+	applyGrowthWeighted(groups, items, history, now, curation.DefaultScoreWeights())
+}
+
+func scalePoints(points int, weight float64) int {
+	if points == 0 || weight == 0 {
+		return 0
+	}
+	if weight == 1 {
+		return points
+	}
+	return int(math.Round(float64(points) * weight))
+}
+
+func applyGrowthWeighted(groups []curation.TopicSample, items []sqlite.ScrapedItemWithAI, history map[int64][]curation.Observation, now time.Time, weights curation.ScoreWeights) {
 	type cohort struct {
 		platform string
 		hours    int
@@ -109,8 +123,8 @@ func applyGrowth(groups []curation.TopicSample, items []sqlite.ScrapedItemWithAI
 			}
 		}
 		platformSignals(g, byID, observations, now)
-		g.Score += g.CrossScore
-		g.Score += g.Momentum
+		g.Score += scalePoints(g.CrossScore, weights.Sources)
+		g.Score += scalePoints(g.Momentum, weights.Growth)
 	}
 	sort.SliceStable(groups, func(i, j int) bool { return groups[i].Score > groups[j].Score })
 	for i := range groups {

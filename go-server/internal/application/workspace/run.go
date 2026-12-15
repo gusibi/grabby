@@ -173,7 +173,7 @@ func RankObserved(db *sqlite.Database, items []sqlite.ScrapedItemWithAI, now tim
 	if err != nil {
 		return nil, err
 	}
-	applyGrowth(groups, items, history, now)
+	applyGrowthWeighted(groups, items, history, now, brief.Scoring())
 	return groups, nil
 }
 func Rank(items []sqlite.ScrapedItemWithAI, now time.Time) []curation.TopicSample {
@@ -181,10 +181,11 @@ func Rank(items []sqlite.ScrapedItemWithAI, now time.Time) []curation.TopicSampl
 }
 func rank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Brief) []curation.TopicSample {
 	groups := baseRank(items, now, brief)
-	applyGrowth(groups, items, nil, now)
+	applyGrowthWeighted(groups, items, nil, now, brief.Scoring())
 	return groups
 }
 func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Brief) []curation.TopicSample {
+	weights := brief.Scoring()
 	var groups []curation.TopicSample
 	scores := activity(items)
 	velocities := velocityScores(items, now)
@@ -248,7 +249,11 @@ func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Br
 		if n := len(independent); n > 0 {
 			g.SourceScore = min(40, 4+(n-1)*9)
 		}
-		g.Score = g.SourceScore + g.Quality + g.Recency + g.Boost + g.Engagement + g.Velocity
+		g.Score = scalePoints(g.SourceScore, weights.Sources) +
+			scalePoints(g.Quality, weights.Quality) +
+			scalePoints(g.Recency, weights.Freshness) +
+			g.Boost +
+			scalePoints(g.Engagement+g.Velocity, weights.Heat)
 		groups = append(groups, g)
 	}
 	sort.SliceStable(groups, func(i, j int) bool {

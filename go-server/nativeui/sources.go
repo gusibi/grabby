@@ -64,7 +64,7 @@ func (a *App) sourcesView() ui.Element {
 					if a.fetchingAllSources {
 						label = orDefault(a.fetchingAllProgress, tr("Fetching…"))
 					}
-					quietButton(label).Disabled(a.fetchingAllSources).OnClick(a.action(func() {
+					quietButton(label).Disabled(a.fetchingSources()).OnClick(a.action(func() {
 						a.runAllSources()
 					}))
 				}
@@ -545,8 +545,45 @@ func sourceTypeLabel(t string) string {
 	return strings.ToUpper(t)
 }
 
+// fetchingSources reports whether any header-initiated source fetch is running.
+func (a *App) fetchingSources() bool {
+	return a.fetchingAllSources || a.fetchingSourceID != ""
+}
+
+// currentSourceID is the specific subscription source in view: the one chosen
+// in the sidebar, or the source filter on today/library.
+func (a *App) currentSourceID() string {
+	if f := a.filters[a.view]; f != nil {
+		return f.SourceID
+	}
+	return ""
+}
+
+func (a *App) runCurrentSource(id string) {
+	if id == "" || a.fetchingSources() {
+		return
+	}
+	name := a.sourceDisplayName(id)
+	a.fetchingSourceID = id
+	go func() {
+		res, err := a.client.runSourceWithResult(id)
+		a.post(func() {
+			a.fetchingSourceID = ""
+			a.refreshAfterFetch()
+			switch {
+			case err != nil:
+				a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
+			case res.Status == "error":
+				a.toasts = append(a.toasts, toastMsg{Text: orDefault(res.Summary, tr("Fetch failed")), Error: true})
+			default:
+				a.toasts = append(a.toasts, toastMsg{Text: tr("Fetched %s · +%d new · %d updated", name, res.ItemsAdded, res.ItemsUpdated)})
+			}
+		})
+	}()
+}
+
 func (a *App) runAllSources() {
-	if a.fetchingAllSources {
+	if a.fetchingSources() {
 		return
 	}
 	cachedSources := append([]Source(nil), a.sources...)

@@ -166,6 +166,7 @@ type App struct {
 	sources                    []Source
 	fetchingAllSources         bool
 	fetchingAllProgress        string
+	fetchingSourceID           string
 	expandedSubscriptionGroups map[string]bool
 	showSidebarTools           bool
 	providers                  []ProviderDescriptor
@@ -997,11 +998,20 @@ func (a *App) headerActions() {
 			segmentedInput(&seg, tr("Grid"), tr("List")).OnChange(a.action(func() {
 				a.layout = seg
 			}))
+			if sourceID := a.currentSourceID(); sourceID != "" {
+				currentLabel := tr("Fetch current source")
+				if a.fetchingSourceID != "" {
+					currentLabel = tr("Fetching…")
+				}
+				iconTextButton(iconRefresh, currentLabel).Disabled(a.fetchingSources()).Tooltip(tr("Fetch and update the selected subscription source now")).OnClick(a.action(func() {
+					a.runCurrentSource(sourceID)
+				}))
+			}
 			fetchLabel := tr("Fetch all")
 			if a.fetchingAllSources {
 				fetchLabel = orDefault(a.fetchingAllProgress, tr("Fetching…"))
 			}
-			iconTextButton(iconRefresh, fetchLabel).Disabled(a.fetchingAllSources).Tooltip(tr("Fetch and update all enabled subscription sources now")).OnClick(a.action(func() {
+			iconTextButton(iconRefresh, fetchLabel).Disabled(a.fetchingSources()).Tooltip(tr("Fetch and update all enabled subscription sources now")).OnClick(a.action(func() {
 				a.runAllSources()
 			}))
 		case "sources":

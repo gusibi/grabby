@@ -2,6 +2,7 @@ package curation
 
 import (
 	"encoding/json"
+	"math"
 	"strings"
 	"time"
 
@@ -165,11 +166,74 @@ type TopicUpdate struct {
 	State string
 }
 
+// MaxScoreWeight caps every workspace scoring dimension. Weights multiply
+// the raw points of a dimension; 1 keeps the standard formula.
+const MaxScoreWeight = 5.0
+
+// ScoreWeights tunes how a workspace ranks topics. Each field multiplies one
+// dimension of the default score, so all 1s reproduce the standard ranking.
+type ScoreWeights struct {
+	Heat      float64
+	Growth    float64
+	Quality   float64
+	Freshness float64
+	Sources   float64
+}
+
+func DefaultScoreWeights() ScoreWeights {
+	return ScoreWeights{Heat: 1, Growth: 1, Quality: 1, Freshness: 1, Sources: 1}
+}
+
+func TrendScoreWeights() ScoreWeights {
+	return ScoreWeights{Heat: 3, Growth: 3, Quality: 0.5, Freshness: 2, Sources: 1}
+}
+
+func QualityScoreWeights() ScoreWeights {
+	return ScoreWeights{Heat: 0.5, Growth: 0.5, Quality: 5, Freshness: 0.5, Sources: 1}
+}
+
+func (w ScoreWeights) IsDefault() bool { return w == DefaultScoreWeights() }
+
+func (w ScoreWeights) Valid() bool {
+	return validWeight(w.Heat) && validWeight(w.Growth) && validWeight(w.Quality) && validWeight(w.Freshness) && validWeight(w.Sources)
+}
+
+func (w ScoreWeights) Clamped() ScoreWeights {
+	return ScoreWeights{
+		Heat:      clampWeight(w.Heat),
+		Growth:    clampWeight(w.Growth),
+		Quality:   clampWeight(w.Quality),
+		Freshness: clampWeight(w.Freshness),
+		Sources:   clampWeight(w.Sources),
+	}
+}
+
+func validWeight(v float64) bool {
+	return !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 && v <= MaxScoreWeight
+}
+
+func clampWeight(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+		return 0
+	}
+	return min(v, MaxScoreWeight)
+}
+
 type Brief struct {
 	Samples []string
 	item.EditorialFilter
 	Accounts, Audience, Style, Avoid string
 	Posts, Articles, Videos          int
+	Weights                          *ScoreWeights `json:",omitempty"`
+}
+
+// Scoring returns the effective weights. Older workspaces without stored
+// weights keep the standard formula.
+func (b Brief) Scoring() ScoreWeights {
+	if b.Weights == nil {
+		return DefaultScoreWeights()
+	}
+	return b.Weights.Clamped()
 }
 
 func (b Brief) Total() int { return b.Posts + b.Articles + b.Videos }
@@ -183,9 +247,14 @@ func (b Brief) Matches(author string) bool {
 	return false
 }
 func (w Workspace) Scope() string {
-	if len(w.Brief.Groups) == 0 && len(w.Brief.SourceIDs) == 0 && w.Brief.Include == "" && w.Brief.Exclude == "" && w.Brief.Hours == 0 && w.Brief.Accounts == "" {
+	weights := w.Brief.Scoring()
+	if len(w.Brief.Groups) == 0 && len(w.Brief.SourceIDs) == 0 && w.Brief.Include == "" && w.Brief.Exclude == "" && w.Brief.Hours == 0 && w.Brief.Accounts == "" && weights.IsDefault() {
 		return w.Feed
 	}
-	data, _ := json.Marshal([]any{w.Feed, w.Brief.EditorialFilter, w.Brief.Accounts})
+	parts := []any{w.Feed, w.Brief.EditorialFilter, w.Brief.Accounts}
+	if !weights.IsDefault() {
+		parts = append(parts, weights)
+	}
+	data, _ := json.Marshal(parts)
 	return string(data)
 }

@@ -497,9 +497,12 @@ func (a *App) deskEditor() {
 			// Card 2: Information Scope
 			a.editorialScopeCard()
 
-			// Card 3: Writing Style & Schedule (Optional)
+			// Card 3: Scoring focus
+			a.editorialScoringCard()
+
+			// Card 4: Writing Style & Schedule (Optional)
 			cardSurface(14).Style(s.Padding(16, 18), s.Gap(10)).Children(func() {
-				deskTitle(tr("3. Writing voice & automation"))
+				deskTitle(tr("4. Writing voice & automation"))
 				collapsibleInput(tr("Writing preferences and samples"), &d.advanced, func() {
 					a.styleSamples()
 					ui.Field(tr("Target readers"), func() { textInput(&d.draft.Brief.Audience) })

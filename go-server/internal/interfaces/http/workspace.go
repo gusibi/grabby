@@ -86,6 +86,9 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 		if len(b.Style)+len(b.Audience)+len(b.Avoid) > 6000 || b.Hours < 0 || b.Hours > 24*365 || len(b.Groups) > 200 || len(b.SourceIDs) > 200 || len(b.Include)+len(b.Exclude)+len(b.Accounts) > 6000 || b.Posts < 0 || b.Articles < 0 || b.Videos < 0 || b.Posts > 10 || b.Articles > 10 || b.Videos > 10 || b.Total() > 10 {
 			return detailErr(c, 400, "请检查筛选范围，单次最多 10 个选题")
 		}
+		if b.Weights != nil && !b.Weights.Valid() {
+			return detailErr(c, 400, "评分权重需在 0 到 5 之间")
+		}
 		if w.DailyAt != "" {
 			v, err := time.Parse("15:04", w.DailyAt)
 			if err != nil || v.Format("15:04") != w.DailyAt {
