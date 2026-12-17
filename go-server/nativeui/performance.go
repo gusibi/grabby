@@ -294,7 +294,9 @@ func (a *App) draftBenchmarkItem(it Item) {
 		return
 	}
 	a.submitDesk(curation.Generation{
-		Platform:    d.target,
+		Platform:    orDefault(d.target, "X"),
+		Tone:        d.tone,
+		TemplateID:  d.templateID,
 		WorkspaceID: d.active.ID,
 		Format:      "post",
 		ItemIDs:     []int64{it.ID},
@@ -361,6 +363,9 @@ func (a *App) benchmarkWeek() {
 									m := curation.ReadMetrics(curItem.Metadata, curItem.URL)
 									metaLabel(a.itemSourceLabel(curItem, m) + " · " + curItem.FetchedAt.Local().Format("01-02 15:04") + "  " + metricText(m))
 								})
+								quietButtonDisabled(tr("Save as template"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11.5)).OnClick(a.action(func() {
+									a.extractTemplateFromItem(curItem.ID, "", "")
+								}))
 								quietButtonDisabled(tr("Draft angle"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() {
 									a.draftBenchmarkItem(curItem)
 								}))

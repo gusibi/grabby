@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"go-server/internal/config"
 	"go-server/internal/domain/item"
 )
 
@@ -84,6 +85,7 @@ func (c *Client) doWith(hc *http.Client, method, path string, body []byte, out a
 	if err != nil {
 		return err
 	}
+	applyDesktopClientHeaders(req)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -124,8 +126,22 @@ func (c *Client) doWith(hc *http.Client, method, path string, body []byte, out a
 }
 
 // rawGet returns the response body untouched, for the config export download.
+// applyDesktopClientHeaders attaches the embedded server's per-process UI
+// token, which keeps the native window working when the public HTTP API
+// service is switched off.
+func applyDesktopClientHeaders(req *http.Request) {
+	if token := os.Getenv("GRABBY_DESKTOP_INTERNAL_TOKEN"); token != "" {
+		req.Header.Set(config.InternalTokenHeader, token)
+	}
+}
+
 func (c *Client) rawGet(path string) ([]byte, http.Header, error) {
-	resp, err := c.hc.Get(c.base + path)
+	req, err := http.NewRequest(http.MethodGet, c.base+path, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	applyDesktopClientHeaders(req)
+	resp, err := c.hc.Do(req)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -144,7 +160,12 @@ func (c *Client) rawGet(path string) ([]byte, http.Header, error) {
 // temporary file first so a failed download never leaves a half-written
 // backup where the user put it.
 func (c *Client) exportAllTo(path string) error {
-	resp, err := c.hcLong.Get(c.base + "/api/data/export")
+	req, err := http.NewRequest(http.MethodGet, c.base+"/api/data/export", nil)
+	if err != nil {
+		return err
+	}
+	applyDesktopClientHeaders(req)
+	resp, err := c.hcLong.Do(req)
 	if err != nil {
 		return err
 	}
@@ -186,6 +207,7 @@ func (c *Client) rawPost(path string, body []byte, out any) error {
 	if err != nil {
 		return err
 	}
+	applyDesktopClientHeaders(req)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.hc.Do(req)
 	if err != nil {
@@ -293,6 +315,15 @@ func (c *Client) logDetail(id int64) (FetchLogDetail, error) {
 func (c *Client) captures() ([]ExtractRecord, error) {
 	var e ExtractList
 	err := c.get("/api/captures/extract?limit=20", &e)
+	return e.Items, err
+}
+
+func (c *Client) captureLogs(limit int) ([]CaptureLog, error) {
+	var e CaptureLogList
+	if limit <= 0 {
+		limit = 50
+	}
+	err := c.get(fmt.Sprintf("/api/captures/logs?limit=%d", limit), &e)
 	return e.Items, err
 }
 
@@ -554,6 +585,7 @@ func (c *Client) streamChat(ctx context.Context, id int64, messages []ChatMessag
 	if err != nil {
 		return "", err
 	}
+	applyDesktopClientHeaders(req)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
 
@@ -757,11 +789,13 @@ func (c *Client) browserAction(action, connID string) error {
 	return c.post("/api/browsers/"+action, map[string]string{"conn_id": connID}, nil)
 }
 
-func (c *Client) saveDesktopSettings(external bool, token string) (DesktopSettings, error) {
+func (c *Client) saveDesktopSettings(external bool, token string, apiEnabled, mcpEnabled bool) (DesktopSettings, error) {
 	var d DesktopSettings
 	err := c.post("/api/desktop/settings", map[string]any{
 		"external_enabled": external,
 		"api_token":        token,
+		"api_enabled":      apiEnabled,
+		"mcp_enabled":      mcpEnabled,
 	}, &d)
 	return d, err
 }

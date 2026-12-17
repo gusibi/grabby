@@ -384,12 +384,18 @@ async function handleCaptureCommand(data) {
             success: true,
             result: captureResult
         }
-        // 发送结果回服务器
-        logger.log('capture', 'info', '截图完成,准备发送截图结果到服务器', responseMessage);
+        // 发送结果回服务器（不要把 base64 图片写进日志）
+        logger.log('capture', 'info', '截图完成,准备发送截图结果到服务器', {
+            url: captureResult.url,
+            title: captureResult.title,
+            format: captureResult.format,
+            quality: captureResult.quality,
+            imageBytes: captureResult.imageData ? captureResult.imageData.length : 0
+        });
         websocketManager.sendMessage(responseMessage);
     } catch (error) {
         // 记录错误日志
-        logger.error('capture', '截图失败', { error: error.message });
+        logger.error('capture', '截图失败', { url: data.url || '', error: error.message });
         // 发送错误回服务器
         websocketManager.sendMessage({
             type: 'response',
@@ -427,7 +433,7 @@ async function handleExtractCommand(data) {
 
         logger.log('extract', 'info', '准备执行内容提取', { tabId: targetTabId, ...extractOptions });
         const extractResult = await extractTabContent(extractOptions, targetTabId);
-        logger.log('extract', 'info', '内容提取完成', { result: extractResult });
+        logger.log('extract', 'info', '内容提取完成', summarizeExtractResult(extractResult));
 
         // 发送结果回服务器
         logger.log('extract', 'info', '准备发送提取结果到服务器');
@@ -440,7 +446,7 @@ async function handleExtractCommand(data) {
         });
         logger.log('extract', 'info', '提取结果已发送到服务器');
     } catch (error) {
-        logger.error('extract', '内容提取失败', { error: error.message });
+        logger.error('extract', '内容提取失败', { url: data.url || '', error: error.message });
 
         // 发送错误回服务器
         websocketManager.sendMessage({
@@ -735,7 +741,19 @@ async function handleInterceptCommand(data) {
         }
 
         const items = collected.map((item) => shapeCapture(item, includeBodies, maxBodyBytes));
-        logger.log('intercept', 'info', 'intercept 完成', { count: items.length, patterns });
+        let interceptedTitle = '';
+        try {
+            const capturedTab = await chrome.tabs.get(targetTabId);
+            interceptedTitle = capturedTab.title || '';
+        } catch (_) {}
+        logger.log('grab', 'info', `网页数据拦截：${interceptedTitle || data.url}（${items.length} 条响应）`, {
+            action: 'intercept',
+            url: data.url,
+            title: interceptedTitle,
+            patterns,
+            count: items.length
+        });
+        logger.log('intercept', 'info', 'intercept 完成', { url: data.url, count: items.length, patterns });
 
         websocketManager.sendMessage({
             type: 'response',
@@ -1160,7 +1178,7 @@ async function handleRunPageScriptCommand(data) {
         const scriptParams = (data.params && data.params.params) || {};
         logger.log('runPageScript', 'info', '开始执行白名单脚本', { url: data.url, script: scriptName });
 
-        const fastInitialState = scriptName === 'xiaohongshu.userNotesInitialState';
+        const fastInitialState = scriptName === 'xiaohongshu.userNotesInitialState' || scriptName === 'xiaohongshu.initialState';
         const tab = await navigateToUrl(data.url, data.visible === true, { waitForStable: !fastInitialState });
         targetTabId = tab.id;
 
@@ -1207,12 +1225,19 @@ async function handleRunPageScriptCommand(data) {
                         return window.__INITIAL_STATE__ ?? null;
                     case 'xiaohongshu.initialState': {
                         // 小红书笔记详情走 SSR：数据在 window.__INITIAL_STATE__.note.noteDetailMap。
-                        // 直接返回该对象（plain object）；structured clone + WS JSON 序列化会
-                        // 自动省略值为 undefined 的属性，服务端拿到的 map 是干净的。
-                        const st = window.__INITIAL_STATE__;
-                        if (!st) return null;
+                        // 页面水合可能稍晚，轮询一小会儿；拿到非空 map 立刻返回。
+                        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+                        for (let i = 0; i < 20; i++) {
+                            try {
+                                const detail = window.__INITIAL_STATE__?.note?.noteDetailMap;
+                                if (detail && typeof detail === 'object' && Object.keys(detail).length > 0) {
+                                    return detail;
+                                }
+                            } catch (_) {}
+                            await sleep(150);
+                        }
                         try {
-                            return st.note?.noteDetailMap ?? {};
+                            return window.__INITIAL_STATE__?.note?.noteDetailMap ?? null;
                         } catch (_) {
                             return null;
                         }
@@ -1290,8 +1315,9 @@ async function handleRunPageScriptCommand(data) {
                     }
                     case 'xiaohongshu.searchNotes': {
                         const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-                        const rounds = Math.min(Math.max(Number(params?.scrollRounds) || 3, 1), 10);
+                        const rounds = Math.min(Math.max(Number(params?.scrollRounds) || 3, 0), 10);
                         const limit = Math.min(Math.max(Number(params?.limit) || 40, 1), 120);
+                        const wantLatest = params?.sort === 'latest';
                         const collectedById = new Map();
                         const stateItems = [];
                         const seenStateId = new Set();
@@ -1361,18 +1387,60 @@ async function handleRunPageScriptCommand(data) {
                             }
                         };
 
+                        // 默认搜索页按"综合"排序，同一关键词每次拿到的都是同一批置顶旧笔记。
+                        // 尝试点击"最新"标签，让每轮拿到新的内容；找不到就保持原排序。
+                        const findLatestTab = () => {
+                            const nodes = document.querySelectorAll('span, div, button, a, li');
+                            for (const el of nodes) {
+                                if (el.children && el.children.length > 0) continue;
+                                const text = (el.textContent || '').trim();
+                                if (text !== '最新' && text !== '最新笔记' && text !== '最新发布') continue;
+                                const parentText = el.parentElement?.textContent || '';
+                                if (!/综合|最热|筛选|排序/.test(parentText)) continue;
+                                return el;
+                            }
+                            return null;
+                        };
+                        let clickedLatest = false;
+
                         for (let i = 0; i < 24; i++) {
                             collectFromState();
                             collectFromDom();
+                            if (wantLatest && !clickedLatest) {
+                                const tab = findLatestTab();
+                                if (tab) {
+                                    try {
+                                        tab.click();
+                                        clickedLatest = true;
+                                        stateItems.length = 0;
+                                        seenStateId.clear();
+                                        collectedById.clear();
+                                        await sleep(1800);
+                                        continue;
+                                    } catch (_) {}
+                                }
+                            }
                             if (stateItems.length > 0 || collectedById.size > 0) break;
                             await sleep(250);
                         }
 
-                        for (let r = 0; r < rounds && stateItems.length < limit && collectedById.size < limit; r++) {
-                            window.scrollBy(0, Math.max(window.innerHeight * 0.9, 700));
+                        let stagnantRounds = 0;
+                        for (let r = 0; r < rounds && stateItems.length < limit; r++) {
+                            const before = stateItems.length + collectedById.size;
+                            try {
+                                window.scrollTo(0, document.body.scrollHeight || document.documentElement.scrollHeight || 0);
+                            } catch (_) {
+                                window.scrollBy(0, Math.max(window.innerHeight * 0.9, 700));
+                            }
                             await sleep(1100);
                             collectFromState();
                             collectFromDom();
+                            if (stateItems.length + collectedById.size <= before) {
+                                stagnantRounds++;
+                                if (stagnantRounds >= 2) break;
+                            } else {
+                                stagnantRounds = 0;
+                            }
                         }
 
                         return {
@@ -1381,7 +1449,8 @@ async function handleRunPageScriptCommand(data) {
                             __debug: {
                                 href: location.href,
                                 stateCount: stateItems.length,
-                                domCount: collectedById.size
+                                domCount: collectedById.size,
+                                clickedLatest
                             }
                         };
                     }
@@ -1445,7 +1514,18 @@ async function handleRunPageScriptCommand(data) {
             });
         }
 
-        logger.log('runPageScript', 'info', 'runPageScript 完成', { script: scriptName, hasResult: result != null });
+        logger.log('runPageScript', 'info', 'runPageScript 完成', {
+            url: data.url,
+            script: scriptName,
+            hasResult: result != null,
+            resultType: Array.isArray(result) ? 'array' : (result == null ? 'null' : typeof result)
+        });
+        logger.log('grab', 'info', `网页脚本抓取：${data.url}（${scriptName}）`, {
+            action: 'runPageScript',
+            url: data.url,
+            script: scriptName,
+            hasResult: result != null
+        });
         websocketManager.sendMessage({
             type: 'response',
             message_id: data.message_id,
@@ -1512,7 +1592,13 @@ async function handleFetchInPageCommand(data) {
         if (!result) throw new Error('fetchInPage: 页面内执行无返回');
         if (!result.ok) throw new Error('fetchInPage 请求失败: ' + result.error);
 
-        logger.log('fetchInPage', 'info', 'fetchInPage 完成', { status: result.status, len: result.body ? result.body.length : 0 });
+        logger.log('fetchInPage', 'info', 'fetchInPage 完成', {
+            page: data.url,
+            requestUrl,
+            method: fetchOpts.method,
+            status: result.status,
+            len: result.body ? result.body.length : 0
+        });
         websocketManager.sendMessage({
             type: 'response',
             message_id: data.message_id,
@@ -1711,7 +1797,7 @@ async function captureCurrentTab(options = {}, tabId = null) {
 
         const imageData = await captureManager.captureTab(captureOptions);
 
-        return {
+        const result = {
             url: targetTab.url,
             title: targetTab.title,
             timestamp: new Date().toISOString(),
@@ -1719,6 +1805,16 @@ async function captureCurrentTab(options = {}, tabId = null) {
             format: imageFormat,
             quality: imageQuality
         };
+        logger.log('grab', 'info', `网页截图：${targetTab.title || targetTab.url}`, {
+            action: 'capture',
+            url: targetTab.url,
+            title: targetTab.title,
+            fullPage: captureOptions.fullPage !== false,
+            area: captureOptions.area || null,
+            format: imageFormat,
+            quality: imageQuality
+        });
+        return result;
     } catch (error) {
         logger.error('capture', '截图失败', { error: error.message });
         throw error;
@@ -1743,16 +1839,47 @@ async function extractTabContent(options = {}, tabId = null) {
         // 获取标签页最新信息
         const tab = await chrome.tabs.get(targetTabId);
 
-        return {
+        const result = {
             url: tab.url,
             title: tab.title,
             timestamp: new Date().toISOString(),
             content
         };
+        const summary = summarizeExtractResult(result);
+        if (summary.chars > 0) {
+            logger.log('grab', 'info', `提取网页内容：${tab.title || tab.url}（${summary.chars} 字符）`, {
+                action: 'extract',
+                url: tab.url,
+                title: tab.title,
+                chars: summary.chars,
+                extractor: summary.extractor || undefined
+            });
+        } else {
+            logger.log('grab', 'warn', `网页未提取到正文：${tab.title || tab.url}`, {
+                action: 'extract',
+                url: tab.url,
+                title: tab.title,
+                chars: 0
+            });
+        }
+        return result;
     } catch (error) {
         logger.error('extract', '内容提取失败', { error: error.message });
         throw error;
     }
+}
+
+// 提取结果摘要：用于日志记录（不写入正文，避免日志膨胀）
+function summarizeExtractResult(result) {
+    const content = (result && result.content) || {};
+    const markdown = content.content || content.markdown || '';
+    const text = typeof markdown === 'string' ? markdown : String(markdown || '');
+    return {
+        url: (result && result.url) || content.url || '',
+        title: (result && result.title) || content.title || '',
+        chars: text.length,
+        extractor: content.extractor || content.source || ''
+    };
 }
 
 // 初始化

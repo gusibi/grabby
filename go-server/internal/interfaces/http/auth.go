@@ -285,6 +285,8 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			"auth_required":       auth.enabled(),
 			"port_shifted":        os.Getenv("GRABBY_DESKTOP_PORT_SHIFTED") == "1",
 			"restart_required":    cfg.ExternalEnabled != activeExternal,
+			"api_enabled":         cfg.ServeAPI(),
+			"mcp_enabled":         cfg.ServeMCP(),
 		}
 	}
 
@@ -296,12 +298,15 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 		var req struct {
 			ExternalEnabled *bool   `json:"external_enabled"`
 			APIToken        *string `json:"api_token"`
+			APIEnabled      *bool   `json:"api_enabled"`
+			MCPEnabled      *bool   `json:"mcp_enabled"`
 		}
 		if err := c.Bind(&req); err != nil {
 			return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": "invalid request body"})
 		}
 
 		missingToken := errors.New("开放局域网访问时必须设置 API Token")
+		noneEnabled := errors.New("HTTP API 与 MCP 至少启用一个")
 		cfg, err := config.UpdateDesktopSettings(func(cfg *config.DesktopSettings) error {
 			if req.ExternalEnabled != nil {
 				cfg.ExternalEnabled = *req.ExternalEnabled
@@ -309,12 +314,23 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			if req.APIToken != nil {
 				cfg.APIToken = strings.TrimSpace(*req.APIToken)
 			}
+			if req.APIEnabled != nil {
+				v := *req.APIEnabled
+				cfg.APIEnabled = &v
+			}
+			if req.MCPEnabled != nil {
+				v := *req.MCPEnabled
+				cfg.MCPEnabled = &v
+			}
 			if cfg.ExternalEnabled && cfg.APIToken == "" {
 				return missingToken
 			}
+			if !cfg.ServeAPI() && !cfg.ServeMCP() {
+				return noneEnabled
+			}
 			return nil
 		})
-		if err == missingToken {
+		if err == missingToken || err == noneEnabled {
 			return c.JSON(http.StatusBadRequest, map[string]any{
 				"success": false,
 				"error":   err.Error(),
@@ -327,9 +343,11 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			})
 		}
 
-		// Apply the token immediately; the app's own UI keeps working because
-		// loopback requests bypass the token check.
+		// Apply the token and capability switches immediately; the app's own UI
+		// keeps working because loopback requests carry its internal token.
 		auth.updateCredentials("", cfg.APIToken)
+		deps.Settings.SetServeAPI(cfg.ServeAPI())
+		deps.Settings.SetServeMCP(cfg.ServeMCP())
 		return c.JSON(http.StatusOK, snapshot())
 	})
 }

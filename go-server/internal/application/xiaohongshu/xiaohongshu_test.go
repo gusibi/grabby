@@ -1,8 +1,12 @@
 package xiaohongshu
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
+
+	"go-server/internal/domain/capture"
 )
 
 // noteFromDetailMapStr parses a noteDetailMap JSON string then extracts the note.
@@ -440,5 +444,64 @@ func TestPublishMillisNormalizesSecondsAndStrings(t *testing.T) {
 	}
 	if got := publishMillis("", nil, "not-a-time"); got != 0 {
 		t.Fatalf("invalid: got %d", got)
+	}
+}
+
+type fakeXSHSender struct {
+	requests []*capture.BrowserRequest
+}
+
+func (f *fakeXSHSender) ResolveBrowserConnID(name string) (string, error) { return "conn", nil }
+
+func (f *fakeXSHSender) SendMessage(_ context.Context, req *capture.BrowserRequest, _ string) (*capture.BrowserResponse, error) {
+	f.requests = append(f.requests, req)
+	switch req.Command {
+	case "runPageScript":
+		if script, _ := req.Params["script"].(string); script == "xiaohongshu.initialState" {
+			var m map[string]any
+			if err := json.Unmarshal([]byte(sampleDetailMap), &m); err != nil {
+				return nil, err
+			}
+			return &capture.BrowserResponse{Success: true, Result: capture.PageResult{JSON: m}}, nil
+		}
+	case "intercept":
+		return &capture.BrowserResponse{Success: true, Result: capture.PageResult{Items: []any{
+			map[string]any{
+				"url":  "https://edith.xiaohongshu.com/api/sns/web/v2/comment/page?note_id=691345f70000000003010c2b",
+				"body": sampleCommentPageBody,
+			},
+		}}}, nil
+	}
+	return nil, fmt.Errorf("unexpected request command %s script %v", req.Command, req.Params["script"])
+}
+
+func TestFetchNoteFetchesCommentsWithRequestWait(t *testing.T) {
+	sender := &fakeXSHSender{}
+	note, err := FetchNote(context.Background(), sender, nil,
+		"https://www.xiaohongshu.com/explore/691345f70000000003010c2b?xsec_token=tok", Options{})
+	if err != nil {
+		t.Fatalf("FetchNote: %v", err)
+	}
+	if len(note.Comments) != 2 {
+		t.Fatalf("expected 2 comments, got %d", len(note.Comments))
+	}
+	var intercept *capture.BrowserRequest
+	for _, req := range sender.requests {
+		if req.Command == "intercept" {
+			intercept = req
+		}
+	}
+	if intercept == nil {
+		t.Fatal("expected intercept request")
+	}
+	if intercept.Params["waitForRequest"] != true {
+		t.Fatalf("expected waitForRequest=true, got %v", intercept.Params["waitForRequest"])
+	}
+	if intercept.TimeoutMs <= 0 {
+		t.Fatalf("expected positive intercept TimeoutMs, got %d", intercept.TimeoutMs)
+	}
+	patterns, _ := intercept.Params["patterns"].([]string)
+	if !matchesAny("/api/sns/web/v2/comment/page", patterns) {
+		t.Fatalf("expected comment API pattern, got %v", intercept.Params["patterns"])
 	}
 }

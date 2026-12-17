@@ -45,11 +45,14 @@ func BuildDailyPicks(
 			}
 		}
 		inputs = append(inputs, curation.PickInput{
-			Sample:   g,
-			ItemURLs: urls,
-			Titles:   titles,
-			PubTimes: pubs,
-			Status:   status,
+			Sample:     g,
+			ItemURLs:   urls,
+			Titles:     titles,
+			PubTimes:   pubs,
+			Status:     status,
+			Platform:   g.PrimaryPlatform,
+			RawQuality: g.RawQuality,
+			Noise:      g.Noise,
 		})
 	}
 

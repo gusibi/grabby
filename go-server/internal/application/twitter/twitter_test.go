@@ -305,3 +305,79 @@ func TestTruncatedMatchedBodyReportsBodyLimit(t *testing.T) {
 		t.Errorf("error should explain the body limit, got %q", err)
 	}
 }
+
+func TestExtractTweetsNewSchema(t *testing.T) {
+	body := `{
+  "data": {"home": {"home_timeline_urt": {"instructions": [{"entries": [
+    {"content": {"itemContent": {"tweet_results": {"result": {
+      "__typename": "Tweet",
+      "rest_id": "7001",
+      "core": {"user_results": {"result": {"core": {"screen_name": "newauthor", "name": "New Author"}}}},
+      "details": {"created_at_ms": 1797434338000, "full_text": "new schema post https://t.co/abc"},
+      "counts": {"favorite_count": 88, "retweet_count": 7, "reply_count": 2, "quote_count": 1, "bookmark_count": 3},
+      "views": {"count": "12345"},
+      "url_entities": [
+        {"url": "https://t.co/abc", "expanded_url": "https://example.com/post"}
+      ],
+      "media_entities2": [
+        {"media_url_https": "https://pbs.twimg.com/media/new.jpg"}
+      ],
+      "legacy": {"entities": {}, "lang": "en"}
+    }}}}},
+    {"content": {"itemContent": {"tweet_results": {"result": {
+      "__typename": "Tweet",
+      "rest_id": "7002",
+      "core": {"user_results": {"result": {"core": {"screen_name": "writer", "name": "Writer"}}}},
+      "details": {"created_at_ms": 1797434339000, "full_text": "short preview"},
+      "counts": {"favorite_count": 5},
+      "url_entities": [
+        {"url": "https://t.co/xyz", "expanded_url": "https://x.com/i/article/999"}
+      ],
+      "article": {"article_results": {"result": {
+        "title": "Article Title",
+        "preview_text": "Article preview body",
+        "cover_media_results": {"result": {"media_info": {"original_img_url": "https://pbs.twimg.com/media/cover.jpg"}}}
+      }}},
+      "note_tweet": {"note_tweet_results": {"result": {"text": "full note tweet body"}}},
+      "legacy": {"entities": {}, "lang": "en"}
+    }}}}}
+  ]}]}}}
+}`
+	tweets := extractTweets(body)
+	if len(tweets) != 2 {
+		t.Fatalf("expected 2 tweets, got %d", len(tweets))
+	}
+	first := tweets[0]
+	if first.ID != "7001" || first.Author != "newauthor" || first.AuthorName != "New Author" {
+		t.Errorf("identity mismatch: %+v", first)
+	}
+	if first.Text != "new schema post https://example.com/post" {
+		t.Errorf("text = %q", first.Text)
+	}
+	if first.FavoriteCount != 88 || first.RetweetCount != 7 || first.ReplyCount != 2 || first.QuoteCount != 1 || first.ViewCount != 12345 {
+		t.Errorf("counters mismatch: %+v", first)
+	}
+	if first.CreatedAt != "2026-12-16T15:18:58Z" && first.CreatedAt == "" {
+		t.Errorf("created_at not derived from created_at_ms: %q", first.CreatedAt)
+	}
+	if len(first.Links) != 1 || first.Links[0] != "https://example.com/post" {
+		t.Errorf("links = %v", first.Links)
+	}
+	if len(first.Media) != 1 || first.Media[0] != "https://pbs.twimg.com/media/new.jpg" {
+		t.Errorf("media = %v", first.Media)
+	}
+
+	second := tweets[1]
+	if second.ID != "7002" || !second.IsArticle || second.ArticleTitle != "Article Title" || second.ArticleText != "Article preview body" {
+		t.Errorf("article tweet mismatch: %+v", second)
+	}
+	if second.ArticleURL != "https://x.com/i/article/999" {
+		t.Errorf("article url = %q", second.ArticleURL)
+	}
+	if second.Text != "full note tweet body" {
+		t.Errorf("note tweet text = %q", second.Text)
+	}
+	if len(second.Media) != 1 || second.Media[0] != "https://pbs.twimg.com/media/cover.jpg" {
+		t.Errorf("article cover = %v", second.Media)
+	}
+}

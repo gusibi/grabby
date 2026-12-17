@@ -2,8 +2,10 @@ package scraping
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"go-server/internal/application/twitter"
 	"go-server/internal/domain/source"
@@ -57,11 +59,11 @@ func TestTwitterAdapterFetchAndDedupe(t *testing.T) {
 		},
 	}
 
-	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) ([]twitter.Tweet, error) {
+	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error) {
 		if cfg.MaxItems != 25 {
 			t.Errorf("cfg.MaxItems = %d, want 25", cfg.MaxItems)
 		}
-		return tweets, nil
+		return twitter.FetchResult{Tweets: tweets}, nil
 	}
 
 	src := source.Source{
@@ -120,8 +122,8 @@ func TestTwitterAdapterAutoFetchesXArticleAndExternalLink(t *testing.T) {
 
 	longBody := strings.Repeat("This is a full-length technical article explaining local-first systems. ", 5)
 
-	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) ([]twitter.Tweet, error) {
-		return []twitter.Tweet{
+	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error) {
+		return twitter.FetchResult{Tweets: []twitter.Tweet{
 			{
 				ID:           "4001",
 				Text:         "https://x.com/i/article/777",
@@ -140,7 +142,7 @@ func TestTwitterAdapterAutoFetchesXArticleAndExternalLink(t *testing.T) {
 				URL:        "https://x.com/curator/status/4002",
 				Links:      []string{"https://blog.example.com/post"},
 			},
-		}, nil
+		}}, nil
 	}
 
 	var fetched []string
@@ -203,12 +205,12 @@ func TestTwitterAdapterFiltersByMinLikesAndMinViews(t *testing.T) {
 	db, _ := newBenchmarkDB(t)
 	s := newFastScraper(db)
 
-	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) ([]twitter.Tweet, error) {
-		return []twitter.Tweet{
+	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error) {
+		return twitter.FetchResult{Tweets: []twitter.Tweet{
 			{ID: "5001", Text: "Low likes junk", Author: "u1", URL: "https://x.com/u1/status/5001", FavoriteCount: 5, ViewCount: 500, Links: []string{"https://example.com/should-not-fetch"}},
 			{ID: "5002", Text: "Low views junk", Author: "u2", URL: "https://x.com/u2/status/5002", FavoriteCount: 50, ViewCount: 80},
 			{ID: "5003", Text: "High quality tweet", Author: "u3", URL: "https://x.com/u3/status/5003", FavoriteCount: 35, ViewCount: 1200},
-		}, nil
+		}}, nil
 	}
 
 	articleFetchCalled := false
@@ -252,4 +254,233 @@ func TestTwitterAdapterFiltersByMinLikesAndMinViews(t *testing.T) {
 	if dropped, _ := db.GetScrapedItemFullByURL("https://x.com/u2/status/5002"); dropped != nil {
 		t.Errorf("low-views tweet should have been skipped")
 	}
+}
+
+func TestTwitterAdapterLogsFilteredInvalidAndDiagnostics(t *testing.T) {
+	db, _ := newBenchmarkDB(t)
+	s := newFastScraper(db)
+
+	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error) {
+		return twitter.FetchResult{
+			Tweets: []twitter.Tweet{
+				{ID: "6001", Text: "kept tweet", Author: "a", URL: "https://x.com/a/status/6001", FavoriteCount: 100, ViewCount: 1000},
+				{ID: "6002", Text: "filtered tweet", Author: "b", URL: "https://x.com/b/status/6002", FavoriteCount: 1, ViewCount: 10},
+				{ID: "", Text: "no id tweet", Author: "c"},
+			},
+			Stats: twitter.FetchStats{
+				Captures: 4, MatchedOps: 3, ParseErrors: 1, RawTweets: 5,
+				SkippedNoID: 1, DuplicateTweets: 2, Tweets: 3,
+			},
+		}, nil
+	}
+
+	src := source.Source{
+		ID:       "x-logged",
+		Name:     "X 记录",
+		Type:     "twitter",
+		URL:      "https://x.com/home",
+		Schedule: "0 * * * *",
+		Enabled:  1,
+		Config:   `{"min_likes":20,"min_views":100}`,
+	}
+	insertTestSource(t, db, src)
+
+	added, err := s.ScrapeSource(context.Background(), src)
+	if err != nil {
+		t.Fatalf("ScrapeSource failed: %v", err)
+	}
+	if added != 1 {
+		t.Fatalf("added = %d, want 1", added)
+	}
+
+	run := latestFetchLog(t, db, src.ID)
+	if run.ItemsFound != 3 || run.ItemsAdded != 1 || run.ItemsSkipped != 2 {
+		t.Fatalf("run counts = found %d, added %d, skipped %d; want 3/1/2 (summary=%q)", run.ItemsFound, run.ItemsAdded, run.ItemsSkipped, run.Summary)
+	}
+	if !strings.Contains(run.Summary, "X 抓取诊断") || !strings.Contains(run.Summary, "解析失败 1 个") || !strings.Contains(run.Summary, "响应内重复 2 条") {
+		t.Fatalf("summary missing X diagnostics: %q", run.Summary)
+	}
+
+	items := fetchLogItems(t, db, run.ID)
+	kept := findLogItem(items, "/status/6001")
+	if kept == nil || kept.Status != "stored" {
+		t.Fatalf("kept tweet report = %+v", kept)
+	}
+	filtered := findLogItem(items, "/status/6002")
+	if filtered == nil || filtered.Status != "skipped" || !strings.Contains(filtered.Reason, "未达到筛选条件") {
+		t.Fatalf("filtered tweet report = %+v", filtered)
+	}
+	var missing *source.FetchLogItem
+	for i := range items {
+		if strings.Contains(items[i].Reason, "缺少推文 ID") {
+			missing = &items[i]
+			break
+		}
+	}
+	if missing == nil || missing.Status != "skipped" {
+		t.Fatalf("missing-id tweet report not logged: %+v", items)
+	}
+}
+
+func TestTwitterAdapterStreamsBaseItemsBeforeArticleEnrichment(t *testing.T) {
+	db, _ := newBenchmarkDB(t)
+	s := newFastScraper(db)
+
+	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error) {
+		return twitter.FetchResult{Tweets: []twitter.Tweet{
+			{
+				ID: "7001", Text: "base tweet with link https://blog.example.com/post",
+				Author: "alice", AuthorName: "Alice", URL: "https://x.com/alice/status/7001",
+				Links: []string{"https://blog.example.com/post"},
+			},
+			{ID: "7002", Text: "plain tweet without article", Author: "bob", AuthorName: "Bob", URL: "https://x.com/bob/status/7002"},
+		}}, nil
+	}
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	s.twitter.fetchArticleFn = func(ctx context.Context, targetURL string, preferBrowser bool) (string, string, error) {
+		close(started)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return "", "", ctx.Err()
+		}
+		return "Linked Article", strings.Repeat("full article body ", 20), nil
+	}
+
+	src := source.Source{ID: "x-stream", Name: "X Stream", Type: "twitter", URL: "https://x.com/home"}
+	insertTestSource(t, db, src)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.ScrapeSource(context.Background(), src)
+		done <- err
+	}()
+
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("article enrichment never started")
+	}
+
+	// While enrichment is still blocked, both base tweets and their log rows
+	// must already be stored. The linked tweet keeps a pending article marker.
+	log := latestFetchLog(t, db, src.ID)
+	if log.Status != "running" {
+		t.Fatalf("log status while enriching = %q, want running", log.Status)
+	}
+	if log.ItemsFound != 2 || log.ItemsAdded != 2 || log.ItemsFailed != 0 {
+		t.Fatalf("live log counts = %+v, want found 2 / added 2 / failed 0", log)
+	}
+	if !strings.Contains(log.Summary, "正在补全扩展内容") {
+		t.Fatalf("live summary missing enrichment progress: %q", log.Summary)
+	}
+	rows := fetchLogItems(t, db, log.ID)
+	if len(rows) != 2 {
+		t.Fatalf("rows while enriching = %d, want 2", len(rows))
+	}
+	for i := range rows {
+		if rows[i].Status != "stored" {
+			t.Fatalf("row %d status while enriching = %q, want stored", i, rows[i].Status)
+		}
+	}
+	linked := findLogItem(rows, "/status/7001")
+	if linked == nil {
+		t.Fatalf("linked tweet log row missing: %+v", rows)
+	}
+	requireTextStatus(t, linked, "article", "pending")
+	plain := findLogItem(rows, "/status/7002")
+	if plain == nil || findText(plain, "article") != nil {
+		t.Fatalf("plain tweet should not have an article entry: %+v", plain)
+	}
+	base := mustItemByURL(t, db, "https://x.com/alice/status/7001")
+	if !strings.Contains(base.Content, "base tweet with link") || strings.Contains(base.Content, "full article body") {
+		t.Fatalf("base tweet should be readable before enrichment completes: %q", base.Content)
+	}
+
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("ScrapeSource failed: %v", err)
+	}
+
+	log = latestFetchLog(t, db, src.ID)
+	if log.Status != "success" || log.ItemsFound != 2 || log.ItemsAdded != 2 || log.ItemsSkipped != 0 || log.ItemsFailed != 0 {
+		t.Fatalf("final log = %+v, want 2 stored / 0 skipped / 0 failed", log)
+	}
+	rows = fetchLogItems(t, db, log.ID)
+	linked = findLogItem(rows, "/status/7001")
+	art := requireTextStatus(t, linked, "article", "stored")
+	if art.Chars == 0 {
+		t.Fatalf("article result missing character count: %+v", art)
+	}
+	enriched := mustItemByURL(t, db, "https://x.com/alice/status/7001")
+	if !strings.Contains(enriched.Content, "full article body") || !strings.Contains(enriched.Content, "附带文章：Linked Article") {
+		t.Fatalf("enriched item missing article content: title=%q content=%q", enriched.Title, enriched.Content)
+	}
+	contentText := requireTextStatus(t, linked, "content", "stored")
+	if contentText.Chars <= findText(plain, "content").Chars {
+		// Not a hard invariant if the plain tweet is very long; only assert
+		// that content chars include the appended article body.
+		if contentText.Chars < len("full article body") {
+			t.Fatalf("content chars not updated after enrichment: %+v", contentText)
+		}
+	}
+}
+
+func TestTwitterAdapterArticleFailureKeepsBaseAndContinues(t *testing.T) {
+	db, _ := newBenchmarkDB(t)
+	s := newFastScraper(db)
+
+	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error) {
+		return twitter.FetchResult{Tweets: []twitter.Tweet{
+			{
+				ID: "7101", Text: "first tweet with broken link https://broken.example.com/a",
+				Author: "alice", URL: "https://x.com/alice/status/7101",
+				Links: []string{"https://broken.example.com/a"},
+			},
+			{ID: "7102", Text: "second tweet with good link https://good.example.com/b", Author: "bob", URL: "https://x.com/bob/status/7102", Links: []string{"https://good.example.com/b"}},
+			{ID: "7103", Text: "third plain tweet", Author: "carol", URL: "https://x.com/carol/status/7103"},
+		}}, nil
+	}
+
+	s.twitter.fetchArticleFn = func(ctx context.Context, targetURL string, preferBrowser bool) (string, string, error) {
+		if targetURL == "https://broken.example.com/a" {
+			return "", "", errors.New("context deadline exceeded")
+		}
+		return "Good Article", strings.Repeat("good body ", 30), nil
+	}
+
+	src := source.Source{ID: "x-fail-enrich", Name: "X Fail Enrich", Type: "twitter", URL: "https://x.com/home"}
+	insertTestSource(t, db, src)
+
+	added, err := s.ScrapeSource(context.Background(), src)
+	if err != nil {
+		t.Fatalf("ScrapeSource failed: %v", err)
+	}
+	if added != 3 {
+		t.Fatalf("added = %d, want 3", added)
+	}
+
+	log := latestFetchLog(t, db, src.ID)
+	if log.Status != "success" || log.ItemsAdded != 3 || log.ItemsSkipped != 0 || log.ItemsFailed != 0 || log.ItemsFound != 3 {
+		t.Fatalf("failed enrichment must not fail the tweet or run: %+v", log)
+	}
+	rows := fetchLogItems(t, db, log.ID)
+	broken := findLogItem(rows, "/status/7101")
+	if broken == nil || broken.Status != "stored" {
+		t.Fatalf("broken-link tweet log row = %+v, want stored", broken)
+	}
+	art := requireTextStatus(t, broken, "article", "skipped")
+	if !strings.Contains(art.Reason, "已保留基础推文") || art.Stage != "" {
+		t.Fatalf("failed article reason = %q stage=%q, want gentle skip reason", art.Reason, art.Stage)
+	}
+	base := mustItemByURL(t, db, "https://x.com/alice/status/7101")
+	if !strings.Contains(base.Content, "first tweet with broken link") {
+		t.Fatalf("base tweet content lost on enrichment failure: %q", base.Content)
+	}
+	good := findLogItem(rows, "/status/7102")
+	requireTextStatus(t, good, "article", "stored")
+	plain := findLogItem(rows, "/status/7103")
+	requireTextStatus(t, plain, "content", "stored")
 }

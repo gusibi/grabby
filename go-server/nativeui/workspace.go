@@ -29,6 +29,11 @@ type workspaceState struct {
 	benchmarks                         []Item
 	allTopics, published, archiveView  bool
 	target                             string
+	tone                               string
+	templateID                         string
+	templates                          []curation.PostTemplate
+	cardMode                           bool
+	cards                              map[int64][]curation.DraftCard
 	saves                              map[int64]*draftSave
 	platform                           string
 	onlyIdeas                          bool
@@ -98,6 +103,9 @@ type deskTopic struct {
 	boost                            int
 	items                            []Item
 	sources, score, quality, recency int
+	rawQuality                       int
+	primaryPlatform                  string
+	noise                            bool
 	starred                          bool
 	latest                           time.Time
 	status                           string
@@ -112,7 +120,7 @@ func deskTopics(items []Item, groups []curation.TopicSample) []deskTopic {
 	}
 	var topics []deskTopic
 	for _, g := range groups {
-		t := deskTopic{awaitingSample: g.AwaitingSample, firstPublished: g.FirstPublished, estimated: g.Estimated, accelerating: g.Accelerating, platforms: g.Platforms, risingPlatforms: g.RisingPlatforms, sourceScore: g.SourceScore, crossScore: g.CrossScore, growth: g.Growth, momentum: g.Momentum, engagement: g.Engagement, velocity: g.Velocity, boost: g.Boost, rank: g.Rank, latest: g.Latest, quality: g.Quality, recency: g.Recency, sources: g.Sources, score: g.Score}
+		t := deskTopic{awaitingSample: g.AwaitingSample, firstPublished: g.FirstPublished, estimated: g.Estimated, accelerating: g.Accelerating, platforms: g.Platforms, risingPlatforms: g.RisingPlatforms, sourceScore: g.SourceScore, crossScore: g.CrossScore, growth: g.Growth, momentum: g.Momentum, engagement: g.Engagement, velocity: g.Velocity, boost: g.Boost, rank: g.Rank, latest: g.Latest, quality: g.Quality, rawQuality: g.RawQuality, primaryPlatform: g.PrimaryPlatform, noise: g.Noise, recency: g.Recency, sources: g.Sources, score: g.Score}
 		for _, id := range g.IDs {
 			if it, ok := byID[id]; ok {
 				t.items = append(t.items, it)
@@ -173,6 +181,7 @@ func (c *Client) readDesk(id int64, refresh bool) (workspaceState, error) {
 	if err = c.get(fmt.Sprintf("/api/workspaces/%d/results", s.active.ID), &s.results); err != nil {
 		return s, err
 	}
+	_ = c.get(fmt.Sprintf("/api/workspaces/%d/templates", s.active.ID), &s.templates)
 	if s.active.Archived {
 		s.history = true
 		return s, nil
@@ -269,6 +278,9 @@ func (a *App) openDesk(id int64, refresh bool) {
 					next.restorePage(s.currentTab())
 				}
 				next.target = s.target
+				next.tone = s.tone
+				next.templateID = s.templateID
+				next.cardMode = s.cardMode
 
 				next.showSources = s.showSources
 				next.showActivity = s.showActivity
@@ -347,7 +359,7 @@ func (a *App) writeDesk(t deskTopic, format string) {
 			}
 		}
 	}
-	g := curation.Generation{Platform: d.target, WorkspaceID: d.active.ID, Format: format, ItemIDs: ids[:min(8, len(ids))]}
+	g := curation.Generation{Platform: orDefault(d.target, "X"), Tone: d.tone, TemplateID: d.templateID, WorkspaceID: d.active.ID, Format: format, ItemIDs: ids[:min(8, len(ids))]}
 	if p := d.pitch(t); p != nil {
 		g.Angle = p.Title + " · " + p.Hook
 	}
@@ -405,6 +417,20 @@ func (a *App) submitDesk(g curation.Generation) {
 			if g.Format == "needs" && s.comments == g.Comments && len(g.ItemIDs) > 0 && s.commentTopic == g.ItemIDs[0] {
 				s.comments = ""
 			}
+			if r.IsDraft() {
+				if s.docs != nil {
+					delete(s.docs, r.ID)
+				}
+				if s.cards != nil {
+					delete(s.cards, r.ID)
+				}
+				s.readyID = 0
+				s.navigate("history")
+				s.output = 0
+				s.detail = true
+				a.notify(tr("Draft ready"))
+				return
+			}
 			s.readyID = r.ID
 			if g.Format == "ideas" {
 				a.notify(tr("%d ideas saved", len(r.Pitches)))
@@ -413,6 +439,199 @@ func (a *App) submitDesk(g curation.Generation) {
 			}
 		})
 	}()
+}
+
+func (a *App) rewriteDeskDraft(draftID int64, instruction, targetPlatform, targetFormat string) {
+	d := &a.desk
+	if d.taskBusy() || d.active.ID == 0 || draftID <= 0 {
+		return
+	}
+	var current *curation.Result
+	for i := range d.results {
+		if d.results[i].ID == draftID {
+			current = &d.results[i]
+			break
+		}
+	}
+	if current == nil {
+		return
+	}
+	if st := d.saves[draftID]; st != nil && (st.pending || st.saving) {
+		a.notifyErr(tr("Wait for drafts to save."))
+		return
+	}
+	instruction = strings.TrimSpace(instruction)
+	if instruction == "" {
+		a.notifyErr(tr("Enter a rewrite instruction."))
+		return
+	}
+	req := curation.RewriteRequest{
+		ID:          current.ID,
+		Revision:    current.Revision,
+		Title:       current.Title,
+		Draft:       current.Draft,
+		Platform:    targetPlatform,
+		Format:      targetFormat,
+		Instruction: instruction,
+	}
+	d.generating = true
+	d.statusNote = tr("Rewriting draft with AI…")
+	seq := d.seq
+	wsID := d.active.ID
+	a.startDeskActivityPoll(wsID, seq)
+	go func() {
+		var saved curation.Result
+		err := a.client.postLong(fmt.Sprintf("/api/workspaces/%d/rewrite", wsID), req, &saved)
+		a.post(func() {
+			if d.seq != seq {
+				return
+			}
+			d.generating = false
+			d.statusNote = ""
+			a.refreshDeskActivity(wsID, seq)
+			if err != nil {
+				a.notifyErr(err.Error())
+				return
+			}
+			for i := range d.results {
+				if d.results[i].ID != draftID {
+					continue
+				}
+				d.results[i] = saved
+				break
+			}
+			if d.docs != nil {
+				delete(d.docs, draftID)
+			}
+			if d.cards != nil {
+				delete(d.cards, draftID)
+			}
+			if st := d.saves[draftID]; st != nil {
+				st.failed = false
+				st.conflict = false
+				st.err = ""
+				if targetPlatform == "" && instruction != "humanize" && instruction != "hook" && instruction != "shorter" {
+					st.rewrite = ""
+				}
+			}
+			a.notify(tr("Draft rewritten"))
+		})
+	}()
+}
+
+func (a *App) rewriteDeskCard(draftID int64, cardIdx int, instruction string) {
+	d := &a.desk
+	if d.taskBusy() || d.active.ID == 0 || draftID <= 0 {
+		return
+	}
+	var current *curation.Result
+	for i := range d.results {
+		if d.results[i].ID == draftID {
+			current = &d.results[i]
+			break
+		}
+	}
+	if current == nil {
+		return
+	}
+	if st := d.saves[draftID]; st != nil && (st.pending || st.saving) {
+		a.notifyErr(tr("Wait for drafts to save."))
+		return
+	}
+	instruction = strings.TrimSpace(instruction)
+	if instruction == "" {
+		instruction = "humanize"
+	}
+	cards := d.cardsFor(current)
+	idx := cardIdx
+	req := curation.RewriteRequest{
+		ID:          current.ID,
+		Revision:    current.Revision,
+		Title:       current.Title,
+		Draft:       current.Draft,
+		Instruction: instruction,
+		CardIndex:   &idx,
+		Cards:       cards,
+	}
+	d.generating = true
+	d.statusNote = tr("Rewriting card %d…", cardIdx+1)
+	seq := d.seq
+	wsID := d.active.ID
+	go func() {
+		var saved curation.Result
+		err := a.client.postLong(fmt.Sprintf("/api/workspaces/%d/rewrite", wsID), req, &saved)
+		a.post(func() {
+			if d.seq != seq {
+				return
+			}
+			d.generating = false
+			d.statusNote = ""
+			if err != nil {
+				a.notifyErr(err.Error())
+				return
+			}
+			for i := range d.results {
+				if d.results[i].ID == draftID {
+					d.results[i] = saved
+					break
+				}
+			}
+			if d.docs != nil {
+				delete(d.docs, draftID)
+			}
+			if d.cards != nil {
+				delete(d.cards, draftID)
+			}
+			a.notify(tr("Card rewritten"))
+		})
+	}()
+}
+
+func (a *App) extractTemplateFromItem(itemID int64, platform, format string) {
+	d := &a.desk
+	if d.taskBusy() || d.active.ID == 0 || itemID <= 0 {
+		return
+	}
+	d.generating = true
+	d.statusNote = tr("Extracting reusable template…")
+	seq := d.seq
+	wsID := d.active.ID
+	go func() {
+		var saved curation.PostTemplate
+		err := a.client.postLong(fmt.Sprintf("/api/workspaces/%d/templates/extract", wsID), map[string]any{
+			"item_id":  itemID,
+			"platform": platform,
+			"format":   format,
+		}, &saved)
+		a.post(func() {
+			if d.seq != seq {
+				return
+			}
+			d.generating = false
+			d.statusNote = ""
+			if err != nil {
+				a.notifyErr(err.Error())
+				return
+			}
+			d.templates = append([]curation.PostTemplate{saved}, d.templates...)
+			d.target = saved.Platform
+			d.templateID = saved.ID
+			a.notify(tr("Template saved: %s", saved.Name))
+		})
+	}()
+}
+
+func (d *workspaceState) cardsFor(r *curation.Result) []curation.DraftCard {
+	if d.cards == nil {
+		d.cards = map[int64][]curation.DraftCard{}
+	}
+	if list, ok := d.cards[r.ID]; ok && len(list) > 0 {
+		return list
+	}
+	plat := orDefault(r.Platform, "X")
+	list := curation.SplitDraftCards(r.Title, r.Draft, plat, r.Format)
+	d.cards[r.ID] = list
+	return list
 }
 
 func (a *App) collectDesk() {

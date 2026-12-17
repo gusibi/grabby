@@ -56,14 +56,14 @@ jobs:
             popup/ \
             options/ \
             offscreen/ \
+            logs/ \
             PRIVACY_POLICY*.md \
             -x "lib/*.map" \
             -x "src/*" \
             -x "node_modules/*" \
             -x "package.json" \
             -x "package-lock.json" \
-            -x "build.js" \
-            -x "logs/*"
+            -x "build.js"
       - uses: actions/upload-artifact@v4
         with:
           name: extension

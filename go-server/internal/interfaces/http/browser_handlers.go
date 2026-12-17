@@ -3,6 +3,7 @@ package httpiface
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -51,8 +52,10 @@ func RegisterBrowserHandlers(api *echo.Group, deps Dependencies) {
 	api.POST("/intercept", h.intercept)
 	api.POST("/ui_action", h.uiAction)
 
-	// Capture records (read-only history of stored extractions).
+	// Capture records (read-only history of stored extractions) and the
+	// lightweight activity log for every on-demand capture action.
 	api.GET("/captures/extract", h.listExtractCaptures)
+	api.GET("/captures/logs", h.listCaptureLogs)
 }
 
 // listExtractCaptures returns the stored extraction history (metadata only).
@@ -78,14 +81,14 @@ func (h *browserHandlers) listExtractCaptures(c echo.Context) error {
 // send resolves the target browser, forwards one command, and maps transport /
 // extension failures to the standard error responses. On failure it has already
 // written the response and returns ok=false, so callers just `return nil`.
-func (h *browserHandlers) send(c echo.Context, browserName string, req *capture.BrowserRequest) (*capture.BrowserResponse, bool) {
+func (h *browserHandlers) send(c echo.Context, browserName string, req *capture.BrowserRequest) (*capture.BrowserResponse, error) {
 	logger := h.deps.Logger
 
 	connID, err := h.deps.WSManager.ResolveBrowserConnID(browserName)
 	if err != nil {
 		logger.Warn("Browser not found", zap.String("browser", browserName), zap.Error(err))
 		_ = detailErr(c, http.StatusServiceUnavailable, err.Error())
-		return nil, false
+		return nil, err
 	}
 
 	ctx, cancel := context.WithTimeout(c.Request().Context(), time.Duration(h.deps.Settings.APIExtractTimeout*float64(time.Second)))
@@ -95,14 +98,15 @@ func (h *browserHandlers) send(c echo.Context, browserName string, req *capture.
 	if err != nil {
 		logger.Error("browser command failed", zap.String("command", req.Command), zap.Error(err))
 		_ = detailErr(c, http.StatusGatewayTimeout, err.Error())
-		return nil, false
+		return nil, err
 	}
 	if !resp.Success {
+		extErr := errors.New(resp.Error)
 		logger.Error("Browser extension returned error", zap.String("error", resp.Error))
 		_ = detailErr(c, http.StatusBadGateway, "Browser extension error: "+resp.Error)
-		return nil, false
+		return nil, extErr
 	}
-	return resp, true
+	return resp, nil
 }
 
 // --- browser connection management ---
@@ -219,9 +223,14 @@ func (h *browserHandlers) extract(c echo.Context) error {
 		return detailErr(c, http.StatusBadRequest, "Invalid request body")
 	}
 
+	started := time.Now()
+
 	// Read-through cache: return the stored extraction unless ?refresh=true.
 	if !isTrue(c.QueryParam("refresh")) {
 		if cached, err := h.deps.DB.GetExtractCache(req.URL); err == nil && cached != nil {
+			chars := len([]rune(cached.Markdown))
+			recordCapture(h.deps, "extract", req.URL, cached.Title, "success",
+				fmt.Sprintf("提取网页正文（缓存）· %d 字符", chars), "", chars, started)
 			return c.JSON(http.StatusOK, dto.ExtractAPIResponse{
 				Success:  true,
 				URL:      cached.URL,
@@ -232,19 +241,21 @@ func (h *browserHandlers) extract(c echo.Context) error {
 		}
 	}
 
-	resp, ok := h.send(c, req.Browser, &capture.BrowserRequest{
+	resp, reqErr := h.send(c, req.Browser, &capture.BrowserRequest{
 		Source:  "http_api",
 		Action:  "mcp_request",
 		Command: "extract",
 		URL:     req.URL,
 	})
-	if !ok {
+	if reqErr != nil {
+		recordCaptureError(h.deps, "extract", req.URL, "", reqErr.Error(), started)
 		return nil
 	}
 
 	url := firstNonEmpty(resp.Result.URL, req.URL)
 	title := firstNonEmpty(resp.Result.Title, resp.Result.Content.Title)
 	markdown := resp.Result.Content.MarkdownContent()
+	chars := len([]rune(markdown))
 
 	// Cache keyed by the requested URL (req.URL) so the lookup above can hit even
 	// when the page redirects to a different resolved URL. Only cache successful
@@ -253,6 +264,11 @@ func (h *browserHandlers) extract(c echo.Context) error {
 		if err := h.deps.DB.SaveExtractCache(req.URL, title, markdown); err != nil {
 			h.deps.Logger.Warn("failed to cache extract result", zap.String("url", req.URL), zap.Error(err))
 		}
+		recordCapture(h.deps, "extract", req.URL, firstNonEmpty(title, url), "success",
+			captureCharSummary("extract", chars), "", chars, started)
+	} else {
+		recordCapture(h.deps, "extract", req.URL, firstNonEmpty(title, url), "error",
+			"", "页面没有提取到正文", 0, started)
 	}
 
 	return c.JSON(http.StatusOK, dto.ExtractAPIResponse{
@@ -270,19 +286,24 @@ func (h *browserHandlers) screenshot(c echo.Context) error {
 		return detailErr(c, http.StatusBadRequest, "Invalid request body")
 	}
 
-	resp, ok := h.send(c, req.Browser, &capture.BrowserRequest{
+	started := time.Now()
+	resp, reqErr := h.send(c, req.Browser, &capture.BrowserRequest{
 		Source:   "http_api",
 		Action:   "mcp_request",
 		Command:  "capture",
 		URL:      req.URL,
 		FullPage: req.FullPage,
 	})
-	if !ok {
+	if reqErr != nil {
+		recordCaptureError(h.deps, "screenshot", req.URL, "", reqErr.Error(), started)
 		return nil
 	}
+	outURL := firstNonEmpty(resp.Result.URL, req.URL)
+	recordCapture(h.deps, "screenshot", req.URL, resp.Result.Title, "success",
+		captureActionLabel("screenshot")+"成功", "", 0, started)
 	return c.JSON(http.StatusOK, dto.ScreenshotAPIResponse{
 		Success:   true,
-		URL:       firstNonEmpty(resp.Result.URL, req.URL),
+		URL:       outURL,
 		ImageData: resp.Result.ImageData,
 	})
 }
@@ -297,7 +318,8 @@ func (h *browserHandlers) runPageScript(c echo.Context) error {
 		return detailErr(c, http.StatusBadRequest, "url and script are required")
 	}
 
-	resp, ok := h.send(c, req.Browser, &capture.BrowserRequest{
+	started := time.Now()
+	resp, reqErr := h.send(c, req.Browser, &capture.BrowserRequest{
 		Source:   "http_api",
 		Action:   "mcp_request",
 		Command:  "runPageScript",
@@ -309,9 +331,12 @@ func (h *browserHandlers) runPageScript(c echo.Context) error {
 			"params": req.Params,
 		},
 	})
-	if !ok {
+	if reqErr != nil {
+		recordCaptureError(h.deps, "page_script", req.URL, req.Script, reqErr.Error(), started)
 		return nil
 	}
+	recordCapture(h.deps, "page_script", req.URL, req.Script, "success",
+		fmt.Sprintf("页面脚本 %s 抓取成功", req.Script), "", 0, started)
 	return c.JSON(http.StatusOK, dto.RunPageScriptAPIResponse{
 		Success: true,
 		URL:     firstNonEmpty(resp.Result.URL, req.URL),
@@ -348,7 +373,9 @@ func (h *browserHandlers) fetchInPage(c echo.Context) error {
 		params["credentials"] = req.Credentials
 	}
 
-	resp, ok := h.send(c, req.Browser, &capture.BrowserRequest{
+	started := time.Now()
+	target := firstNonEmpty(req.RequestURL, req.URL)
+	resp, reqErr := h.send(c, req.Browser, &capture.BrowserRequest{
 		Source:   "http_api",
 		Action:   "mcp_request",
 		Command:  "fetchInPage",
@@ -357,7 +384,8 @@ func (h *browserHandlers) fetchInPage(c echo.Context) error {
 		CloseTab: true,
 		Params:   params,
 	})
-	if !ok {
+	if reqErr != nil {
+		recordCaptureError(h.deps, "fetch_api", target, "", reqErr.Error(), started)
 		return nil
 	}
 
@@ -367,6 +395,9 @@ func (h *browserHandlers) fetchInPage(c echo.Context) error {
 			status = int(s)
 		}
 	}
+	chars := len([]rune(resp.Result.Text))
+	recordCapture(h.deps, "fetch_api", target, "", "success",
+		fmt.Sprintf("页面内请求 HTTP %d · %d 字符", status, chars), "", chars, started)
 	return c.JSON(http.StatusOK, dto.FetchInPageAPIResponse{
 		Success: true,
 		URL:     firstNonEmpty(resp.Result.URL, req.RequestURL, req.URL),
@@ -422,7 +453,8 @@ func (h *browserHandlers) intercept(c echo.Context) error {
 		params["unregisterAfter"] = true
 	}
 
-	resp, ok := h.send(c, req.Browser, &capture.BrowserRequest{
+	started := time.Now()
+	resp, reqErr := h.send(c, req.Browser, &capture.BrowserRequest{
 		Source:   "http_api",
 		Action:   "mcp_request",
 		Command:  "intercept",
@@ -431,11 +463,14 @@ func (h *browserHandlers) intercept(c echo.Context) error {
 		CloseTab: true,
 		Params:   params,
 	})
-	if !ok {
+	if reqErr != nil {
+		recordCaptureError(h.deps, "intercept", req.URL, "", reqErr.Error(), started)
 		return nil
 	}
 
 	items := toCapturedRecords(resp.Result.Items)
+	recordCapture(h.deps, "intercept", req.URL, resp.Result.Title, "success",
+		fmt.Sprintf("拦截网页响应 · %d 条", len(items)), "", len(items), started)
 	out := dto.InterceptAPIResponse{
 		Success: true,
 		URL:     firstNonEmpty(resp.Result.URL, req.URL),
@@ -517,7 +552,8 @@ func (h *browserHandlers) uiAction(c echo.Context) error {
 		params["exactHost"] = *req.ExactHost
 	}
 
-	resp, ok := h.send(c, req.Browser, &capture.BrowserRequest{
+	started := time.Now()
+	resp, reqErr := h.send(c, req.Browser, &capture.BrowserRequest{
 		Source:   "http_api",
 		Action:   "mcp_request",
 		Command:  "uiAction",
@@ -526,11 +562,14 @@ func (h *browserHandlers) uiAction(c echo.Context) error {
 		CloseTab: true,
 		Params:   params,
 	})
-	if !ok {
+	if reqErr != nil {
+		recordCaptureError(h.deps, "ui_action", req.URL, "", reqErr.Error(), started)
 		return nil
 	}
 
 	items := toCapturedRecords(resp.Result.Items)
+	recordCapture(h.deps, "ui_action", req.URL, resp.Result.Title, "success",
+		fmt.Sprintf("页面交互 %s · 捕获 %d 条", req.Action, len(items)), "", len(items), started)
 	out := dto.UIActionAPIResponse{
 		Success: true,
 		URL:     firstNonEmpty(resp.Result.URL, req.URL),

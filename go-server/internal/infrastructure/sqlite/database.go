@@ -90,7 +90,7 @@ func NewDatabase(dbPath string) (*Database, error) {
 	// reddit post archive + xiaohongshu note archive + models.dev catalog cache +
 	// AI connections/models/routes/usage).
 	if err := gormDB.AutoMigrate(
-		&ExtractCache{}, &TweetRecord{}, &RedditPost{}, &XhsNote{}, &AICatalogSnapshot{},
+		&ExtractCache{}, &TweetRecord{}, &RedditPost{}, &XhsNote{}, &CaptureLog{}, &AICatalogSnapshot{},
 		&AIConnectionRecord{}, &AIModelRecord{}, &AIRouteRecord{}, &AIUsageRecord{},
 	); err != nil {
 		db.Close()

@@ -91,6 +91,9 @@ type FetchResult struct {
 	AddedCount         int
 	NotModified        bool
 	OverrideStatus     string
+	// SummaryNote is appended to the fetch log summary for diagnostics that
+	// do not belong to a single item (for example intercepted X responses).
+	SummaryNote string
 }
 
 // Provider is the single interface every data source implements.

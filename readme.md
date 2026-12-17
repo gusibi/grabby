@@ -241,6 +241,15 @@ make app          # 构建 → 打包 dist/Grabby.app → 启动
   默认连本机 `http://localhost:5040`，无需配置 Token；只有连局域网内开启了 Token 的服务时，才需要设置
   `GRABBY_SERVER_URL` 与 `GRABBY_API_TOKEN`。
 - **只要 API / MCP**：不启动桌面 App，直接运行 Go 服务即可（见下文「Web 服务」）。
+- **独立开关 API 与 MCP**：桌面 App 在「设置 → 安全」里可以分别开关 HTTP API 服务与 MCP 服务，
+  两个都默认开启，也可以只开其中一个，保存后立即生效（切换期间 APP 窗口照常可用）。
+  headless 服务用 `--api=false` / `--mcp=false` 选择只开其中一个：
+  ```bash
+  # 只提供 MCP（API 路由返回 404）
+  ./grabby-server --api=false --mcp=true
+  # 只提供 HTTP API（/mcp 返回 404）
+  ./grabby-server --api=true --mcp=false
+  ```
 
 ## Web 服务（无桌面 App 时）
 
@@ -503,13 +512,33 @@ wait
 
 ### MCP 工具使用
 
-后端在同一个 HTTP 端口上提供 MCP (Model Context Protocol) 服务，可被 AI Agent 直接连接：
+Grabby 安装后即可作为 MCP Server 被 Agent 直接使用，不需要安装 CLI。MCP 与 HTTP API 服务
+相互独立，可以在「设置 → 安全 → API 与安全」分别开关（默认都开启）；MCP 监听在同一个端口的
+`/mcp`，关闭 API 服务后 `/mcp` 仍然可用，反之关闭 MCP 后 `/mcp` 返回 404。
 
-- 浏览器类：`extract`、`screenshot`、`fetch_in_page`、`list_browsers`
-- 平台类：`twitter_*`、`reddit_*`、`xiaohongshu_*`
-- 内容库类：`library_search`、`library_get_item`、`library_list_sources`、`library_daily_report`、`library_stats`
+- **HTTP 客户端**（Claude Code / Codex / Cursor 等）：
+  `http://localhost:5040/mcp`（Streamable HTTP），旧客户端可用 `/mcp/sse`
+- **仅支持 stdio 的客户端**（Claude Desktop 等）：把 APP 自身作为桥接命令，无需额外安装 CLI：
+  ```json
+  {
+    "mcpServers": {
+      "grabby": {
+        "command": "/Applications/Grabby.app/Contents/MacOS/Grabby",
+        "args": ["--mcp-stdio"]
+      }
+    }
+  }
+  ```
+  桥接进程通过本机 HTTP MCP 转发到正在运行的 APP（自动探测 5040–5071 端口，也可用
+  `--mcp-url` 或 `GRABBY_MCP_URL` 指定），所以使用前保持 APP 运行即可。
+  headless 版本同样支持 `grabby-server --mcp-stdio`。
+- **工具分类**：
+  - 浏览器类：`extract`、`screenshot`、`fetch_in_page`、`list_browsers`
+  - 平台类：`twitter_*`、`reddit_*`、`xiaohongshu_*`
+  - 内容库类：`library_search`、`library_get_item`、`library_list_sources`、`library_daily_report`、`library_stats`、`feed_*`
 
-完整参数与连接方式见 [docs/usage.md](docs/usage.md#mcp-工具使用)。
+「API 接入」页面会展示当前 MCP 状态、可复制的 HTTP / stdio 配置片段。完整参数与连接方式见
+[docs/usage.md](docs/usage.md#mcp-工具使用)。
 
 ## 桌面 App（MyGO）
 
@@ -584,7 +613,7 @@ APP 复用与 headless 服务相同的后端接口。侧栏顶部是常用阅读
 3. **阅读与转写** — 翻译目标语言、翻译与解读模型；ASR 模式（自动 / 云端 / 本地 / 关闭）、
    接口地址、API Key、模型，本地 `ffmpeg` / `yt-dlp` / `mlx_whisper` / `whisper` 的安装状态与一键安装；
 4. **提示词与日报** — 系统提示词与日报提示词、早报 / 晚报开关与时间；
-5. **安全** — Token 开关 / 生成 / 保存、局域网访问开关、鉴权说明；
+5. **安全** — HTTP API 服务 / MCP 服务开关、Token 开关 / 生成 / 保存、局域网访问开关、鉴权说明；
 6. **关于** — 数据目录、`grabby.db` 与 `desktop-settings.json`、配置导出 / 导入、当前版本与检查更新；
    下载校验通过后自动替换并重启。
 
@@ -681,6 +710,10 @@ git push origin v0.3.1
 
 **打开 APP 即自动启动服务**，不需要终端，也不需要额外的进程：HTTP / WebSocket / MCP 服务就运行在 APP 进程内。
 
+headless 服务可以用 `GRABBY_SERVE_API` / `GRABBY_SERVE_MCP`（默认 `true`）或命令行参数
+`--api` / `--mcp` 选择只开 API 或只开 MCP；`--mcp-stdio` 以 stdio 桥接模式运行并转发到本机正在运行的服务。
+桌面 App 里的「设置 → 安全」对应同样的两个开关，保存即时生效。
+
 数据目录按以下顺序确定，不需要手动配置：
 
 1. `GRABBY_DESKTOP_DATA_DIR` 环境变量（显式指定，优先级最高）；
@@ -700,6 +733,10 @@ git push origin v0.3.1
 Token 与对外访问**不读环境变量，也不读 `.env`**，只在 APP 的「设置 → 安全」里配置并保存到
 `desktop-settings.json`（与 `grabby.db` 同级，`0600` 权限）。Token 保存后立即生效；
 监听范围改变需要重启 APP。开启对外访问时必须先设置 Token，否则保存会被拒绝。
+
+HTTP API 服务与 MCP 服务也保存在 `desktop-settings.json`（`api_enabled` / `mcp_enabled`，默认都为 `true`），
+在「设置 → 安全」保存后立即生效，至少保留一个开启。关闭 API 服务时 CLI / curl 会收到 404，
+APP 自身窗口通过进程内凭证继续调用内置接口；浏览器扩展的注册与 WebSocket 连接在两个模式下都保持可用。
 
 `.env` 里遗留的 `GRABBY_ADMIN_KEY` / `GRABBY_API_TOKEN` 对 APP 无效（启动时被清空），
 所以不会出现「一打开就要求登录」的情况；headless 服务与命令行的鉴权行为完全不变。

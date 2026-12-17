@@ -395,6 +395,9 @@ func fetchSearchNotesScript(ctx context.Context, wm Sender, logger *zap.Logger, 
 			"params": map[string]any{
 				"scrollRounds": opts.scrollRounds(4),
 				"limit":        opts.limit(50),
+				// Prefer the "最新" tab so each run surfaces fresh notes instead of
+				// the same fixed top general-ranking results.
+				"sort": "latest",
 			},
 		},
 	}
@@ -541,9 +544,18 @@ func fetchNoteComments(ctx context.Context, wm Sender, logger *zap.Logger, noteU
 		URL:      noteURL,
 		Visible:  true,
 		CloseTab: true,
+		// Comment requests are XHR calls issued by the note page after load. Wait
+		// specifically for the comment API response instead of scrolling for a
+		// long time: the previous scroll loop exceeded the per-note detail timeout,
+		// so comments were never captured and detail enrichment timed out.
+		TimeoutMs: 12000,
 		Params: map[string]any{
-			"scrollRounds": opts.scrollRounds(10),
-			"maxCaptures":  200,
+			"patterns":       []string{"/api/sns/web/v2/comment/page"},
+			"waitForRequest": true,
+			"scrollRounds":   0,
+			"settleMs":       1200,
+			"maxCaptures":    60,
+			"timeoutMs":      12000,
 		},
 	}
 	resp, err := wm.SendMessage(ctx, req, connID)

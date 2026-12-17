@@ -61,6 +61,21 @@ func (d *Database) EditDraft(workspace int64, e curation.DraftEdit) (curation.Re
 	r.Title = e.Title
 	r.Draft = e.Draft
 	r.Link = e.Link
+	if strings.TrimSpace(e.Platform) != "" {
+		r.Platform = strings.TrimSpace(e.Platform)
+	}
+	if strings.TrimSpace(e.Format) != "" {
+		f := strings.TrimSpace(e.Format)
+		if (curation.Result{Format: f}).IsDraft() {
+			r.Format = f
+		}
+	}
+	if e.TitleOptions != nil {
+		r.TitleOptions = e.TitleOptions
+	}
+	if e.Checks != nil {
+		r.Checks = e.Checks
+	}
 	r.Revision++
 	data, err := json.Marshal(r)
 	if err != nil {

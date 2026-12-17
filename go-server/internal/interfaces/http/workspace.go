@@ -15,6 +15,7 @@ import (
 	"go-server/internal/application/scheduler"
 	"go-server/internal/application/workspace"
 	"go-server/internal/domain/curation"
+	"go-server/internal/domain/item"
 )
 
 func registerWorkspaces(api *echo.Group, d Dependencies) {
@@ -111,6 +112,7 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 			Draft    string              `json:"draft"`
 			TopicID  string              `json:"topic_id"`
 			Format   string              `json:"format"`
+			Platform string              `json:"platform"`
 			Evidence []curation.Evidence `json:"evidence"`
 		}
 		_ = c.Bind(&req)
@@ -120,6 +122,7 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 		}
 		r := curation.Result{
 			Format:   format,
+			Platform: strings.TrimSpace(req.Platform),
 			Title:    strings.TrimSpace(req.Title),
 			Draft:    req.Draft,
 			TopicID:  strings.TrimSpace(req.TopicID),
@@ -170,6 +173,9 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 		board, err := workspace.Run(d.DB, id, "view", time.Now())
 		if err != nil {
 			return detailErr(c, 400, "工作台刷新失败")
+		}
+		if sum.Added > 0 {
+			triggerAutoCluster(d, id)
 		}
 		return c.JSON(200, echo.Map{"sync": sum, "board": board})
 	})
@@ -374,6 +380,9 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 			summary += fmt.Sprintf(" · %d 个失败", failed)
 		}
 		tracker.Finish(id, taskID, summary, "")
+		if added > 0 || board.ClusteredCount < len(board.Items)/2 {
+			triggerAutoCluster(d, id)
+		}
 		return c.JSON(200, curation.WorkspaceCollectResponse{Results: results, Board: board})
 	})
 	api.POST("/workspaces/:id/cluster", func(c echo.Context) error {
@@ -577,4 +586,212 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 		}
 		return detailErr(c, 404, "工作台不存在或已归档")
 	})
+	api.POST("/workspaces/:id/rewrite", func(c echo.Context) error {
+		wsID, err := paramInt64(c)
+		if err != nil {
+			return err
+		}
+		var req curation.RewriteRequest
+		if c.Bind(&req) != nil || req.ID <= 0 {
+			return detailErr(c, 400, "无效的改写请求")
+		}
+		if d.AIEngine == nil {
+			return detailErr(c, 503, "请先配置 AI 模型")
+		}
+		list, err := d.DB.Workspaces()
+		if err != nil {
+			return detailErr(c, 500, "无法读取工作台")
+		}
+		var ws *curation.Workspace
+		for i := range list {
+			if list[i].ID == wsID && !list[i].Archived {
+				ws = &list[i]
+				break
+			}
+		}
+		if ws == nil {
+			return detailErr(c, 404, "工作台不存在或已归档")
+		}
+		results, err := d.DB.WorkspaceResults(wsID)
+		if err != nil {
+			return detailErr(c, 500, "无法读取草稿")
+		}
+		var current *curation.Result
+		for i := range results {
+			if results[i].ID == req.ID {
+				current = &results[i]
+				break
+			}
+		}
+		if current == nil || !current.IsDraft() || current.Trashed {
+			return detailErr(c, 404, "草稿不存在或已删除")
+		}
+		if current.Revision != req.Revision {
+			return detailErr(c, 409, "稿件已更新，请先保存或重新载入")
+		}
+		ctx, cancel := context.WithTimeout(c.Request().Context(), 3*time.Minute)
+		defer cancel()
+		tracker := workspace.DefaultActivity()
+		cfg := d.AIEngine.Settings()
+		modelName := firstNonEmpty(cfg.InterpretationModel, cfg.Model, "默认 AI 模型")
+		taskID := tracker.Start(wsID, "rewrite", "AI 改写草稿", fmt.Sprintf("正在调用 %s 改写草稿…", modelName), 1)
+		if taskID == 0 {
+			return detailErr(c, 409, "当前工作台有任务正在执行，请稍后再试")
+		}
+		rewritten, err := d.AIEngine.RewriteWorkspaceDraft(ctx, *ws, *current, req)
+		if err != nil {
+			tracker.Finish(wsID, taskID, "", err.Error())
+			return detailErr(c, 422, err.Error())
+		}
+		checks := rewritten.Checks
+		if checks == nil {
+			checks = []string{}
+		}
+		titleOpts := rewritten.TitleOptions
+		if titleOpts == nil {
+			titleOpts = []string{}
+		}
+		saved, err := d.DB.EditDraft(wsID, curation.DraftEdit{
+			ID:           current.ID,
+			Revision:     current.Revision,
+			Title:        rewritten.Title,
+			Draft:        rewritten.Draft,
+			Link:         current.Link,
+			Platform:     rewritten.Platform,
+			Format:       rewritten.Format,
+			TitleOptions: titleOpts,
+			Checks:       checks,
+		})
+		if err != nil {
+			tracker.Finish(wsID, taskID, "", err.Error())
+			return detailErr(c, 409, err.Error())
+		}
+		tracker.Finish(wsID, taskID, fmt.Sprintf("改写完成：%s（%s）", saved.Title, saved.Platform), "")
+		return c.JSON(200, saved)
+	})
+	api.GET("/workspaces/:id/templates", func(c echo.Context) error {
+		wsID, err := paramInt64(c)
+		if err != nil {
+			return err
+		}
+		list, err := d.DB.WorkspaceTemplates(wsID)
+		if err != nil {
+			return detailErr(c, 500, "无法读取模板")
+		}
+		return c.JSON(200, list)
+	})
+	api.POST("/workspaces/:id/templates/extract", func(c echo.Context) error {
+		wsID, err := paramInt64(c)
+		if err != nil {
+			return err
+		}
+		if d.AIEngine == nil {
+			return detailErr(c, 503, "请先配置 AI 模型")
+		}
+		var req struct {
+			ItemID    int64  `json:"item_id"`
+			Title     string `json:"title"`
+			Content   string `json:"content"`
+			SourceURL string `json:"source_url"`
+			Platform  string `json:"platform"`
+			Format    string `json:"format"`
+		}
+		if c.Bind(&req) != nil {
+			return detailErr(c, 400, "无效的拆解请求")
+		}
+		var it *item.ScrapedItem
+		if req.ItemID > 0 {
+			loaded, err := d.DB.GetScrapedItem(req.ItemID)
+			if err != nil || loaded == nil {
+				return detailErr(c, 404, "素材不存在")
+			}
+			it = loaded
+		}
+		ctx, cancel := context.WithTimeout(c.Request().Context(), 2*time.Minute)
+		defer cancel()
+		tpl, err := d.AIEngine.ExtractPostTemplate(ctx, it, req.Title, req.Content, req.SourceURL, req.Platform, req.Format)
+		if err != nil {
+			return detailErr(c, 422, err.Error())
+		}
+		tpl.WorkspaceID = wsID
+		saved, err := d.DB.SaveWorkspaceTemplate(tpl)
+		if err != nil {
+			return detailErr(c, 500, "保存模板失败")
+		}
+		return c.JSON(200, saved)
+	})
+	api.DELETE("/workspaces/:id/templates/:tplId", func(c echo.Context) error {
+		wsID, err := paramInt64(c)
+		if err != nil {
+			return err
+		}
+		tplID := strings.TrimSpace(c.Param("tplId"))
+		if err := d.DB.DeleteWorkspaceTemplate(wsID, tplID); err != nil {
+			return detailErr(c, 400, err.Error())
+		}
+		return c.NoContent(204)
+	})
+	api.GET("/workspaces/:id/drafts/:draftId/cards", func(c echo.Context) error {
+		return renderWorkspaceCardsPage(c, d)
+	})
+}
+
+var (
+	autoClusterMu      sync.Mutex
+	autoClusterRunning = map[int64]bool{}
+)
+
+// triggerAutoCluster runs a best-effort background AI clustering pass (up to
+// two batches of 60 newest unclustered items) so cross-lingual and
+// cross-platform topics merge automatically without manual Ops clicks or
+// blocking foreground generate/rewrite/collect actions.
+func triggerAutoCluster(d Dependencies, wsID int64) {
+	if d.AIEngine == nil || d.DB == nil {
+		return
+	}
+	if !d.AIEngine.Settings().Enabled {
+		return
+	}
+	autoClusterMu.Lock()
+	if autoClusterRunning[wsID] {
+		autoClusterMu.Unlock()
+		return
+	}
+	autoClusterRunning[wsID] = true
+	autoClusterMu.Unlock()
+	go func() {
+		defer func() {
+			autoClusterMu.Lock()
+			delete(autoClusterRunning, wsID)
+			autoClusterMu.Unlock()
+		}()
+		items, err := d.DB.WorkspaceMaterials(wsID)
+		if err != nil || len(items) == 0 {
+			return
+		}
+		var uncached []curation.Evidence
+		for _, it := range items {
+			if strings.TrimSpace(it.EventKey) == "" {
+				uncached = append(uncached, curation.Evidence{ID: it.ID, Title: it.Title, URL: it.URL, Source: it.OriginSource})
+				if len(uncached) >= 120 {
+					break
+				}
+			}
+		}
+		if len(uncached) == 0 {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		for start := 0; start < len(uncached); start += 60 {
+			end := min(start+60, len(uncached))
+			keys, err := d.AIEngine.ClusterWorkspaceItems(ctx, uncached[start:end])
+			if err != nil {
+				return
+			}
+			if len(keys) > 0 {
+				_ = d.DB.SaveTopicKeys(keys)
+			}
+		}
+	}()
 }

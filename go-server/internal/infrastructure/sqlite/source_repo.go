@@ -446,6 +446,18 @@ func (d *Database) FinalizeFetchLog(logID int64, overrideStatus, summary, errMsg
 	return *log, nil
 }
 
+// UpdateFetchLogLive refreshes a running log's counters and summary without
+// finalizing it, so incremental item writes are visible while the run is open.
+func (d *Database) UpdateFetchLogLive(logID int64, found, added, updated, skipped, failed int, summary string) error {
+	_, err := d.db.Exec(`
+		UPDATE fetch_logs
+		SET status = 'running', finished_at = NULL, items_found = ?, items_added = ?, items_updated = ?,
+		    items_skipped = ?, items_failed = ?, summary = ?
+		WHERE id = ?
+	`, found, added, updated, skipped, failed, summary, logID)
+	return err
+}
+
 func (d *Database) MarkFetchLogSkipped(logID int64, message string) error {
 	_, err := d.db.Exec("UPDATE fetch_logs SET status = 'skipped', error_message = ?, finished_at = CURRENT_TIMESTAMP WHERE id = ?", message, logID)
 	return err

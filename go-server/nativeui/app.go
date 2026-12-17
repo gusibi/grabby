@@ -101,24 +101,25 @@ type toastMsg struct {
 }
 
 type viewData struct {
-	health     *Health
-	categories []AICategory
-	dailyList  []ReportListItem
-	sources    []Source
-	providers  []ProviderDescriptor
-	feeds      []CustomFeed
-	unhealthy  []Source
-	captures   []ExtractRecord
-	aiSettings *AISettings
-	aiStats    *AIStats
-	aiUsage    *AIUsage
-	desktop    *DesktopSettings
-	asrEnv     *ASREnv
-	daily      *DailyReport
-	taskLogs   []TaskLog
-	todayDaily *DailyReport
-	todayPicks []Item
-	err        error
+	health      *Health
+	categories  []AICategory
+	dailyList   []ReportListItem
+	sources     []Source
+	providers   []ProviderDescriptor
+	feeds       []CustomFeed
+	unhealthy   []Source
+	captures    []ExtractRecord
+	captureLogs []CaptureLog
+	aiSettings  *AISettings
+	aiStats     *AIStats
+	aiUsage     *AIUsage
+	desktop     *DesktopSettings
+	asrEnv      *ASREnv
+	daily       *DailyReport
+	taskLogs    []TaskLog
+	todayDaily  *DailyReport
+	todayPicks  []Item
+	err         error
 }
 
 // App is the native UI's root state and view.
@@ -207,6 +208,9 @@ type App struct {
 	todayPicks                 []Item
 	todayExpanded              map[string]bool
 	captures                   []ExtractRecord
+	captureLogs                []CaptureLog
+	captureLogsOpen            bool
+	captureLogFilter           string
 	aiSettings                 *AISettings
 	aiStats                    AIStats
 	aiUsage                    *AIUsage
@@ -270,15 +274,16 @@ type App struct {
 	dailyBusy      bool
 	dailyPicked    bool // the user chose a day and type; stop following the newest
 
-	sourceToggles    map[string]bool
-	sourceDialogOpen bool
-	sourceEditing    *SourceForm
-	sourceIsEdit     bool
-	sourceLogOpen    bool
-	sourceLogs       []FetchLog
-	sourceLogTitle   string
-	sourceLogDetail  *FetchLogDetail
-	sourceLogLoading int64
+	sourceToggles         map[string]bool
+	sourceDialogOpen      bool
+	sourceEditing         *SourceForm
+	sourceIsEdit          bool
+	sourceLogOpen         bool
+	sourceLogs            []FetchLog
+	sourceLogTitle        string
+	sourceLogDetail       *FetchLogDetail
+	sourceLogLoading      int64
+	sourceLogDetailCancel func()
 
 	browserRefresh    sidebarRefresh
 	statsRefresh      sidebarRefresh
@@ -333,14 +338,16 @@ type App struct {
 
 	settingsTab string
 
-	tokenDraft    string
-	externalDraft bool
-	tokenReveal   bool
-	promptSystem  string
-	promptDaily   string
-	promptPodcast string
-	settingsBusy  bool
-	update        updateState
+	tokenDraft      string
+	externalDraft   bool
+	apiEnabledDraft bool
+	mcpEnabledDraft bool
+	tokenReveal     bool
+	promptSystem    string
+	promptDaily     string
+	promptPodcast   string
+	settingsBusy    bool
+	update          updateState
 
 	adapter       string
 	adapterValue  string
@@ -372,8 +379,10 @@ func New(client *Client) *App {
 		confirm:        &Confirm{},
 		splitPct:       52,
 
-		settingsTab:  "general",
-		aiDiscovered: map[string][]string{},
+		settingsTab:     "general",
+		aiDiscovered:    map[string][]string{},
+		apiEnabledDraft: true,
+		mcpEnabledDraft: true,
 
 		translations: map[int64]*TranslationResult{},
 		chats:        map[int64]*ChatSession{},
@@ -579,6 +588,7 @@ func (a *App) postRegion(fn func(), currentRevision func() *ui.Signal[uint64]) {
 }
 
 func (a *App) stopPolling() {
+	a.cancelLogDetailRefresh()
 	for _, cancel := range []func(){a.cancelPoll, a.pageRefreshTimer, a.cancelSearch,
 		a.browserRefresh.cancel, a.statsRefresh.cancel, a.sourceLogsRefresh.cancel} {
 		if cancel != nil {
@@ -1216,6 +1226,11 @@ func (a *App) fetch(request pageRequest) viewData {
 		if err == nil && d.captures == nil {
 			d.captures = []ExtractRecord{}
 		}
+		d.captureLogs, err = a.client.captureLogs(50)
+		recordError(err)
+		if err == nil && d.captureLogs == nil {
+			d.captureLogs = []CaptureLog{}
+		}
 	case "ai":
 		stats, err := a.client.aiStats()
 		recordError(err)
@@ -1322,6 +1337,9 @@ func (a *App) applyData(view string, d viewData) {
 	if d.captures != nil {
 		a.captures = d.captures
 	}
+	if d.captureLogs != nil {
+		a.captureLogs = d.captureLogs
+	}
 	if d.aiSettings != nil {
 		a.aiSettings = d.aiSettings
 		// Rebuild from the server copy: the first frame of a view may have
@@ -1340,6 +1358,8 @@ func (a *App) applyData(view string, d viewData) {
 		a.desktop = *d.desktop
 		a.tokenDraft = d.desktop.APIToken
 		a.externalDraft = d.desktop.ExternalEnabled
+		a.apiEnabledDraft = d.desktop.APIEnabled
+		a.mcpEnabledDraft = d.desktop.MCPEnabled
 	}
 	if d.asrEnv != nil {
 		a.asrEnv = d.asrEnv
@@ -1577,6 +1597,7 @@ func (a *App) dialogs() {
 		a.logsRevision.Get()
 		a.sourceLogsDialog()
 	})
+	a.captureLogsDialog()
 	a.readerChatDialog()
 	a.consentDialog()
 	a.onboardingDialog()

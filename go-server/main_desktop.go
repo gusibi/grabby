@@ -12,7 +12,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -33,6 +35,7 @@ import (
 
 	"go-server/internal/bootstrap"
 	"go-server/internal/config"
+	mcpiface "go-server/internal/interfaces/mcp"
 	"go-server/internal/logging"
 	"go-server/internal/updater"
 	"go-server/nativeui"
@@ -50,6 +53,17 @@ var trayIconPNGData []byte
 const desktopAppName = "Grabby"
 
 func main() {
+	// Agents that only speak stdio can spawn the installed app binary with
+	// --mcp-stdio; proxy to the already-running app instead of opening a second
+	// window or touching the database.
+	if endpoint, ok := mcpiface.ParseStdioArgs(os.Args[1:]); ok {
+		if err := mcpiface.RunStdioBridge(context.Background(), endpoint, "", log.New(os.Stderr, "grabby-mcp: ", log.LstdFlags)); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	mygo.App.SetName(desktopAppName)
 
 	// A bundle started from Finder or `open` has no terminal, so mirror the
@@ -113,6 +127,18 @@ func main() {
 	// Enables local-loopback auth bypass and the in-app settings endpoints.
 	// The headless server never sets this flag.
 	settings.DesktopMode = true
+	// The native UI always talks to the embedded server over loopback, even
+	// when the user turns the public API service off, so it carries a
+	// per-process token on every request.
+	internalToken := newInternalToken()
+	_ = os.Setenv("GRABBY_DESKTOP_INTERNAL_TOKEN", internalToken)
+	settings.SetInternalToken(internalToken)
+	settings.SetServeAPI(desktopCfg.ServeAPI())
+	settings.SetServeMCP(desktopCfg.ServeMCP())
+	if !desktopCfg.ServeAPI() && !desktopCfg.ServeMCP() {
+		log.Printf("desktop: both API and MCP were disabled; keeping the HTTP API on")
+		settings.SetServeAPI(true)
+	}
 
 	// If another Grabby (for example the headless server) owns the configured
 	// port, use the next free one so the app can still serve its own UI. The
@@ -399,11 +425,26 @@ func freePort(start int) int {
 	return start
 }
 
+func newInternalToken() string {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return ""
+	}
+	return hex.EncodeToString(b[:])
+}
+
 func waitForServer(base string, timeout time.Duration) bool {
 	client := &http.Client{Timeout: 800 * time.Millisecond}
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		resp, err := client.Get(base + "/open/api/health")
+		req, err := http.NewRequest(http.MethodGet, base+"/open/api/health", nil)
+		if err != nil {
+			return false
+		}
+		if tok := os.Getenv("GRABBY_DESKTOP_INTERNAL_TOKEN"); tok != "" {
+			req.Header.Set(config.InternalTokenHeader, tok)
+		}
+		resp, err := client.Do(req)
 		if err == nil {
 			var body struct {
 				Status string `json:"status"`

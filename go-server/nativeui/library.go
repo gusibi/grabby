@@ -40,6 +40,11 @@ func (a *App) library(view string) ui.Element {
 						a.openSaveFeedDialog(view)
 					}))
 				}
+				if view == "subscriptions" {
+					quietButton(tr("Fetch log")).Style(style.FontSize(11.5)).Tooltip(tr("See what each fetch grabbed, saved, kept, or filtered out")).OnClick(a.action(func() {
+						a.openSubscriptionFetchLog()
+					}))
+				}
 				quietButton(tr("Mark all read")).Style(style.FontSize(11.5)).OnClick(a.action(func() {
 					a.markAllRead(view)
 				}))

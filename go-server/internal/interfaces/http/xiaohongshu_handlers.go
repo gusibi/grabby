@@ -2,6 +2,7 @@ package httpiface
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -37,13 +38,16 @@ func (h *xhsHandlers) note(c echo.Context) error {
 	if req.URL == "" {
 		return detailErr(c, http.StatusBadRequest, "url is required")
 	}
+	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
 	note, err := xiaohongshu.FetchNote(ctx, h.deps.WSManager, h.deps.Logger, req.URL, xiaohongshu.Options{Browser: req.Browser})
 	if err != nil {
+		recordCaptureError(h.deps, "xhs_note", req.URL, "", err.Error(), started)
 		return xhsErr(c, err)
 	}
 	h.archiveNotes([]xiaohongshu.Note{*note})
+	recordCapture(h.deps, "xhs_note", req.URL, note.Title, "success", "抓取 1 篇笔记", "", 1, started)
 	return c.JSON(http.StatusOK, dto.XhsNoteAPIResponse{Success: true, Note: note})
 }
 
@@ -55,13 +59,17 @@ func (h *xhsHandlers) search(c echo.Context) error {
 	if req.Query == "" {
 		return detailErr(c, http.StatusBadRequest, "query is required")
 	}
+	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
 	notes, err := xiaohongshu.Search(ctx, h.deps.WSManager, h.deps.Logger, req.Query, xiaohongshu.Options{Browser: req.Browser, Limit: req.Limit})
 	if err != nil {
+		recordCaptureError(h.deps, "xhs_search", req.Query, "", err.Error(), started)
 		return xhsErr(c, err)
 	}
 	h.archiveNotes(notes)
+	recordCapture(h.deps, "xhs_search", req.Query, "", "success",
+		fmt.Sprintf("抓取 %d 篇笔记", len(notes)), "", len(notes), started)
 	return c.JSON(http.StatusOK, dto.XhsSearchAPIResponse{Success: true, Count: len(notes), Notes: xhsNotesToAny(notes)})
 }
 
@@ -73,13 +81,17 @@ func (h *xhsHandlers) userNotes(c echo.Context) error {
 	if req.URL == "" {
 		return detailErr(c, http.StatusBadRequest, "url is required")
 	}
+	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
 	notes, err := xiaohongshu.UserNotes(ctx, h.deps.WSManager, h.deps.Logger, req.URL, xiaohongshu.Options{Browser: req.Browser, Limit: req.Limit})
 	if err != nil {
+		recordCaptureError(h.deps, "xhs_user_notes", req.URL, "", err.Error(), started)
 		return xhsErr(c, err)
 	}
 	h.archiveNotes(notes)
+	recordCapture(h.deps, "xhs_user_notes", req.URL, "", "success",
+		fmt.Sprintf("抓取 %d 篇笔记", len(notes)), "", len(notes), started)
 	return c.JSON(http.StatusOK, dto.XhsUserNotesAPIResponse{Success: true, Count: len(notes), Notes: xhsNotesToAny(notes)})
 }
 

@@ -21,6 +21,7 @@ description: 抓取网页内容（URL转Markdown）、截图，借用已登录�
 | `scripts/reddit.sh` | Reddit：`thread` `subreddit` `search` |
 | `scripts/xiaohongshu.sh` | 小红书：`note` `search` `user-notes` |
 | `scripts/gsc.sh` | 谷歌 Search Console：`record`（阶段一：录制原始响应，尚未解析） |
+| `scripts/workspace.sh` | 创作工作台：`list` `picks` `materials` `drafts` `templates` `extract-template` `delete-template` `generate` `rewrite` `create-draft` `note` `cluster` |
 
 所有脚本共用 `scripts/_lib.sh`，自动读取环境变量：
 - `GRABBY_SERVER_URL` — 服务地址，默认 `http://localhost:5040`
@@ -243,3 +244,29 @@ scripts/grabby-api.sh stats
 | `/api/*` 返回 401 / "admin login required" | 设置 `GRABBY_API_TOKEN`，或通过 Cookie 登录管理后台 |
 | 日报为 null / 无 sections | 今日尚未生成，可建议用户在 Grabby 界面触发生成 |
 | 分类为空 | AI 分析可能未启用，提示在设置中开启 AI 语义分析 |
+
+---
+
+## 创作工作台（workspace.sh）
+
+用于让 Agent 直接读取 Grabby 的今日推荐选题、拆解与复用帖子模板、生成/局部改写草稿，并把写好的稿件存回 Grabby。平台字数与排版规范见 [references/platform-specs.md](references/platform-specs.md)。
+
+```bash
+# 查看工作台与今日推荐
+scripts/workspace.sh list
+scripts/workspace.sh picks 1
+
+# 模板库（内置 + 自定义）与对标拆解
+scripts/workspace.sh templates 1
+scripts/workspace.sh extract-template 1 <item_id> "小红书" "post"
+
+# 生成草稿（支持平台、体裁、语气 crisp/friendly/sharp、模板 ID、作者笔记）
+scripts/workspace.sh generate 1 <item_id> "X" "article" "crisp" "builtin:x-thread-breakdown" "我的实测观点"
+
+# 整篇或单卡改写（最后一位为 0-based card_index；内置指令：humanize / hook / shorter / to_x / to_x_thread / to_xhs / to_wechat）
+scripts/workspace.sh rewrite 1 <draft_id> <revision> "humanize"
+scripts/workspace.sh rewrite 1 <draft_id> <revision> "把这一条写得更有反差感" 0
+
+# 把 Agent 自己写好的草稿保存回 Grabby
+scripts/workspace.sh create-draft 1 "标题" "正文内容" "小红书" "post"
+```

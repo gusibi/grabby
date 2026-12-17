@@ -3,6 +3,7 @@ package scraping
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -371,5 +372,87 @@ func TestXiaohongshuProviderStoresPublishTimeMetricsAndSkipsOldNotes(t *testing.
 	}
 	if old, _ := db.FindScrapedItemByURLPrefix("https://www.xiaohongshu.com/explore/old"); old != nil {
 		t.Fatalf("old note should be filtered by max_age_days")
+	}
+}
+
+func TestXiaohongshuProviderRepairsPartialCardItemOnNextRun(t *testing.T) {
+	db, _ := newBenchmarkDB(t)
+	s := newFastScraper(db)
+
+	xp := NewXiaohongshuProvider(s)
+	xp.detailPause = 0
+	failDetail := true
+	detailCalls := 0
+	published := time.Now().Add(-time.Hour).UnixMilli()
+
+	xp.fetchFn = func(_ context.Context, _ source.Source, _ XiaohongshuConfig) ([]xiaohongshu.Note, error) {
+		return []xiaohongshu.Note{{
+			ID:         "repair1",
+			Title:      "卡片标题",
+			Author:     "作者",
+			LikedCount: "88",
+			URL:        "https://www.xiaohongshu.com/explore/repair1?xsec_token=tok",
+		}}, nil
+	}
+	xp.fetchNoteFn = func(_ context.Context, _ string, _ XiaohongshuConfig) (*xiaohongshu.Note, error) {
+		detailCalls++
+		if failDetail {
+			return nil, errors.New("detail timed out")
+		}
+		return &xiaohongshu.Note{
+			ID:             "repair1",
+			Title:          "卡片标题",
+			Desc:           "修复后的完整正文",
+			Author:         "作者",
+			LikedCount:     "88",
+			CollectedCount: "12",
+			CommentCount:   "3",
+			ShareCount:     "1",
+			ViewCount:      "500",
+			PublishTime:    published,
+			Images:         []string{"https://img.example.com/a.jpg"},
+		}, nil
+	}
+	if err := s.RegisterProvider(xp); err != nil {
+		t.Fatalf("register provider: %v", err)
+	}
+	src := source.Source{ID: "src-xhs-repair", Name: "小红书", Type: "xiaohongshu", Config: `{"mode":"search","query":"AI"}`, Category: "AI", Enabled: 1}
+	insertTestSource(t, db, src)
+
+	added, _, err := s.RunSource(context.Background(), src, "manual")
+	if err != nil || added != 1 {
+		t.Fatalf("first run: added=%d err=%v", added, err)
+	}
+	stored, err := db.FindScrapedItemByURLPrefix("https://www.xiaohongshu.com/explore/repair1")
+	if err != nil || stored == nil {
+		t.Fatalf("stored item missing: %v", err)
+	}
+	if !strings.Contains(stored.Metadata, `"detail_fetched":false`) {
+		t.Fatalf("expected detail_fetched=false after failed detail, got %s", stored.Metadata)
+	}
+	if strings.Contains(stored.Content, "修复后的完整正文") {
+		t.Fatalf("unexpected full body before repair: %s", stored.Content)
+	}
+
+	failDetail = false
+	added2, _, err := s.RunSource(context.Background(), src, "manual")
+	if err != nil || added2 != 0 {
+		t.Fatalf("second run: added=%d err=%v", added2, err)
+	}
+	if detailCalls != 2 {
+		t.Fatalf("expected detail retry on second run, calls=%d", detailCalls)
+	}
+	repaired, err := db.FindScrapedItemByURLPrefix("https://www.xiaohongshu.com/explore/repair1")
+	if err != nil || repaired == nil {
+		t.Fatalf("repaired item missing: %v", err)
+	}
+	if !strings.Contains(repaired.Content, "修复后的完整正文") || !strings.Contains(repaired.Content, "https://img.example.com/a.jpg") {
+		t.Fatalf("expected repaired full body, got: %s", repaired.Content)
+	}
+	if !strings.Contains(repaired.Metadata, `"detail_fetched":true`) || !strings.Contains(repaired.Metadata, `"publish_time"`) {
+		t.Fatalf("expected repaired metadata, got: %s", repaired.Metadata)
+	}
+	if repaired.PublishedAt == nil || time.Since(*repaired.PublishedAt) > 3*time.Hour {
+		t.Fatalf("expected publish time repaired, got %v", repaired.PublishedAt)
 	}
 }

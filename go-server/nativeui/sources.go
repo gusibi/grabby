@@ -1189,9 +1189,29 @@ func (a *App) refreshAfterFetch() {
 	a.sourceLogsRefresh.invalidate()
 }
 
+// allSourcesLogID is the sentinel sourceLogsID used by the subscription-page
+// fetch log when no specific source is selected. It loads recent runs across
+// every source; a real source ID is never "*".
+const allSourcesLogID = "*"
+
 func (a *App) openSourceLogs(s Source) {
-	a.sourceLogsID = s.ID
-	a.sourceLogTitle = s.Name
+	a.openFetchLogs(s.ID, s.Name)
+}
+
+// openSubscriptionFetchLog opens the fetch log for the source currently in
+// view, or every subscription when the view is showing all sources.
+func (a *App) openSubscriptionFetchLog() {
+	if id := a.currentSourceID(); id != "" {
+		a.openFetchLogs(id, a.sourceDisplayName(id))
+		return
+	}
+	a.openFetchLogs(allSourcesLogID, tr("All subscriptions"))
+}
+
+func (a *App) openFetchLogs(sourceID, title string) {
+	a.cancelLogDetailRefresh()
+	a.sourceLogsID = sourceID
+	a.sourceLogTitle = title
 	a.sourceLogs = nil
 	a.sourceLogDetail = nil
 	a.sourceLogLoading = 0
@@ -1210,8 +1230,12 @@ func (a *App) refreshSourceLogs(update func(func())) {
 		return
 	}
 	id := a.sourceLogsID
+	queryID := id
+	if id == allSourcesLogID {
+		queryID = ""
+	}
 	refreshSidebarData(&a.sourceLogsRefresh, 5*time.Second, update,
-		func() ([]FetchLog, error) { return a.client.logs(id) },
+		func() ([]FetchLog, error) { return a.client.logs(queryID) },
 		func(logs []FetchLog) {
 			if a.sourceLogOpen && a.sourceLogsID == id {
 				a.sourceLogs = logs
@@ -1222,23 +1246,64 @@ func (a *App) refreshSourceLogs(update func(func())) {
 }
 
 func (a *App) openLogDetail(id int64) {
+	a.cancelLogDetailRefresh()
 	a.sourceLogLoading = id
 	a.sourceLogDetail = nil
-	sourceID := a.sourceLogsID
+	a.fetchLogDetail(id, a.sourceLogsID, false)
+}
+
+// fetchLogDetail loads a detail view; while the run is still active it keeps
+// polling so base tweets and optional article enrichment appear as they land.
+func (a *App) fetchLogDetail(id int64, sourceID string, quiet bool) {
 	go func() {
 		detail, err := a.client.logDetail(id)
 		a.post(func() {
-			if !a.sourceLogOpen || a.sourceLogsID != sourceID || a.sourceLogLoading != id {
+			if !a.sourceLogOpen || a.sourceLogsID != sourceID {
+				return
+			}
+			if quiet {
+				if a.sourceLogDetail == nil || a.sourceLogDetail.Log.ID != id {
+					return
+				}
+			} else if a.sourceLogLoading != id {
+				return
+			}
+			if err != nil {
+				if !quiet {
+					a.sourceLogLoading = 0
+					a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
+				} else if a.sourceLogDetail != nil && a.sourceLogDetail.Log.Status == "running" {
+					a.scheduleLogDetailRefresh(id, sourceID)
+				}
 				return
 			}
 			a.sourceLogLoading = 0
-			if err != nil {
-				a.toasts = append(a.toasts, toastMsg{Text: err.Error(), Error: true})
-				return
-			}
 			a.sourceLogDetail = &detail
+			if detail.Log.Status == "running" {
+				a.scheduleLogDetailRefresh(id, sourceID)
+			} else {
+				a.cancelLogDetailRefresh()
+			}
 		})
 	}()
+}
+
+func (a *App) scheduleLogDetailRefresh(id int64, sourceID string) {
+	a.cancelLogDetailRefresh()
+	if a.uiContext == nil {
+		return
+	}
+	a.sourceLogDetailCancel = a.uiContext.After(1500*time.Millisecond, func() {
+		a.sourceLogDetailCancel = nil
+		a.fetchLogDetail(id, sourceID, true)
+	})
+}
+
+func (a *App) cancelLogDetailRefresh() {
+	if a.sourceLogDetailCancel != nil {
+		a.sourceLogDetailCancel()
+		a.sourceLogDetailCancel = nil
+	}
 }
 
 func logStatusLabel(status string) string {
@@ -1325,6 +1390,8 @@ func (a *App) sourceLogsDialog() {
 		ui.Divider()
 		ui.Row().Style(style.Justify(style.End), style.NoShrink(true)).Children(func() {
 			quietButton(tr("Close")).OnClick(a.action(func() {
+				a.cancelLogDetailRefresh()
+				a.sourceLogLoading = 0
 				a.sourceLogOpen = false
 				a.sourceLogDetail = nil
 			}))
@@ -1375,6 +1442,8 @@ func (a *App) sourceLogDetailView(t *ui.Theme, title string) {
 	l := d.Log
 	ui.Row().Style(style.Gap(10), style.Align(style.Center), style.NoShrink(true)).Children(func() {
 		quietButton(tr("← Back")).Style(style.NoShrink(true)).OnClick(a.action(func() {
+			a.cancelLogDetailRefresh()
+			a.sourceLogLoading = 0
 			a.sourceLogDetail = nil
 		}))
 		ui.Text(title).Tooltip(title).Style(style.FontSize(18), style.FontWeight(700), style.MinWidth(0), style.MaxLines(2), style.Grow(1))

@@ -2,6 +2,7 @@ package httpiface
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -47,13 +48,17 @@ func (h *twitterHandlers) search(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return detailErr(c, http.StatusBadRequest, "Invalid request body")
 	}
+	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
 	tweets, err := twitter.Search(ctx, h.deps.WSManager, h.deps.Logger, req.Query, twitter.Options{Browser: req.Browser, Limit: req.Limit})
 	if err != nil {
+		recordCaptureError(h.deps, "twitter_search", req.Query, "", err.Error(), started)
 		return twitterErr(c, err)
 	}
 	h.archive(tweets, "search")
+	recordCapture(h.deps, "twitter_search", req.Query, "", "success",
+		fmt.Sprintf("抓取 %d 条推文", len(tweets)), "", len(tweets), started)
 	return writeTweets(c, tweets)
 }
 
@@ -62,13 +67,17 @@ func (h *twitterHandlers) timeline(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return detailErr(c, http.StatusBadRequest, "Invalid request body")
 	}
+	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
 	tweets, err := twitter.Timeline(ctx, h.deps.WSManager, h.deps.Logger, req.Kind, twitter.Options{Browser: req.Browser, Limit: req.Limit})
 	if err != nil {
+		recordCaptureError(h.deps, "twitter_timeline", req.Kind, "", err.Error(), started)
 		return twitterErr(c, err)
 	}
 	h.archive(tweets, "timeline")
+	recordCapture(h.deps, "twitter_timeline", firstNonEmpty(req.Kind, "for_you"), "", "success",
+		fmt.Sprintf("抓取 %d 条推文", len(tweets)), "", len(tweets), started)
 	return writeTweets(c, tweets)
 }
 
@@ -77,13 +86,17 @@ func (h *twitterHandlers) likes(c echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return detailErr(c, http.StatusBadRequest, "Invalid request body")
 	}
+	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
 	tweets, err := twitter.Likes(ctx, h.deps.WSManager, h.deps.Logger, twitter.Options{Browser: req.Browser, Limit: req.Limit})
 	if err != nil {
+		recordCaptureError(h.deps, "twitter_likes", "likes", "", err.Error(), started)
 		return twitterErr(c, err)
 	}
 	h.archive(tweets, "likes")
+	recordCapture(h.deps, "twitter_likes", "likes", "", "success",
+		fmt.Sprintf("抓取 %d 条推文", len(tweets)), "", len(tweets), started)
 	return writeTweets(c, tweets)
 }
 

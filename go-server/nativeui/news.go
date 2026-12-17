@@ -74,7 +74,14 @@ func (a *App) news() ui.Element {
 
 			a.platformCapture()
 
-			ui.Text(tr("Recent page captures")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3))
+			ui.Row().Style(style.Align(style.Center), style.Gap(12)).Children(func() {
+				ui.Text(tr("Recent page captures")).Style(style.FontSize(17), style.FontWeight(650), style.LetterSpacing(-0.3), style.Grow(1))
+				quietButton(tr("View capture log")).Style(style.FontSize(11)).OnClick(a.action(func() {
+					a.captureLogFilter = captureFilterAll
+					a.captureLogsOpen = true
+					a.reloadView("news")
+				}))
+			})
 			if len(a.captures) == 0 {
 				hint(tr("Nothing captured yet. Run “Extract page as Markdown” and results appear here."))
 			} else {

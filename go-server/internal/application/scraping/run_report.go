@@ -40,6 +40,7 @@ type scrapeRun struct {
 	notModified    bool
 	overrideStatus string
 	summaryHint    string
+	progressHint   string
 }
 
 type persistedReport struct {
@@ -59,6 +60,99 @@ func (r *scrapeRun) add(rep ItemReport) {
 	r.mu.Lock()
 	r.reports = append(r.reports, &persistedReport{report: rep})
 	r.mu.Unlock()
+}
+
+// addImmediate persists a report row as soon as the item is processed so a
+// long-running run can be watched live and a later failure cannot lose earlier
+// entries. It returns the fetch_log_items row ID (0 when no log is attached).
+func (r *scrapeRun) addImmediate(rep ItemReport) int64 {
+	if r == nil {
+		return 0
+	}
+	sanitizeReport(&rep)
+	pr := &persistedReport{report: rep}
+	r.mu.Lock()
+	r.reports = append(r.reports, pr)
+	if r.db != nil && r.logID > 0 {
+		if id, err := r.db.InsertFetchLogItem(toFetchLogItem(r.logID, r.sourceID, rep, rep.ItemID)); err == nil {
+			pr.rowID = id
+		}
+	}
+	rowID := pr.rowID
+	r.mu.Unlock()
+	return rowID
+}
+
+// updatePersisted replaces a report already shown in the log (for example when
+// optional article enrichment finishes) and updates the persisted row in place.
+func (r *scrapeRun) updatePersisted(rowID int64, rep ItemReport) {
+	if r == nil {
+		return
+	}
+	sanitizeReport(&rep)
+	r.mu.Lock()
+	for _, pr := range r.reports {
+		if pr.rowID == rowID {
+			pr.report = rep
+			break
+		}
+	}
+	r.mu.Unlock()
+	if r.db != nil && r.logID > 0 && rowID > 0 {
+		row := toFetchLogItem(r.logID, r.sourceID, rep, rep.ItemID)
+		row.ID = rowID
+		_ = r.db.UpdateFetchLogItem(row)
+	}
+}
+
+// setProgress updates the live summary hint for a running fetch log.
+func (r *scrapeRun) setProgress(note string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.progressHint = note
+	r.mu.Unlock()
+	r.syncLive()
+}
+
+func (r *scrapeRun) progressText() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.progressHint
+}
+
+func (r *scrapeRun) setSummaryHint(note string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.summaryHint = note
+	r.mu.Unlock()
+}
+
+func (r *scrapeRun) summaryNoteText() string {
+	if r == nil {
+		return ""
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.summaryHint
+}
+
+// syncLive writes the current per-item counts and progress text to the running
+// fetch_logs row so the log list reflects progress while the run is still open.
+func (r *scrapeRun) syncLive() {
+	if r == nil || r.db == nil || r.logID <= 0 {
+		return
+	}
+	stored, updated, skipped, failed, _ := r.counts()
+	found := len(r.snapshot())
+	summary := r.summaryText("running", "")
+	_ = r.db.UpdateFetchLogLive(r.logID, found, stored, updated, skipped, failed, summary)
 }
 
 // queueBrowser stages work until the initial run and its pending rows are saved.
@@ -93,6 +187,8 @@ func (r *scrapeRun) reset() {
 	r.mu.Lock()
 	r.reports = nil
 	r.browserTasks = nil
+	r.summaryHint = ""
+	r.progressHint = ""
 	r.mu.Unlock()
 	if r.logID > 0 {
 		_ = r.db.DeleteFetchLogItems(r.logID)

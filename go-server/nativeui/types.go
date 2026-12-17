@@ -277,6 +277,23 @@ type ExtractList struct {
 	Items []ExtractRecord `json:"items"`
 }
 
+type CaptureLog struct {
+	ID           int64     `json:"id"`
+	Action       string    `json:"action"`
+	Target       string    `json:"target"`
+	Title        string    `json:"title"`
+	Status       string    `json:"status"`
+	Summary      string    `json:"summary"`
+	Count        int       `json:"count"`
+	ErrorMessage string    `json:"error_message"`
+	DurationMS   int64     `json:"duration_ms"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+type CaptureLogList struct {
+	Items []CaptureLog `json:"items"`
+}
+
 type DailyReport struct {
 	Success        bool   `json:"success"`
 	ID             int64  `json:"id"`
@@ -489,6 +506,8 @@ type DesktopSettings struct {
 	AuthRequired      bool   `json:"auth_required"`
 	PortShifted       bool   `json:"port_shifted"`
 	RestartRequired   bool   `json:"restart_required"`
+	APIEnabled        bool   `json:"api_enabled"`
+	MCPEnabled        bool   `json:"mcp_enabled"`
 }
 
 type ASToolStatus struct {

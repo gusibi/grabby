@@ -284,13 +284,17 @@ func buildInterpretationPrompt(title, source, summary, content string) string {
 // generateReaderTask calls the configured (profile, model) for a reader task
 // and falls back to the regular analysis route when it is unavailable.
 func (e *AIEngine) generateReaderTask(ctx context.Context, profileID, model, prompt, task, schemaJSON string) (string, string, error) {
+	return e.generateReaderTaskWithSystem(ctx, profileID, model, "", prompt, task, schemaJSON)
+}
+
+func (e *AIEngine) generateReaderTaskWithSystem(ctx context.Context, profileID, model, system, prompt, task, schemaJSON string) (string, string, error) {
 	schema := json.RawMessage(schemaJSON)
 	tried := map[string]bool{}
 	var lastErr error
 
 	if pc, m, ok := e.taskClient(profileID, model); ok {
 		tried[pc.profile.ID+"|"+m] = true
-		raw, err := e.callProfileWithUsage(ctx, pc, m, prompt, task, &schema)
+		raw, err := e.callProfileWithSystem(ctx, pc, m, system, prompt, task, &schema)
 		if err == nil {
 			return raw, m, nil
 		}
@@ -316,7 +320,7 @@ func (e *AIEngine) generateReaderTask(ctx context.Context, profileID, model, pro
 			if !ok {
 				continue
 			}
-			raw, err := e.callProfileWithUsage(ctx, pc, sel.Model, prompt, task, &schema)
+			raw, err := e.callProfileWithSystem(ctx, pc, sel.Model, system, prompt, task, &schema)
 			if err == nil {
 				selector.MarkHealthy(sel.Key())
 				return raw, sel.Model, nil

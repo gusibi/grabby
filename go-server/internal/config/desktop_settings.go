@@ -26,6 +26,27 @@ type DesktopSettings struct {
 	// "zh" or "en" pins it. An empty value means "auto".
 	Language                   string   `json:"language"`
 	ExpandedSubscriptionGroups []string `json:"expanded_subscription_groups,omitempty"`
+	// APIEnabled and MCPEnabled toggle the two independent server
+	// capabilities. Omitted values default to enabled, so older settings
+	// files keep working.
+	APIEnabled *bool `json:"api_enabled,omitempty"`
+	MCPEnabled *bool `json:"mcp_enabled,omitempty"`
+}
+
+// ServeAPI reports whether the HTTP API service is enabled in the desktop app.
+func (s DesktopSettings) ServeAPI() bool {
+	if s.APIEnabled == nil {
+		return true
+	}
+	return *s.APIEnabled
+}
+
+// ServeMCP reports whether the MCP server is enabled in the desktop app.
+func (s DesktopSettings) ServeMCP() bool {
+	if s.MCPEnabled == nil {
+		return true
+	}
+	return *s.MCPEnabled
 }
 
 const desktopSettingsFile = "desktop-settings.json"

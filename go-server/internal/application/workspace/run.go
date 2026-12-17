@@ -2,8 +2,10 @@ package workspace
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	appcur "go-server/internal/application/curation"
@@ -184,22 +186,127 @@ func rank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Brief)
 	applyGrowthWeighted(groups, items, nil, now, brief.Scoring())
 	return groups
 }
+
+// qualityPoints maps a raw 0-10 AI quality score onto a 0-24 ranking scale.
+// Low-substance posts (1-4) stay sharply penalized so editorial depth from
+// RSS/blogs and X competes fairly with raw social engagement counters.
+// Unscored items (0) contribute 0 so unanalysed queues neither crowd out scored
+// picks nor break weight-scaling invariants.
+func qualityPoints(raw int) int {
+	switch {
+	case raw <= 1:
+		return 0
+	case raw == 2:
+		return 2
+	case raw == 3:
+		return 4
+	case raw == 4:
+		return 6
+	case raw == 5:
+		return 10
+	case raw == 6:
+		return 13
+	case raw == 7:
+		return 16
+	case raw == 8:
+		return 19
+	case raw == 9:
+		return 22
+	default:
+		return 24
+	}
+}
+
+// heatQualityScale dampens engagement/velocity/momentum for items already
+// graded low-quality by AI (e.g. viral clickbait or low-substance rants).
+func heatQualityScale(raw int) float64 {
+	switch {
+	case raw >= 1 && raw <= 2:
+		return 0.25
+	case raw >= 3 && raw <= 4:
+		return 0.5
+	default:
+		return 1.0
+	}
+}
+
+var noiseTitlePatterns = []string{
+	"megathread",
+	"mega thread",
+	"show us what you've created",
+	"show us what you created",
+	"show us what you've built",
+	"show us what you built",
+	"what are you working on",
+	"weekly discussion",
+	"daily discussion",
+	"monthly discussion",
+	"weekly thread",
+	"daily thread",
+	"monthly thread",
+	"self-promo",
+	"self promo",
+	"self-promotion",
+	"self promotion",
+	"simple questions",
+	"beginner questions",
+	"moronic monday",
+	"free talk",
+	"who is hiring",
+	"who wants to be hired",
+	"hiring thread",
+	"share your projects",
+	"sunday showcase",
+	"friday showcase",
+	"每周征帖",
+	"每周讨论",
+	"日常水贴",
+}
+
+func isNoisePost(it sqlite.ScrapedItemWithAI) bool {
+	title := strings.ToLower(strings.TrimSpace(it.Title))
+	for _, pat := range noiseTitlePatterns {
+		if strings.Contains(title, pat) {
+			return true
+		}
+	}
+	flags := strings.ToLower(it.RuleFlags)
+	if strings.Contains(flags, "spam") || strings.Contains(flags, "megathread") {
+		return true
+	}
+	return false
+}
+
 func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Brief) []curation.TopicSample {
 	weights := brief.Scoring()
 	var groups []curation.TopicSample
 	scores := activity(items)
 	velocities := velocityScores(items, now)
 	for _, group := range appcur.ClusterItems(items) {
-		g := curation.TopicSample{Title: group.Primary.Title}
+		primaryMeta := curation.ReadMetrics(group.Primary.Metadata, group.Primary.URL)
+		g := curation.TopicSample{
+			Title:           group.Primary.Title,
+			PrimaryPlatform: primaryMeta.Platform,
+		}
 		sources := map[string]bool{}
 		independent := map[string]bool{}
 		var unique evidenceSet
 		var earliestFetch time.Time
+		allNoise := true
 		for _, it := range append([]sqlite.ScrapedItemWithAI{group.Primary}, group.Related...) {
 			g.IDs = append(g.IDs, it.ID)
-			g.Engagement = max(g.Engagement, scores[it.ID]*12/25)
-			g.Velocity = max(g.Velocity, velocities[it.ID])
+			noise := isNoisePost(it)
+			if !noise {
+				allNoise = false
+			}
 			m := curation.ReadMetrics(it.Metadata, it.URL)
+			if !noise {
+				qScale := heatQualityScale(it.QualityScore)
+				eng := int(math.Round(float64(scores[it.ID]*10/25) * qScale))
+				vel := int(math.Round(float64(velocities[it.ID]) * qScale))
+				g.Engagement = max(g.Engagement, eng)
+				g.Velocity = max(g.Velocity, vel)
+			}
 			if brief.Matches(m.Author) {
 				g.Boost = 12
 			}
@@ -218,10 +325,8 @@ func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Br
 			if voiceKey != "" && unique.accept(it, m.Author) {
 				independent[voiceKey] = true
 			}
-			// AI quality is deliberately a small tiebreaker: a human-editorial
-			// rubric is a weak (sometimes negative) predictor of spread, so it
-			// must not outweigh freshness, reach or cross-source evidence.
-			g.Quality = max(g.Quality, min(10, it.QualityScore)*4/10)
+			g.RawQuality = max(g.RawQuality, min(10, it.QualityScore))
+			g.Quality = max(g.Quality, qualityPoints(it.QualityScore))
 			stamp := it.FetchedAt
 			if !stamp.IsZero() && (earliestFetch.IsZero() || stamp.Before(earliestFetch)) {
 				earliestFetch = stamp
@@ -239,6 +344,7 @@ func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Br
 				g.Latest = stamp
 			}
 		}
+		g.Noise = allNoise
 		g.Sources = max(len(sources), len(independent))
 		g.Estimated = g.FirstPublished.IsZero()
 		if g.Estimated {
@@ -312,10 +418,9 @@ func activity(items []sqlite.ScrapedItemWithAI) map[int64]int {
 		case "小红书":
 			weights = signals{15, 20, 15, 25, 15, 10, 0}
 		case "Reddit":
-			// Weight comments over score: the board answers "what is being
-			// discussed", and comment percentiles are harder to game than
-			// upvotes.
-			weights = signals{0, 0, 60, 0, 0, 0, 40}
+			// Balance upvotes and comments so discussion matters without
+			// letting ratio'd ragebait or weekly megathreads dominate.
+			weights = signals{0, 0, 40, 0, 0, 0, 60}
 		}
 		total, points := 0, 0
 		for index, value := range counts {

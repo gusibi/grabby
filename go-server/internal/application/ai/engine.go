@@ -643,6 +643,10 @@ func (e *AIEngine) callDailyProfile(ctx context.Context, pc *profileClient, mode
 // counts come from Genkit when the provider reports them; LM Studio and
 // providers that omit usage get a conservative character-based estimate.
 func (e *AIEngine) callProfileWithUsage(ctx context.Context, pc *profileClient, model, prompt, task string, schema *json.RawMessage) (string, error) {
+	return e.callProfileWithSystem(ctx, pc, model, "", prompt, task, schema)
+}
+
+func (e *AIEngine) callProfileWithSystem(ctx context.Context, pc *profileClient, model, system, prompt, task string, schema *json.RawMessage) (string, error) {
 	start := time.Now()
 	pc.rateLimiter.Wait()
 
@@ -654,16 +658,25 @@ func (e *AIEngine) callProfileWithUsage(ctx context.Context, pc *profileClient, 
 		genErr       error
 	)
 
+	fullPrompt := prompt
+	if strings.TrimSpace(system) != "" {
+		fullPrompt = system + "\n\n" + prompt
+	}
+
 	if pc.lmstudio != nil {
-		text, genErr = pc.lmstudio.GenerateWithSchemaModel(ctx, model, prompt, schema)
-		inputTokens = estimateTokens(prompt)
+		text, genErr = pc.lmstudio.GenerateWithSchemaModel(ctx, model, fullPrompt, schema)
+		inputTokens = estimateTokens(fullPrompt)
 		outputTokens = estimateTokens(text)
 	} else {
-		resp, err := genkit.Generate(ctx, pc.genkit,
+		opts := []genai.GenerateOption{
 			genai.WithModelName(model),
 			genai.WithPrompt(prompt),
 			genai.WithOutputFormat("json"),
-		)
+		}
+		if strings.TrimSpace(system) != "" {
+			opts = append(opts, genai.WithSystem(system))
+		}
+		resp, err := genkit.Generate(ctx, pc.genkit, opts...)
 		if err != nil {
 			genErr = err
 		} else {
@@ -673,7 +686,7 @@ func (e *AIEngine) callProfileWithUsage(ctx context.Context, pc *profileClient, 
 				outputTokens = resp.Usage.OutputTokens
 			}
 			if inputTokens == 0 {
-				inputTokens = estimateTokens(prompt)
+				inputTokens = estimateTokens(fullPrompt)
 			}
 			if outputTokens == 0 {
 				outputTokens = estimateTokens(text)

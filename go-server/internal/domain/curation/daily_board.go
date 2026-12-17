@@ -101,11 +101,14 @@ type DataFreshness struct {
 
 // PickInput is the minimal item info needed for shared dailyPicks selection.
 type PickInput struct {
-	Sample   TopicSample
-	ItemURLs map[int64]string
-	Titles   map[int64]string
-	PubTimes map[int64]*time.Time
-	Status   string
+	Sample     TopicSample
+	ItemURLs   map[int64]string
+	Titles     map[int64]string
+	PubTimes   map[int64]*time.Time
+	Status     string
+	Platform   string
+	RawQuality int
+	Noise      bool
 }
 
 // TopicCoverage reports whether any active (non-trashed) draft covers the topic
@@ -161,11 +164,15 @@ func TopicCoverage(topicID string, itemIDs []int64, urls map[int64]string, title
 
 // SelectDailyPicks is the single source of truth shared between backend daily
 // board generation and frontend Today's Picks rendering.
+//
+// It excludes noise/low-quality items when enough solid candidates exist and
+// enforces platform diversity so a single chatty platform (such as Reddit)
+// cannot crowd out strong stories from X, Web/RSS, Xiaohongshu, or YouTube.
 func SelectDailyPicks(inputs []PickInput, results []Result, limit int) []int {
 	if limit <= 0 {
 		limit = DefaultDailyPickLimit
 	}
-	var out []int
+	var primary, fallback []int
 	scores := make(map[int]int, len(inputs))
 	for i, in := range inputs {
 		if in.Status == "ignored" || in.Status == "done" {
@@ -180,13 +187,119 @@ func SelectDailyPicks(inputs []PickInput, results []Result, limit int) []int {
 			score += 30
 		}
 		scores[i] = score
-		out = append(out, i)
+		lowQuality := in.RawQuality > 0 && in.RawQuality <= 4
+		if in.Status != "adopted" && (in.Noise || lowQuality) {
+			fallback = append(fallback, i)
+		} else {
+			primary = append(primary, i)
+		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return scores[out[i]] > scores[out[j]] })
-	if len(out) > limit {
-		out = out[:limit]
+	sortByScore := func(list []int) {
+		sort.SliceStable(list, func(i, j int) bool { return scores[list[i]] > scores[list[j]] })
 	}
-	return out
+	sortByScore(primary)
+	sortByScore(fallback)
+
+	platformOf := func(idx int) string {
+		p := strings.TrimSpace(inputs[idx].Platform)
+		if p == "" {
+			p = strings.TrimSpace(inputs[idx].Sample.PrimaryPlatform)
+		}
+		if p == "" {
+			for _, u := range inputs[idx].ItemURLs {
+				p = ReadMetrics("", u).Platform
+				break
+			}
+		}
+		if p == "" {
+			return "Web"
+		}
+		return p
+	}
+
+	picked := make([]int, 0, limit)
+	used := make(map[int]bool, limit)
+	platCount := map[string]int{}
+	add := func(idx int) {
+		picked = append(picked, idx)
+		used[idx] = true
+		platCount[platformOf(idx)]++
+	}
+
+	const maxPerPlatform = 2
+	// Pass 1a: when selecting 3+ picks, take at most 1 AI-verified strong
+	// candidate (RawQuality >= 6 or adopted) per distinct platform first so
+	// unanalysed brand-new posts do not displace verified hits.
+	if limit >= 3 {
+		for _, idx := range primary {
+			if len(picked) >= limit {
+				break
+			}
+			in := inputs[idx]
+			if in.Status != "adopted" && in.RawQuality < 6 {
+				continue
+			}
+			p := platformOf(idx)
+			if platCount[p] == 0 {
+				add(idx)
+			}
+		}
+		// Pass 1b: if a platform only has unscored items (RawQuality == 0),
+		// allow its best unscored item to fill a remaining platform slot.
+		for _, idx := range primary {
+			if len(picked) >= limit {
+				break
+			}
+			if used[idx] {
+				continue
+			}
+			in := inputs[idx]
+			if in.RawQuality != 0 {
+				continue
+			}
+			p := platformOf(idx)
+			if platCount[p] == 0 {
+				add(idx)
+			}
+		}
+	}
+
+	// Pass 2: fill remaining slots in score order up to maxPerPlatform.
+	for _, idx := range primary {
+		if len(picked) >= limit {
+			break
+		}
+		if used[idx] {
+			continue
+		}
+		if limit >= 3 && platCount[platformOf(idx)] >= maxPerPlatform {
+			continue
+		}
+		add(idx)
+	}
+
+	// Pass 3: relax platform cap if fewer than limit strong candidates matched.
+	for _, idx := range primary {
+		if len(picked) >= limit {
+			break
+		}
+		if !used[idx] {
+			add(idx)
+		}
+	}
+
+	// Pass 4: backfill from fallback pool only when primary pool is exhausted.
+	for _, idx := range fallback {
+		if len(picked) >= limit {
+			break
+		}
+		if !used[idx] {
+			add(idx)
+		}
+	}
+
+	sortByScore(picked)
+	return picked
 }
 
 // ComputePersistentTopics computes consecutive natural-day streaks for topics

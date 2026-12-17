@@ -54,8 +54,8 @@ func velocityScores(items []sqlite.ScrapedItemWithAI, now time.Time) map[int64]i
 			continue
 		}
 		age := now.Sub(at).Hours()
-		if age < 0.5 {
-			age = 0.5
+		if age < 2.0 {
+			age = 2.0
 		}
 		if age > 72 {
 			continue
@@ -72,7 +72,7 @@ func velocityScores(items []sqlite.ScrapedItemWithAI, now time.Time) map[int64]i
 	for id, rate := range rates {
 		list := cohorts[platforms[id]]
 		if len(list) >= 5 {
-			out[id] = 30 * sort.SearchFloat64s(list, rate) / (len(list) - 1)
+			out[id] = 20 * sort.SearchFloat64s(list, rate) / (len(list) - 1)
 			continue
 		}
 		// Sparse cohorts cannot support percentiles. Rank against the hottest
@@ -81,7 +81,7 @@ func velocityScores(items []sqlite.ScrapedItemWithAI, now time.Time) map[int64]i
 		if top <= 0 {
 			continue
 		}
-		out[id] = min(24, int(30*math.Log1p(rate)/math.Log1p(top)))
+		out[id] = int(10 * math.Log1p(rate) / math.Log1p(top))
 	}
 	return out
 }
@@ -96,11 +96,11 @@ func velocityCounter(m curation.Metrics, platform string) int {
 			return m.Likes
 		}
 	case "Reddit":
-		// Comments are the discussion signal; upvotes alone reward memes and
-		// account size. Keep score as a secondary term for link/video posts
-		// that do not collect comments at the same rate.
+		// Cap comment contribution relative to score so megathreads and
+		// ratio'd ragebait (many comments, few upvotes) do not swamp the board.
 		if m.Replies > 0 || m.Score > 0 {
-			return m.Replies*4 + m.Score
+			cappedReplies := min(m.Replies, max(20, m.Score*2))
+			return cappedReplies + m.Score
 		}
 		if m.Likes > 0 {
 			return m.Likes

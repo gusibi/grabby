@@ -2,51 +2,520 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>日志查看器</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Grabby 日志</title>
     <style>
-        body { font-family: Arial, sans-serif; padding: 20px; }
-        .controls { display: flex; gap: 10px; margin-bottom: 20px; flex-wrap: wrap; }
-        .filter-group { display: flex; gap: 5px; align-items: center; }
-        .search-group { display: flex; gap: 5px; align-items: center; flex-grow: 1; }
-        .date-group { display: flex; gap: 5px; align-items: center; }
-        .log-entry { margin-bottom: 10px; padding: 12px; border-radius: 4px; }
-        .debug { background-color: #e6f7ff; border-left: 4px solid #1890ff; }
-        .info { background-color: #e6ffed; border-left: 4px solid #52c41a; }
-        .warn { background-color: #fff7e6; border-left: 4px solid #faad14; }
-        .error { background-color: #ffebee; border-left: 4px solid #f5222d; }
-        #logs { margin-top: 20px; }
-        button { padding: 6px 12px; border-radius: 4px; border: 1px solid #d9d9d9; background: white; cursor: pointer; }
-        button:hover { background: #f5f5f5; }
-        button.active { background: #1890ff; color: white; border-color: #1890ff; }
-        input[type="text"], input[type="datetime-local"] { padding: 6px; border-radius: 4px; border: 1px solid #d9d9d9; }
-        .timestamp { color: #666; font-size: 0.9em; }
-        .level { font-weight: bold; }
-        .message { margin-top: 5px; }
-        .error-details { margin-top: 5px; color: #f5222d; }
+        :root {
+            --paper: #f3f2ef;
+            --card: #ffffff;
+            --ink: #17171a;
+            --ink-2: #56565c;
+            --ink-3: #8f8f94;
+            --line: #e6e4e0;
+            --line-strong: #d5d2cb;
+            --accent: #17171a;
+            --accent-ink: #f7f6f3;
+            --ok: #3c5a3a;
+            --warn: #7a6638;
+            --err: #96483b;
+            --info: #355f7d;
+            --debug: #6b6b70;
+            --font-ui: Montserrat, "Avenir Next", -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+            --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+            --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+            color-scheme: light dark;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --paper: #141414;
+                --card: #1c1c1e;
+                --ink: #e9e7e2;
+                --ink-2: #a8a6a0;
+                --ink-3: #75736e;
+                --line: #2c2b29;
+                --line-strong: #3b3a36;
+                --accent: #e9e7e2;
+                --accent-ink: #17171a;
+                --ok: #9bb19a;
+                --warn: #c2b184;
+                --err: #d49a90;
+                --info: #93b5cd;
+                --debug: #a3a3a8;
+            }
+        }
+
+        * { box-sizing: border-box; }
+
+        html { background: var(--paper); }
+
+        body {
+            margin: 0;
+            background: var(--paper);
+            color: var(--ink);
+            font-family: var(--font-ui);
+            font-size: 13px;
+            line-height: 1.55;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        button, input { font: inherit; color: inherit; }
+
+        button:focus-visible,
+        input:focus-visible,
+        summary:focus-visible {
+            outline: 2px solid var(--ink);
+            outline-offset: 2px;
+        }
+
+        .page {
+            max-width: 960px;
+            margin: 0 auto;
+            padding: 28px 24px 56px;
+        }
+
+        .page-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            flex-wrap: wrap;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+        }
+
+        .brand-mark {
+            display: grid;
+            place-items: center;
+            width: 32px;
+            height: 32px;
+            flex: none;
+            border-radius: 10px;
+            background: var(--accent);
+            color: var(--accent-ink);
+            font-family: Georgia, "Times New Roman", serif;
+            font-style: italic;
+            font-size: 18px;
+            line-height: 1;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+        }
+
+        h1 {
+            margin: 0;
+            font-size: 22px;
+            font-weight: 750;
+            letter-spacing: -0.03em;
+            line-height: 1.2;
+        }
+
+        .page-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .ghost-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 6px 11px;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: var(--card);
+            color: var(--ink-2);
+            font-size: 13px;
+            font-weight: 550;
+            cursor: pointer;
+            transition: background-color 160ms var(--ease), border-color 160ms var(--ease), color 160ms var(--ease);
+        }
+
+        .ghost-btn:hover:not(:disabled) {
+            background: var(--paper);
+            border-color: var(--line-strong);
+            color: var(--ink);
+        }
+
+        .ghost-btn:disabled { opacity: 0.4; cursor: default; }
+
+        .ghost-btn.danger:hover:not(:disabled) { color: var(--err); border-color: var(--err); }
+
+        .ghost-btn svg { width: 14px; height: 14px; flex: none; }
+
+        .ghost-btn.is-spinning svg { animation: spin 420ms var(--ease); }
+
+        @keyframes spin { to { transform: rotate(360deg); } }
+
+        .page-desc {
+            margin: 10px 0 0;
+            max-width: 66ch;
+            color: var(--ink-2);
+            font-size: 13px;
+        }
+
+        .toolbar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            margin-top: 18px;
+            padding: 10px 12px;
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            background: var(--card);
+        }
+
+        .segmented {
+            display: inline-flex;
+            gap: 2px;
+            padding: 2px;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            background: var(--paper);
+        }
+
+        .segmented button {
+            padding: 5px 11px;
+            border: 0;
+            border-radius: 8px;
+            background: transparent;
+            color: var(--ink-2);
+            font-size: 13px;
+            font-weight: 550;
+            cursor: pointer;
+            transition: background-color 160ms var(--ease), color 160ms var(--ease);
+        }
+
+        .segmented button:hover { color: var(--ink); }
+
+        .segmented button.active {
+            background: var(--accent);
+            color: var(--accent-ink);
+        }
+
+        .module-filter {
+            flex: 0 0 auto;
+            max-width: 150px;
+            padding: 7px 8px;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: var(--paper);
+            color: var(--ink);
+            font-size: 13px;
+            cursor: pointer;
+            transition: border-color 160ms var(--ease);
+        }
+
+        .module-filter:hover { border-color: var(--line-strong); }
+
+        .search-field {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex: 1 1 220px;
+            min-width: 180px;
+            padding: 0 10px;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: var(--paper);
+            color: var(--ink-3);
+            transition: border-color 160ms var(--ease);
+        }
+
+        .search-field:focus-within { border-color: var(--line-strong); }
+
+        .search-field svg { width: 15px; height: 15px; flex: none; }
+
+        .search-field input {
+            flex: 1;
+            min-width: 0;
+            padding: 8px 0;
+            border: 0;
+            background: transparent;
+            color: var(--ink);
+            outline: none;
+        }
+
+        .search-field input::placeholder { color: var(--ink-3); }
+
+        .date-range {
+            display: flex;
+            align-items: center;
+            flex: 0 0 auto;
+            gap: 6px;
+            min-width: 0;
+            color: var(--ink-3);
+        }
+
+        .date-range input {
+            flex: 0 0 auto;
+            width: 148px;
+            min-width: 0;
+            padding: 6px 8px;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: var(--paper);
+            color: var(--ink-2);
+            font-size: 13px;
+        }
+
+        .result-bar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin: 18px 2px 8px;
+            color: var(--ink-3);
+            font-size: 13px;
+        }
+
+        #result-summary { color: var(--ink-2); font-weight: 550; }
+
+        .log-list {
+            border: 1px solid var(--line);
+            border-radius: 14px;
+            background: var(--card);
+            overflow: hidden;
+        }
+
+        .day-heading {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 8px 16px;
+            border-bottom: 1px solid var(--line);
+            background: var(--paper);
+            color: var(--ink-2);
+            font-size: 13px;
+            font-weight: 600;
+        }
+
+        .day-heading span:last-child { color: var(--ink-3); font-weight: 500; }
+
+        .log-entry {
+            display: flex;
+            gap: 11px;
+            padding: 12px 16px;
+            border-bottom: 1px solid var(--line);
+            transition: background-color 160ms var(--ease);
+        }
+
+        .log-entry:last-child { border-bottom: 0; }
+
+        .log-entry:hover { background: color-mix(in srgb, var(--paper) 55%, transparent); }
+
+        .level-dot {
+            width: 7px;
+            height: 7px;
+            flex: none;
+            margin-top: 7px;
+            border-radius: 50%;
+            background: var(--debug);
+        }
+
+        .entry-main { flex: 1; min-width: 0; }
+
+        .entry-head {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            flex-wrap: wrap;
+            color: var(--ink-3);
+            font-size: 13px;
+        }
+
+        .level-label { font-weight: 700; letter-spacing: 0.02em; color: var(--debug); }
+
+        .module {
+            padding: 1px 6px;
+            border-radius: 4px;
+            background: var(--paper);
+            color: var(--ink-2);
+            font-weight: 550;
+        }
+
+        .timestamp { font-variant-numeric: tabular-nums; }
+
+        .message {
+            margin: 4px 0 0;
+            color: var(--ink);
+            font-size: 14px;
+            font-weight: 500;
+            word-break: break-word;
+        }
+
+        .error-line {
+            margin: 4px 0 0;
+            color: var(--err);
+            font-size: 13px;
+            word-break: break-word;
+        }
+
+        .level-debug .level-dot { background: var(--debug); }
+        .level-debug .level-label { color: var(--debug); }
+
+        .level-info .level-dot { background: var(--info); }
+        .level-info .level-label { color: var(--info); }
+
+        .level-warn .level-dot { background: var(--warn); }
+        .level-warn .level-label { color: var(--warn); }
+
+        .level-error .level-dot { background: var(--err); }
+        .level-error .level-label { color: var(--err); }
+
+        .entry-data { margin-top: 6px; }
+
+        .entry-data summary {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            color: var(--ink-2);
+            font-size: 13px;
+            cursor: pointer;
+            list-style: none;
+        }
+
+        .entry-data summary::-webkit-details-marker { display: none; }
+
+        .entry-data summary::before {
+            content: "";
+            width: 0;
+            height: 0;
+            border-top: 4px solid transparent;
+            border-bottom: 4px solid transparent;
+            border-left: 5px solid currentColor;
+            transition: transform 140ms var(--ease);
+        }
+
+        .entry-data[open] summary::before { transform: rotate(90deg); }
+
+        .entry-data summary:hover { color: var(--ink); }
+
+        .entry-data pre {
+            margin: 8px 0 0;
+            padding: 10px 12px;
+            max-height: 320px;
+            overflow: auto;
+            border: 1px solid var(--line);
+            border-radius: 9px;
+            background: var(--paper);
+            color: var(--ink-2);
+            font-family: var(--font-mono);
+            font-size: 12.5px;
+            line-height: 1.55;
+            white-space: pre-wrap;
+            word-break: break-all;
+        }
+
+        .empty {
+            padding: 48px 24px;
+            text-align: center;
+        }
+
+        .empty-icon {
+            display: grid;
+            place-items: center;
+            width: 44px;
+            height: 44px;
+            margin: 0 auto 14px;
+            border-radius: 12px;
+            background: var(--paper);
+            color: var(--ink-3);
+        }
+
+        .empty-icon svg { width: 20px; height: 20px; }
+
+        .empty h2 {
+            margin: 0;
+            font-size: 14px;
+            font-weight: 650;
+            letter-spacing: -0.01em;
+        }
+
+        .empty p {
+            margin: 5px auto 0;
+            max-width: 38ch;
+            color: var(--ink-2);
+            font-size: 13px;
+        }
+
+        @media (max-width: 720px) {
+            .page { padding: 18px 14px 40px; }
+            .toolbar { align-items: stretch; }
+            .segmented { overflow-x: auto; }
+            .date-range { flex: 1 1 100%; width: 100%; }
+            .date-range input { flex: 1 1 0; width: 0; min-width: 0; }
+            .module-filter { max-width: 120px; }
+            .log-entry { padding: 12px 13px; }
+            .day-heading { padding: 8px 13px; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { animation: none !important; transition: none !important; }
+        }
     </style>
 </head>
 <body>
-    <h1>截图工具日志</h1>
-    <div class="controls">
-        <div class="filter-group">
-            <button id="level-all" class="active">全部</button>
-            <button id="level-debug" data-level="debug">Debug</button>
-            <button id="level-info" data-level="info">Info</button>
-            <button id="level-warn" data-level="warn">Warn</button>
-            <button id="level-error" data-level="error">Error</button>
+    <div class="page">
+        <header class="page-header">
+            <div class="brand">
+                <span class="brand-mark" aria-hidden="true">G</span>
+                <h1>Grabby 日志</h1>
+            </div>
+            <div class="page-actions">
+                <button id="refresh-logs" class="ghost-btn" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>
+                    </svg>
+                    <span>刷新</span>
+                </button>
+                <button id="clear-logs" class="ghost-btn danger" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/>
+                    </svg>
+                    <span>清除</span>
+                </button>
+            </div>
+        </header>
+
+        <p class="page-desc">每次截图、网页提取、拦截抓取与页面内请求都会记录在这里，也可以查看连接诊断信息。</p>
+
+        <section class="toolbar" aria-label="筛选日志">
+            <div class="segmented" role="group" aria-label="日志级别">
+                <button id="level-all" class="active" data-level="all" type="button">全部</button>
+                <button id="level-debug" data-level="debug" type="button">Debug</button>
+                <button id="level-info" data-level="info" type="button">Info</button>
+                <button id="level-warn" data-level="warn" type="button">Warn</button>
+                <button id="level-error" data-level="error" type="button">Error</button>
+            </div>
+            <select id="module-filter" class="module-filter" aria-label="按模块筛选">
+                <option value="">全部模块</option>
+            </select>
+            <label class="search-field">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="11" cy="11" r="7"/><path d="m20 20-3.4-3.4"/>
+                </svg>
+                <input type="text" id="search" placeholder="搜索网址、标题、模块..." autocomplete="off">
+            </label>
+            <div class="date-range">
+                <input type="datetime-local" id="start-time" aria-label="开始时间">
+                <span aria-hidden="true">至</span>
+                <input type="datetime-local" id="end-time" aria-label="结束时间">
+            </div>
+        </section>
+
+        <div class="result-bar">
+            <span id="result-summary">共 0 条</span>
+            <span>按时间倒序</span>
         </div>
-        <div class="search-group">
-            <input type="text" id="search" placeholder="搜索日志..." />
-        </div>
-        <div class="date-group">
-            <input type="datetime-local" id="start-time" />
-            <span>至</span>
-            <input type="datetime-local" id="end-time" />
-        </div>
-        <button id="refresh-logs">刷新</button>
-        <button id="clear-logs">清除</button>
+
+        <main id="logs" class="log-list" aria-live="polite"></main>
     </div>
-    <div id="logs"></div>
 
     <script src="logs.js"></script>
 </body>

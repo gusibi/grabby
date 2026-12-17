@@ -1,0 +1,511 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>{{.Title}} · Grabby 卡片工坊</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #171a21;
+    --border: #262b36;
+    --text: #eef1f7;
+    --muted: #939db0;
+    --accent: #f97316;
+    --danger: #ef4444;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  }
+  header {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 20px;
+    background: rgba(15,17,21,0.92);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+  header .brand { font-weight: 700; font-size: 14px; color: var(--accent); margin-right: 6px; }
+  header .sep { width: 1px; height: 18px; background: var(--border); }
+  select, input[type=text], button {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 11px;
+    font-size: 12.5px;
+    font-family: inherit;
+  }
+  button { cursor: pointer; font-weight: 500; transition: background .15s, border-color .15s; }
+  button:hover:not(:disabled) { background: #202531; border-color: #3a4254; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #ea580c; }
+  .spacer { flex: 1; }
+  .status { font-size: 12px; color: var(--muted); }
+  main {
+    max-width: 1440px;
+    margin: 0 auto;
+    padding: 24px 20px 64px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    gap: 22px;
+    align-items: start;
+  }
+  .grid.wide {
+    grid-template-columns: repeat(auto-fill, minmax(460px, 1fr));
+  }
+  .slot {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .slot-bar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .slot-bar .badge {
+    font-weight: 700;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px 7px;
+  }
+  .slot-bar .over { color: var(--danger); font-weight: 600; }
+  .slot-bar button { padding: 3px 8px; font-size: 11.5px; border-radius: 6px; }
+  .card-preview {
+    width: 100%;
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.38);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  .card-preview canvas {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+  .editor-box {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .editor-box input, .editor-box textarea {
+    width: 100%;
+    background: #101319;
+    color: var(--text);
+    border: 1px solid #232834;
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 13px;
+    font-family: inherit;
+    line-height: 1.5;
+    resize: vertical;
+  }
+  .editor-box textarea { min-height: 92px; }
+  .editor-box input:focus, .editor-box textarea:focus { outline: none; border-color: var(--accent); }
+  .rw-row { display: flex; gap: 6px; }
+  .rw-row input { font-size: 12px; padding: 5px 8px; }
+  .rw-row button { white-space: nowrap; font-size: 11.5px; padding: 5px 9px; }
+  .add-card {
+    min-height: 180px;
+    border: 1.5px dashed var(--border);
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 14px;
+    background: transparent;
+  }
+  .add-card:hover { border-color: var(--accent); color: var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <span class="brand">Grabby 卡片工坊</span>
+  <span class="sep"></span>
+  <label class="status">比例
+    <select id="ratio">
+      <option value="3:4">3:4 小红书 (1080×1440)</option>
+      <option value="16:9">16:9 X 卡片 (1600×900)</option>
+      <option value="1:1">1:1 通用 (1080×1080)</option>
+    </select>
+  </label>
+  <label class="status">主题
+    <select id="theme">
+      <option value="minimal">极简白</option>
+      <option value="warm">暖纸笔记</option>
+      <option value="dark">暗夜黑</option>
+      <option value="indigo">科技渐变</option>
+    </select>
+  </label>
+  <label class="status">落款
+    <input id="footer" type="text" style="width:140px" placeholder="页脚署名" />
+  </label>
+  <span class="spacer"></span>
+  <span id="status" class="status"></span>
+  <button id="saveBtn">保存回 Grabby</button>
+  <button id="exportAllBtn" class="primary">全部导出 PNG</button>
+</header>
+<main>
+  <div id="grid" class="grid"></div>
+</main>
+<script>
+const STATE = {{.Payload}};
+const THEMES = {
+  minimal: { bg: ['#ffffff', '#f8fafc'], text: '#111827', sub: '#4b5563', accent: '#f97316', muted: '#9ca3af', rule: '#e5e7eb', pillBg: '#fff7ed', pillFg: '#c2410c' },
+  warm:    { bg: ['#fbf6ee', '#f3eadb'], text: '#261e16', sub: '#5c4d3c', accent: '#c2591a', muted: '#8c7b68', rule: '#e4d6c0', pillBg: '#f2e0c9', pillFg: '#9a3f0e' },
+  dark:    { bg: ['#14171f', '#0c0e13'], text: '#f3f4f6', sub: '#cbd5e1', accent: '#fb923c', muted: '#64748b', rule: '#262c3a', pillBg: 'rgba(251,146,60,0.16)', pillFg: '#fdba74' },
+  indigo:  { bg: ['#1e1b4b', '#0f172a'], text: '#f8fafc', sub: '#cbd5e1', accent: '#38bdf8', muted: '#94a3b8', rule: 'rgba(148,163,184,0.22)', pillBg: 'rgba(56,189,248,0.16)', pillFg: '#7dd3fc' },
+};
+const RATIOS = {
+  '3:4':  { w: 1080, h: 1440 },
+  '16:9': { w: 1600, h: 900 },
+  '1:1':  { w: 1080, h: 1080 },
+};
+
+const ratioEl = document.getElementById('ratio');
+const themeEl = document.getElementById('theme');
+const footerEl = document.getElementById('footer');
+const statusEl = document.getElementById('status');
+const gridEl = document.getElementById('grid');
+
+if (STATE.platform === 'X') ratioEl.value = '16:9';
+else if (STATE.platform === '小红书') ratioEl.value = '3:4';
+footerEl.value = STATE.workspaceName || 'Grabby';
+
+let dirty = false;
+function setStatus(msg, isErr) {
+  statusEl.textContent = msg;
+  statusEl.style.color = isErr ? '#ef4444' : '#939db0';
+}
+
+function wrapText(ctx, text, maxWidth) {
+  const lines = [];
+  const paragraphs = String(text || '').replace(/\r\n/g, '\n').split('\n');
+  for (const para of paragraphs) {
+    if (para.trim() === '') { lines.push(''); continue; }
+    let line = '';
+    for (const ch of Array.from(para)) {
+      const test = line + ch;
+      if (ctx.measureText(test).width > maxWidth && line !== '') {
+        lines.push(line);
+        line = ch;
+      } else {
+        line = test;
+      }
+    }
+    if (line !== '') lines.push(line);
+  }
+  return lines;
+}
+
+function drawCard(canvas, card, idx, total) {
+  const { w, h } = RATIOS[ratioEl.value] || RATIOS['3:4'];
+  const th = THEMES[themeEl.value] || THEMES.minimal;
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  const grad = ctx.createLinearGradient(0, 0, w, h);
+  grad.addColorStop(0, th.bg[0]);
+  grad.addColorStop(1, th.bg[1]);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle decorative accent bar on top.
+  ctx.fillStyle = th.accent;
+  ctx.fillRect(0, 0, w, 12);
+
+  const padX = Math.round(w * 0.085);
+  const padTop = Math.round(h * 0.085);
+  const padBottom = Math.round(h * 0.085);
+  const innerW = w - padX * 2;
+  const fontStack = '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+
+  // Top badge (platform + page number).
+  const isThread = STATE.platform === 'X' && STATE.format === 'article';
+  const badgeText = isThread ? `${idx + 1} / ${total}` : `P${idx + 1} · ${STATE.platform}`;
+  ctx.font = `600 28px ${fontStack}`;
+  const bw = ctx.measureText(badgeText).width + 36;
+  const bh = 48;
+  ctx.fillStyle = th.pillBg;
+  ctx.beginPath();
+  ctx.roundRect(padX, padTop, bw, bh, 24);
+  ctx.fill();
+  ctx.fillStyle = th.pillFg;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(badgeText, padX + 18, padTop + bh / 2 + 1);
+
+  const isCover = idx === 0 && total > 1 && (!card.body || card.body.trim().length < 90);
+  let y = padTop + bh + (isCover ? Math.round(h * 0.14) : 64);
+  ctx.textBaseline = 'top';
+
+  const heading = (card.heading || '').replace(/^#+\s*/, '').replace(/^P\d+\s*/, '').trim();
+  const body = (card.body || '').replace(/\*\*(.*?)\*\*/g, '$1').trim();
+
+  if (heading && !isThread) {
+    const hSize = isCover ? (w >= 1400 ? 78 : 76) : (w >= 1400 ? 52 : 54);
+    ctx.font = `700 ${hSize}px ${fontStack}`;
+    ctx.fillStyle = th.text;
+    const hLines = wrapText(ctx, heading, innerW);
+    for (const ln of hLines.slice(0, 6)) {
+      ctx.fillText(ln, padX, y);
+      y += Math.round(hSize * 1.32);
+    }
+    if (body) {
+      ctx.fillStyle = th.accent;
+      ctx.fillRect(padX, y + 10, 84, 7);
+      y += 46;
+    }
+  }
+
+  if (body) {
+    const bodyLen = Array.from(body).length;
+    let bSize = w >= 1400 ? 38 : 40;
+    if (bodyLen > 240) bSize = w >= 1400 ? 30 : 32;
+    else if (bodyLen > 140) bSize = w >= 1400 ? 34 : 36;
+    else if (isCover) bSize = 42;
+    ctx.font = `400 ${bSize}px ${fontStack}`;
+    ctx.fillStyle = th.sub;
+    const maxY = h - padBottom - 70;
+    const bLines = wrapText(ctx, body, innerW);
+    for (const ln of bLines) {
+      if (y + bSize * 1.4 > maxY) {
+        ctx.fillText('…', padX, y);
+        break;
+      }
+      if (ln === '') {
+        y += Math.round(bSize * 0.72);
+      } else {
+        ctx.fillText(ln, padX, y);
+        y += Math.round(bSize * 1.56);
+      }
+    }
+  }
+
+  // Footer.
+  const fy = h - padBottom - 16;
+  ctx.strokeStyle = th.rule;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(padX, fy - 24);
+  ctx.lineTo(w - padX, fy - 24);
+  ctx.stroke();
+
+  ctx.font = `500 26px ${fontStack}`;
+  ctx.fillStyle = th.muted;
+  ctx.textBaseline = 'middle';
+  ctx.fillText((footerEl.value || '').trim(), padX, fy + 6);
+  const pageStr = `${idx + 1} / ${total}`;
+  const pw = ctx.measureText(pageStr).width;
+  ctx.fillText(pageStr, w - padX - pw, fy + 6);
+}
+
+function joinMarkdown() {
+  if (STATE.platform === 'X' && STATE.format === 'article') {
+    let n = 0;
+    return STATE.cards.map(c => (c.body || '').trim()).filter(Boolean).map(b => `${++n}/ ${b}`).join('\n\n');
+  }
+  return STATE.cards.map((c, i) => {
+    const h = (c.heading || '').trim();
+    const b = (c.body || '').trim();
+    if (!h && !b) return '';
+    if (STATE.platform === '小红书' && STATE.cards.length > 1) {
+      if (h) return `## ${h}\n${b}`.trim();
+      return b;
+    }
+    if (h && STATE.cards.length > 1) return `## ${h}\n\n${b}`.trim();
+    return b;
+  }).filter(Boolean).join('\n\n');
+}
+
+function downloadCard(idx) {
+  const canvas = document.querySelector(`canvas[data-idx="${idx}"]`);
+  if (!canvas) return;
+  const link = document.createElement('a');
+  const safeTitle = (STATE.title || 'grabby-card').replace(/[\\/:*?"<>|]/g, '').slice(0, 24) || 'card';
+  link.download = `${safeTitle}-${String(idx + 1).padStart(2, '0')}.png`;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+}
+
+function render() {
+  gridEl.classList.toggle('wide', ratioEl.value === '16:9');
+  gridEl.innerHTML = '';
+  const total = STATE.cards.length;
+  const isThread = STATE.platform === 'X' && STATE.format === 'article';
+
+  STATE.cards.forEach((card, idx) => {
+    const slot = document.createElement('div');
+    slot.className = 'slot';
+
+    const charCount = Array.from((card.body || '').trim()).length;
+    const over = isThread && charCount > 130;
+
+    const bar = document.createElement('div');
+    bar.className = 'slot-bar';
+    bar.innerHTML = `
+      <span class="badge">${isThread ? `${idx + 1}/${total}` : `P${idx + 1}`}</span>
+      <span class="${over ? 'over' : ''}">${charCount} 字${over ? ' (超 130)' : ''}</span>
+      <span class="spacer"></span>
+    `;
+    const mkBtn = (label, fn, disabled) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.disabled = !!disabled;
+      b.onclick = fn;
+      return b;
+    };
+    bar.append(
+      mkBtn('←', () => { const t = STATE.cards[idx]; STATE.cards[idx] = STATE.cards[idx - 1]; STATE.cards[idx - 1] = t; dirty = true; render(); }, idx === 0),
+      mkBtn('→', () => { const t = STATE.cards[idx]; STATE.cards[idx] = STATE.cards[idx + 1]; STATE.cards[idx + 1] = t; dirty = true; render(); }, idx === total - 1),
+      mkBtn('PNG', () => downloadCard(idx)),
+      mkBtn('×', () => { if (total <= 1) return; STATE.cards.splice(idx, 1); dirty = true; render(); }, total <= 1),
+    );
+    slot.append(bar);
+
+    const preview = document.createElement('div');
+    preview.className = 'card-preview';
+    const canvas = document.createElement('canvas');
+    canvas.dataset.idx = String(idx);
+    preview.append(canvas);
+    slot.append(preview);
+    drawCard(canvas, card, idx, total);
+
+    const box = document.createElement('div');
+    box.className = 'editor-box';
+    if (!isThread) {
+      const hIn = document.createElement('input');
+      hIn.placeholder = idx === 0 ? '封面主标题' : '卡片小标题（可选）';
+      hIn.value = card.heading || '';
+      hIn.oninput = () => { card.heading = hIn.value; dirty = true; drawCard(canvas, card, idx, total); setStatus('有未保存修改'); };
+      box.append(hIn);
+    }
+    const bIn = document.createElement('textarea');
+    bIn.placeholder = '卡片正文…';
+    bIn.value = card.body || '';
+    bIn.oninput = () => {
+      card.body = bIn.value;
+      dirty = true;
+      drawCard(canvas, card, idx, total);
+      const n = Array.from(card.body.trim()).length;
+      const counter = bar.children[1];
+      counter.textContent = `${n} 字${isThread && n > 130 ? ' (超 130)' : ''}`;
+      counter.className = isThread && n > 130 ? 'over' : '';
+      setStatus('有未保存修改');
+    };
+    box.append(bIn);
+
+    const rwRow = document.createElement('div');
+    rwRow.className = 'rw-row';
+    const rwIn = document.createElement('input');
+    rwIn.placeholder = '单卡 AI 改写指令（留空=更像人话）';
+    const rwBtn = document.createElement('button');
+    rwBtn.textContent = '重写此卡';
+    rwBtn.onclick = async () => {
+      rwBtn.disabled = true;
+      setStatus(`正在重写第 ${idx + 1} 张卡片…`);
+      try {
+        const resp = await fetch(`/api/workspaces/${STATE.workspaceId}/rewrite`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ID: STATE.draftId,
+            Revision: STATE.revision,
+            Title: STATE.title,
+            Draft: joinMarkdown(),
+            Instruction: rwIn.value.trim() || 'humanize',
+            CardIndex: idx,
+            Cards: STATE.cards,
+          }),
+        });
+        const data = await resp.json();
+        if (!resp.ok) throw new Error(data.detail || '改写失败');
+        STATE.revision = data.Revision;
+        dirty = false;
+        // Re-fetch studio payload cleanly to stay aligned with server join/split.
+        location.reload();
+      } catch (e) {
+        setStatus(e.message, true);
+      } finally {
+        rwBtn.disabled = false;
+      }
+    };
+    rwRow.append(rwIn, rwBtn);
+    box.append(rwRow);
+    slot.append(box);
+    gridEl.append(slot);
+  });
+
+  const add = document.createElement('button');
+  add.className = 'add-card';
+  add.textContent = '+ 新增一张卡片';
+  add.onclick = () => { STATE.cards.push({ heading: '', body: '' }); dirty = true; render(); };
+  gridEl.append(add);
+}
+
+ratioEl.onchange = render;
+themeEl.onchange = render;
+footerEl.oninput = render;
+
+document.getElementById('exportAllBtn').onclick = () => {
+  STATE.cards.forEach((_, idx) => setTimeout(() => downloadCard(idx), idx * 180));
+  setStatus(`已开始导出 ${STATE.cards.length} 张 PNG`);
+};
+
+document.getElementById('saveBtn').onclick = async () => {
+  const btn = document.getElementById('saveBtn');
+  btn.disabled = true;
+  setStatus('正在保存回 Grabby…');
+  try {
+    const resp = await fetch(`/api/workspaces/${STATE.workspaceId}/edit`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ID: STATE.draftId,
+        Revision: STATE.revision,
+        Title: STATE.title,
+        Draft: joinMarkdown(),
+        Link: STATE.link || '',
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || '保存失败');
+    STATE.revision = data.Revision;
+    dirty = false;
+    setStatus('已保存到 Grabby');
+  } catch (e) {
+    setStatus(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+};
+
+render();
+</script>
+</body>
+</html>

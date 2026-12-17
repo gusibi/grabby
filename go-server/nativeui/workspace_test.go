@@ -188,7 +188,7 @@ func TestWorkspaceFlow(t *testing.T) {
 		t.Fatal("opening a workspace persisted a snapshot", err)
 	}
 	d, err := c.deskData(w.ID)
-	if err != nil || len(d.topics) != 2 || d.topics[1].quality != 0 || d.topics[0].items[0].ID != id || d.topics[0].quality != 3 {
+	if err != nil || len(d.topics) != 2 || d.topics[1].quality != 0 || d.topics[0].items[0].ID != id || d.topics[0].quality != 22 {
 		t.Fatalf("load %v, count %d", err, d.count)
 	}
 	if len(d.runs) != 1 || d.runs[0].Groups[0].Rank != 1 || d.runs[0].Groups[0].IDs[0] != id {

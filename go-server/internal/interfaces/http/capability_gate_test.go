@@ -1,0 +1,144 @@
+package httpiface
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/labstack/echo/v4"
+
+	"go-server/internal/config"
+)
+
+func TestCapabilityGate(t *testing.T) {
+	newServer := func(s *config.Settings) *echo.Echo {
+		e := echo.New()
+		e.Use(capabilityGate(s))
+		ok := func(c echo.Context) error { return c.String(http.StatusOK, "ok") }
+		for _, path := range []string{"/mcp", "/mcp/sse", "/api/extract", "/open/api/items", "/api/browsers/register", "/ws_browser"} {
+			e.Any(path, ok)
+		}
+		return e
+	}
+	request := func(e *echo.Echo, path, internalToken string) int {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if internalToken != "" {
+			req.Header.Set(config.InternalTokenHeader, internalToken)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	t.Run("both enabled by default", func(t *testing.T) {
+		e := newServer(&config.Settings{})
+		if got := request(e, "/api/extract", ""); got != http.StatusOK {
+			t.Fatalf("api status = %d", got)
+		}
+		if got := request(e, "/mcp", ""); got != http.StatusOK {
+			t.Fatalf("mcp status = %d", got)
+		}
+	})
+
+	t.Run("mcp only", func(t *testing.T) {
+		s := &config.Settings{}
+		s.SetServeAPI(false)
+		s.SetInternalToken("ui-token")
+		e := newServer(s)
+
+		for _, path := range []string{"/api/extract", "/open/api/items"} {
+			if got := request(e, path, ""); got != http.StatusNotFound {
+				t.Fatalf("%s without internal token = %d, want 404", path, got)
+			}
+		}
+		if got := request(e, "/api/extract", "wrong"); got != http.StatusNotFound {
+			t.Fatalf("api with wrong internal token = %d, want 404", got)
+		}
+		if got := request(e, "/api/extract", "ui-token"); got != http.StatusOK {
+			t.Fatalf("api with internal token = %d, want 200", got)
+		}
+		// The browser extension handshake stays available in both modes.
+		if got := request(e, "/api/browsers/register", ""); got != http.StatusOK {
+			t.Fatalf("register = %d, want 200", got)
+		}
+		if got := request(e, "/ws_browser", ""); got != http.StatusOK {
+			t.Fatalf("ws_browser = %d, want 200", got)
+		}
+		// MCP does not depend on the internal UI token or the API switch.
+		if got := request(e, "/mcp", ""); got != http.StatusOK {
+			t.Fatalf("mcp = %d, want 200", got)
+		}
+		if got := request(e, "/mcp/sse", ""); got != http.StatusOK {
+			t.Fatalf("mcp/sse = %d, want 200", got)
+		}
+	})
+
+	t.Run("api only", func(t *testing.T) {
+		s := &config.Settings{}
+		s.SetServeMCP(false)
+		e := newServer(s)
+		for _, path := range []string{"/mcp", "/mcp/sse"} {
+			if got := request(e, path, ""); got != http.StatusNotFound {
+				t.Fatalf("%s = %d, want 404", path, got)
+			}
+		}
+		if got := request(e, "/api/extract", ""); got != http.StatusOK {
+			t.Fatalf("api = %d, want 200", got)
+		}
+	})
+}
+
+func TestDesktopSettingsTogglesCapabilitiesLive(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", dir)
+
+	settings := &config.Settings{DesktopMode: true}
+	e := echo.New()
+	api := e.Group("/api")
+	registerDesktopSettings(api, Dependencies{Settings: settings}, newAdminAuth(settings))
+
+	post := func(body string) (int, map[string]any) {
+		req := httptest.NewRequest(http.MethodPost, "/api/desktop/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+
+	// Default snapshot advertises both capabilities on.
+	getReq := httptest.NewRequest(http.MethodGet, "/api/desktop/settings", nil)
+	getRec := httptest.NewRecorder()
+	e.ServeHTTP(getRec, getReq)
+	var snap map[string]any
+	if err := json.Unmarshal(getRec.Body.Bytes(), &snap); err != nil {
+		t.Fatalf("decode snapshot: %v", err)
+	}
+	if snap["api_enabled"] != true || snap["mcp_enabled"] != true {
+		t.Fatalf("default snapshot = %v", snap)
+	}
+
+	// MCP only takes effect without a restart.
+	code, body := post(`{"api_enabled":false,"mcp_enabled":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("save mcp-only status = %d body=%v", code, body)
+	}
+	if settings.ServeAPI() || !settings.ServeMCP() {
+		t.Fatalf("after save: api=%v mcp=%v", settings.ServeAPI(), settings.ServeMCP())
+	}
+	if body["api_enabled"] != false || body["mcp_enabled"] != true {
+		t.Fatalf("response snapshot = %v", body)
+	}
+
+	// Turning both off is rejected and leaves the previous state intact.
+	code, _ = post(`{"api_enabled":false,"mcp_enabled":false}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("both-off status = %d, want 400", code)
+	}
+	if settings.ServeAPI() || !settings.ServeMCP() {
+		t.Fatalf("rejected save changed settings: api=%v mcp=%v", settings.ServeAPI(), settings.ServeMCP())
+	}
+}

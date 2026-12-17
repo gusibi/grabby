@@ -2,6 +2,8 @@ package httpiface
 
 import (
 	"embed"
+	"net/http"
+	"strings"
 
 	aiapp "go-server/internal/application/ai"
 	"go-server/internal/application/podcast"
@@ -45,6 +47,7 @@ func NewRouter(deps Dependencies) *echo.Echo {
 	e.HideBanner = true
 	e.HidePort = true
 	e.Use(middleware.Recover())
+	e.Use(capabilityGate(deps.Settings))
 
 	auth := newAdminAuth(deps.Settings)
 	openAPI := e.Group("/open/api")
@@ -87,4 +90,43 @@ func NewRouter(deps Dependencies) *echo.Echo {
 
 	RegisterStaticHandlers(e, deps.StaticFS, deps.Logger)
 	return e
+}
+
+// capabilityGate enforces the independent HTTP API and MCP switches. The MCP
+// routes live under /mcp; everything else is part of the API service, except
+// the small browser-extension handshake (/ws_browser and its registration
+// call), which is core infrastructure both modes rely on.
+//
+// When the API service is disabled, the desktop app's native window still
+// reaches its embedded server through the per-process internal token it sends
+// on loopback requests. Headless servers never configure such a token.
+func capabilityGate(settings *config.Settings) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c echo.Context) error {
+			path := c.Request().URL.Path
+			isMCP := path == "/mcp" || strings.HasPrefix(path, "/mcp/")
+			if isMCP {
+				if settings == nil || settings.ServeMCP() {
+					return next(c)
+				}
+				return c.JSON(http.StatusNotFound, map[string]any{
+					"success": false,
+					"error":   "MCP server is disabled",
+				})
+			}
+			if settings == nil || settings.ServeAPI() {
+				return next(c)
+			}
+			if path == "/ws_browser" || path == "/api/browsers/register" {
+				return next(c)
+			}
+			if settings.ValidInternalToken(c.Request().Header.Get(config.InternalTokenHeader)) {
+				return next(c)
+			}
+			return c.JSON(http.StatusNotFound, map[string]any{
+				"success": false,
+				"error":   "HTTP API service is disabled",
+			})
+		}
+	}
 }

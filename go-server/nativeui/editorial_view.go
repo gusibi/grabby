@@ -173,7 +173,7 @@ func (a *App) editorialEntry(i int, t deskTopic) {
 					return
 				}
 				ui.Box().Style(s.Height(4), s.Radius(2), s.Background(s.Palette.Border)).Children(func() {
-					ui.Box().Style(s.Height(4), s.Width(s.Percent(float32(t.score)*100/160)), s.Radius(2), s.Background(orange()))
+					ui.Box().Style(s.Height(4), s.Width(s.Percent(min(float32(100), float32(t.score)*100/100))), s.Radius(2), s.Background(orange()))
 				})
 			})
 			if !d.allTopics {
@@ -195,17 +195,17 @@ func (a *App) editorialDetail(t deskTopic) {
 		title = p.Title
 	}
 	deskTitle(title)
-	ui.Row().Style(s.Wrap(true), s.Gap(8), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(s.Wrap(true), s.Gap(6), s.Align(s.Center), s.MinWidth(0), s.Width(s.Fill)).Children(func() {
 		if p != nil {
 			softChip(formatName(p.Format))
 		}
 		if t.engagement > 0 {
 			metaLabel(tr("Within-platform activity +%d", t.engagement))
 		}
-		ui.Spacer().Style(s.Grow(1))
+		ui.Spacer().Style(s.Grow(1), s.MinWidth(8))
 		if t.status == "ignored" || t.status == "done" {
 			softChip(stageLabels()[stageIndex(t.status)])
-			quietButton(tr("Return to pending")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(4, 9)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "") }))
+			quietButton(tr("Return to pending")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(3, 8), s.FontSize(11.5)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "") }))
 		} else {
 			adopted := t.status == "adopted"
 			checkboxInput(&adopted, tr("Adopt topic")).Disabled(d.marking).OnChange(a.action(func() {
@@ -215,8 +215,11 @@ func (a *App) editorialDetail(t deskTopic) {
 					a.markDeskTopic(t, "")
 				}
 			}))
-			quietButton(tr("Mark topic done")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(4, 9), s.FontSize(12)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "done") }))
-			quietButton(tr("Ignore topic")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(4, 9), s.FontSize(12)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "ignored") }))
+			quietButtonDisabled(tr("Save as template"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(3, 8), s.FontSize(11.5)).Tooltip(tr("Extract the reusable writing skeleton from the lead post into your template library.")).OnClick(a.action(func() {
+				a.extractTemplateFromItem(first.ID, orDefault(d.target, "X"), "")
+			}))
+			quietButton(tr("Mark topic done")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(3, 8), s.FontSize(11.5)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "done") }))
+			quietButton(tr("Ignore topic")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(3, 8), s.FontSize(11.5)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "ignored") }))
 		}
 	})
 	ui.Column().Style(s.Padding(12), s.Gap(5), s.Radius(10), s.Background(warm()), s.BorderWidth(0, 0, 0, 3), s.BorderColor(orange())).Children(func() {
@@ -276,18 +279,76 @@ func (a *App) writingBar(t deskTopic) {
 			metaLabel(tr("Topic notes · %d/1200 · auto-save", len([]rune(n.body))))
 		}
 		ui.Row().Style(s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
-			target := orDefault(a.desk.target, tr("General format"))
-			selectInput(&target, []string{tr("General format"), "X", "小红书", "公众号"}).Style(s.Width(104)).OnChange(a.action(func() {
-				a.desk.target = target
-				if target == tr("General format") {
-					a.desk.target = ""
+			target := orDefault(a.desk.target, "X")
+			if target != "X" && target != "小红书" && target != "公众号" {
+				target = "X"
+			}
+			selectInput(&target, []string{"X", "小红书", "公众号"}).Style(s.Width(90)).OnChange(a.action(func() {
+				if a.desk.target != target {
+					a.desk.target = target
+					a.desk.templateID = ""
+				}
+			}))
+			tplIDs := []string{""}
+			tplLabels := []string{tr("Default structure")}
+			templates := d.templates
+			if len(templates) == 0 {
+				templates = curation.BuiltinTemplates()
+			}
+			for _, tpl := range templates {
+				if tpl.Platform != "" && tpl.Platform != target {
+					continue
+				}
+				label := tpl.Name
+				if !tpl.Builtin {
+					label = "★ " + label
+				}
+				tplIDs = append(tplIDs, tpl.ID)
+				tplLabels = append(tplLabels, label)
+			}
+			tplIdx := 0
+			for i, id := range tplIDs {
+				if id == a.desk.templateID {
+					tplIdx = i
+					break
+				}
+			}
+			tplLabel := tplLabels[tplIdx]
+			selectInput(&tplLabel, tplLabels).Style(s.Width(136)).OnChange(a.action(func() {
+				for i, l := range tplLabels {
+					if l == tplLabel {
+						a.desk.templateID = tplIDs[i]
+						return
+					}
+				}
+			}))
+			toneValues := []string{"", "crisp", "friendly", "sharp"}
+			toneLabels := []string{tr("Default tone"), tr("Crisp"), tr("Friendly"), tr("Sharp")}
+			toneIdx := 0
+			for i, v := range toneValues {
+				if v == a.desk.tone {
+					toneIdx = i
+					break
+				}
+			}
+			toneLabel := toneLabels[toneIdx]
+			selectInput(&toneLabel, toneLabels).Style(s.Width(104)).OnChange(a.action(func() {
+				for i, l := range toneLabels {
+					if l == toneLabel {
+						a.desk.tone = toneValues[i]
+						return
+					}
 				}
 			}))
 			sb := ui.PrimarySplitButton(tr("Write post"))
 			sb.Group.Disabled(d.taskBusy())
 			sb.Button.OnClick(a.action(func() { a.writeDesk(t, "post") }))
 			sb.Arrow.PopoverMenuButton(func(m *ui.Menu) {
-				m.Item(tr("Write article")).OnClick(a.action(func() { a.writeDesk(t, "article") }))
+				articleLabel := tr("Write article")
+				if target == "X" {
+					articleLabel = tr("Write thread (X)")
+				}
+				m.Item(articleLabel).OnClick(a.action(func() { a.writeDesk(t, "article") }))
 				m.Item(tr("Write script")).OnClick(a.action(func() { a.writeDesk(t, "script") }))
 				m.Item(tr("Outline")).OnClick(a.action(func() { a.writeDesk(t, "outline") }))
 			})

@@ -85,11 +85,14 @@ func (d *workspaceState) dailyPicks() []int {
 			pubs[it.ID] = it.PublishedAt
 		}
 		inputs = append(inputs, curation.PickInput{
-			Sample:   curation.TopicSample{IDs: ids, Score: t.score},
-			ItemURLs: urls,
-			Titles:   titles,
-			PubTimes: pubs,
-			Status:   t.status,
+			Sample:     curation.TopicSample{IDs: ids, Score: t.score, PrimaryPlatform: t.primaryPlatform, RawQuality: t.rawQuality, Noise: t.noise},
+			ItemURLs:   urls,
+			Titles:     titles,
+			PubTimes:   pubs,
+			Status:     t.status,
+			Platform:   t.primaryPlatform,
+			RawQuality: t.rawQuality,
+			Noise:      t.noise,
 		})
 	}
 	return curation.SelectDailyPicks(inputs, d.results, curation.DefaultDailyPickLimit)
@@ -105,6 +108,8 @@ func (d *workspaceState) dailyReason(t deskTopic) string {
 		reason = tr("Measured growth")
 	} else if t.growing() {
 		reason = tr("More reports")
+	} else if t.rawQuality >= 8 {
+		reason = tr("High quality (%d/10)", t.rawQuality)
 	} else if t.awaitingSample {
 		reason = tr("Insufficient samples (1 observation)")
 	} else if d.newTopic(t) {
@@ -205,6 +210,7 @@ type draftSave struct {
 	conflict                bool
 	err                     string
 	link                    string
+	rewrite                 string
 	publish                 bool
 }
 
@@ -379,40 +385,184 @@ func (a *App) draftEditor(r *curation.Result) {
 		ui.Text(tr("Save failed (local text preserved — copy, export, or save as copy): %s", st.err)).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger))
 	}
 	textInput(&r.Title).Placeholder(tr("Draft title")).OnChange(changed)
-
-	// Rich-text Markdown editor with compact formatting toolbar
-	ui.Column().Style(s.Radius(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface), s.Overflow(s.Clip)).Children(func() {
-		ui.Row().Style(s.Padding(5, 8), s.Gap(2), s.Align(s.Center), s.Background(bgSubtle()), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), s.Wrap(true)).Children(func() {
-			fmtBtn := func(label, tip string, fn func()) {
-				ui.ButtonBase().Label(tip).Tooltip(tip).Style(s.Padding(3, 7), s.Radius(6), s.FontSize(12), s.FontWeight(600), s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
-					ui.Text(label)
+	if len(r.TitleOptions) > 0 {
+		ui.Row().Style(s.Wrap(true), s.Gap(5), s.Align(s.Center)).Children(func() {
+			metaLabel(tr("Title ideas:"))
+			for _, opt := range r.TitleOptions {
+				opt := opt
+				active := strings.TrimSpace(r.Title) == strings.TrimSpace(opt)
+				btn := ui.ButtonBase().Style(s.Padding(3, 8), s.Radius(6), s.FontSize(11.5), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Hover(s.Background(s.Palette.SurfaceHover)))
+				if active {
+					btn.Style(s.Background(warm()), s.BorderColor(orange().Alpha(0.5)))
+				}
+				btn.Children(func() {
+					ui.Text(truncate(opt, 36)).Style(s.MaxLines(1))
 				}).OnClick(a.action(func() {
-					fn()
-					r.Draft = doc.Text().Markdown()
-					a.queueDraft(r.ID, false)
+					if r.Title != opt {
+						r.Title = opt
+						a.queueDraft(r.ID, false)
+					}
 				}))
 			}
-			fmtBtn("H2", tr("Heading"), func() { doc.SetHeading(2) })
-			fmtBtn("B", tr("Bold"), doc.ToggleBold)
-			fmtBtn("I", tr("Italic"), doc.ToggleItalic)
-			fmtBtn("•", tr("Bullet list"), func() { doc.ToggleList(richtext.Bullets) })
-			fmtBtn("“", tr("Quote"), doc.ToggleQuote)
-			fmtBtn("</>", tr("Inline code"), doc.ToggleCode)
-			ui.Spacer().Style(s.Grow(1))
-			fmtBtn("↩", tr("Undo"), doc.Undo)
-			fmtBtn("↪", tr("Redo"), doc.Redo)
 		})
-		richtext.Editor(doc, richtext.EditorOptions{
-			Label:       tr("Draft body"),
-			Placeholder: tr("Write in Markdown or rich text… (# heading, **bold**, - list)"),
-			FontSize:    14,
-			LineHeight:  1.6,
-			OnChange: a.action(func() {
-				r.Draft = doc.Text().Markdown()
-				a.queueDraft(r.ID, false)
-			}),
-		}).Style(s.Height(260), s.Padding(10, 12))
+	}
+
+	if issues := curation.CheckDraftQuality(r.Title, r.Draft, r.Platform, r.Format); len(issues) > 0 {
+		ui.Row().Style(s.Wrap(true), s.Gap(6), s.Padding(6, 10), s.Radius(8), s.Background(warm()), s.Align(s.Center)).Children(func() {
+			ui.Text("⚠ "+strings.Join(issues, " · ")).Style(s.FontSize(11.5), s.TextColor(orange()), s.Grow(1), s.MinWidth(0))
+		})
+	}
+
+	cards := d.cardsFor(r)
+	ui.Row().Style(s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
+		if r.TemplateName != "" {
+			softChip(tr("Template: %s", r.TemplateName))
+		}
+		pill(tr("Full text"), !d.cardMode).OnClick(a.action(func() { d.cardMode = false }))
+		pill(tr("Cards (%d)", len(cards)), d.cardMode).OnClick(a.action(func() {
+			if d.cards != nil {
+				delete(d.cards, r.ID)
+			}
+			d.cardMode = true
+		}))
+		ui.Spacer().Style(s.Grow(1))
+		quietButton(tr("Card studio / PNG")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11.5)).Tooltip(tr("Open the local card studio in your browser to customize theme and export Retina PNG slides.")).OnClick(a.action(func() {
+			if st.pending || st.saving {
+				a.notifyErr(tr("Wait for drafts to save."))
+				return
+			}
+			url := fmt.Sprintf("%s/api/workspaces/%d/drafts/%d/cards", a.client.base, d.active.ID, r.ID)
+			if err := openExternal(url); err != nil {
+				a.notifyErr(err.Error())
+			}
+		}))
 	})
+
+	if d.cardMode {
+		plat := orDefault(r.Platform, "X")
+		isThread := plat == "X" && r.Format == "article"
+		syncCards := func(next []curation.DraftCard) {
+			d.cards[r.ID] = next
+			r.Draft = curation.JoinDraftCards(next, plat, r.Format)
+			if d.docs != nil {
+				delete(d.docs, r.ID)
+			}
+			a.queueDraft(r.ID, false)
+		}
+		ui.Column().Style(s.Gap(8)).Children(func() {
+			for idx := range cards {
+				i := idx
+				card := &cards[i]
+				nChars := len([]rune(strings.TrimSpace(card.Body)))
+				cardOver := isThread && nChars > 130
+				label := fmt.Sprintf("P%d", i+1)
+				if isThread {
+					label = fmt.Sprintf("%d/%d", i+1, len(cards))
+				}
+				ui.Column().Style(s.Padding(10, 12), s.Radius(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface), s.Gap(6)).Children(func() {
+					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(func() {
+						softChip(label)
+						cntColor := textSoft()
+						if cardOver {
+							cntColor = s.Palette.Danger
+						}
+						ui.Text(fmt.Sprintf("%d 字", nChars)).Style(s.FontSize(11.5), s.TextColor(cntColor))
+						ui.Spacer().Style(s.Grow(1))
+						quietButton("↑").Disabled(i == 0).Style(s.FontSize(11), s.Padding(2, 6)).OnClick(a.action(func() {
+							next := append([]curation.DraftCard(nil), cards...)
+							next[i-1], next[i] = next[i], next[i-1]
+							syncCards(next)
+						}))
+						quietButton("↓").Disabled(i == len(cards)-1).Style(s.FontSize(11), s.Padding(2, 6)).OnClick(a.action(func() {
+							next := append([]curation.DraftCard(nil), cards...)
+							next[i+1], next[i] = next[i], next[i+1]
+							syncCards(next)
+						}))
+						quietButtonDisabled(tr("Rewrite card"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11), s.Padding(2, 7)).OnClick(a.action(func() {
+							a.rewriteDeskCard(r.ID, i, st.rewrite)
+						}))
+						quietButton("×").Disabled(len(cards) <= 1).Style(s.FontSize(11), s.Padding(2, 6)).OnClick(a.action(func() {
+							next := append([]curation.DraftCard(nil), cards[:i]...)
+							next = append(next, cards[i+1:]...)
+							syncCards(next)
+						}))
+					})
+					if !isThread {
+						textInput(&card.Heading).Placeholder(tr("Card heading (optional)")).OnChange(a.action(func() {
+							syncCards(cards)
+						}))
+					}
+					textArea(&card.Body).Placeholder(tr("Card body…")).Style(s.Height(92)).OnChange(a.action(func() {
+						syncCards(cards)
+					}))
+				})
+			}
+			quietButton(tr("+ Add card")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(12)).OnClick(a.action(func() {
+				next := append([]curation.DraftCard(nil), cards...)
+				next = append(next, curation.DraftCard{})
+				syncCards(next)
+			}))
+		})
+	} else {
+		// Rich-text Markdown editor with compact formatting toolbar
+		ui.Column().Style(s.Radius(10), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Background(s.Palette.Surface), s.Overflow(s.Clip)).Children(func() {
+			ui.Row().Style(s.Padding(5, 8), s.Gap(2), s.Align(s.Center), s.Background(bgSubtle()), s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border), s.Wrap(true)).Children(func() {
+				fmtBtn := func(label, tip string, fn func()) {
+					ui.ButtonBase().Label(tip).Tooltip(tip).Style(s.Padding(3, 7), s.Radius(6), s.FontSize(12), s.FontWeight(600), s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.SurfaceHover))).Children(func() {
+						ui.Text(label)
+					}).OnClick(a.action(func() {
+						fn()
+						r.Draft = doc.Text().Markdown()
+						a.queueDraft(r.ID, false)
+					}))
+				}
+				fmtBtn("H2", tr("Heading"), func() { doc.SetHeading(2) })
+				fmtBtn("B", tr("Bold"), doc.ToggleBold)
+				fmtBtn("I", tr("Italic"), doc.ToggleItalic)
+				fmtBtn("•", tr("Bullet list"), func() { doc.ToggleList(richtext.Bullets) })
+				fmtBtn("“", tr("Quote"), doc.ToggleQuote)
+				fmtBtn("</>", tr("Inline code"), doc.ToggleCode)
+				ui.Spacer().Style(s.Grow(1))
+				fmtBtn("↩", tr("Undo"), doc.Undo)
+				fmtBtn("↪", tr("Redo"), doc.Redo)
+			})
+			richtext.Editor(doc, richtext.EditorOptions{
+				Label:       tr("Draft body"),
+				Placeholder: tr("Write in Markdown or rich text… (# heading, **bold**, - list)"),
+				FontSize:    14,
+				LineHeight:  1.6,
+				OnChange: a.action(func() {
+					r.Draft = doc.Text().Markdown()
+					a.queueDraft(r.ID, false)
+				}),
+			}).Style(s.Height(400), s.Padding(10, 12))
+		})
+	}
+	if r.PublishedAt == nil && !a.desk.active.Archived {
+		ui.Column().Style(s.Padding(10, 12), s.Radius(10), s.Background(bgSubtle()), s.Gap(8)).Children(func() {
+			ui.Row().Style(s.Wrap(true), s.Gap(5), s.Align(s.Center)).Children(func() {
+				metaLabel(tr("AI rewrite"))
+				rwBtn := func(label, instr, plat, fmtName string) {
+					quietButtonDisabled(label, d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11.5), s.Padding(3, 8)).OnClick(a.action(func() {
+						a.rewriteDeskDraft(r.ID, instr, plat, fmtName)
+					}))
+				}
+				rwBtn(tr("More natural"), "humanize", "", "")
+				rwBtn(tr("New hook"), "hook", "", "")
+				rwBtn(tr("Shorter"), "shorter", "", "")
+				rwBtn("→ X", "to_x", "X", "post")
+				rwBtn(tr("→ X thread"), "to_x_thread", "X", "article")
+				rwBtn("→ 小红书", "to_xhs", "小红书", "post")
+				rwBtn("→ 公众号", "to_wechat", "公众号", "article")
+			})
+			deskRow(func() {
+				textInput(&st.rewrite).Placeholder(tr("Tell AI how to revise (e.g. expand point 3, sound more casual)")).Style(s.Grow(1), s.MinWidth(0))
+				quietButtonDisabled(tr("Rewrite"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(12)).OnClick(a.action(func() {
+					a.rewriteDeskDraft(r.ID, st.rewrite, "", "")
+				}))
+			})
+		})
+	}
 	deskRow(func() {
 		quietButton(tr("Copy text")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() { a.copyText(r.Draft) }))
 		quietButton(tr("Export Markdown")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() {

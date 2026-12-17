@@ -42,6 +42,31 @@ func (p *adapterBridgeProvider) Fetch(ctx context.Context, req ingestion.FetchRe
 	_ = items
 	_ = err
 
+	if streaming, ok := p.adapter.(streamingAdapter); ok {
+		if sink := runItemSinkFromContext(ctx); sink != nil {
+			added, note, fetchErr := streaming.FetchStreaming(ctx, req.Source, sink)
+			if fetchErr != nil {
+				return nil, fetchErr
+			}
+			return &ingestion.FetchResult{
+				HandledPersistence: true,
+				AddedCount:         added,
+				SummaryNote:        note,
+			}, nil
+		}
+	}
+	if noted, ok := p.adapter.(reportingAdapterWithNote); ok {
+		fetched, reps, note, fetchErr := noted.FetchWithReportsAndNote(ctx, req.Source)
+		if fetchErr != nil {
+			return nil, fetchErr
+		}
+		reports = reps
+		return &ingestion.FetchResult{
+			Items:       fetched,
+			Reports:     toIngestionReports(reports),
+			SummaryNote: note,
+		}, nil
+	}
 	if reporting, ok := p.adapter.(reportingAdapter); ok {
 		fetched, reps, fetchErr := reporting.FetchWithReports(ctx, req.Source)
 		if fetchErr != nil {

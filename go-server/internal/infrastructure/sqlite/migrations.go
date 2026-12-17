@@ -657,6 +657,31 @@ PRAGMA user_version=18;`); err != nil {
 		if err = tx.Commit(); err != nil {
 			return err
 		}
+		version = 20
+	}
+	if version < 21 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err = tx.Exec(`
+CREATE TABLE IF NOT EXISTS workspace_templates (
+	id TEXT PRIMARY KEY,
+	workspace_id INTEGER NOT NULL DEFAULT 0,
+	name TEXT NOT NULL,
+	platform TEXT NOT NULL,
+	format TEXT NOT NULL,
+	payload TEXT NOT NULL,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS workspace_templates_ws ON workspace_templates(workspace_id, created_at DESC);
+PRAGMA user_version = 21;`); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

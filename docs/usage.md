@@ -110,7 +110,32 @@ curl -H "X-API-Key: your_api_key" http://localhost:5040/api/health
 
 ## MCP 工具使用
 
-后端在 HTTP 端口上同时提供 MCP (Model Context Protocol) 服务，Agent 可以直接连接。
+后端在 HTTP 端口上提供 MCP (Model Context Protocol) 服务，Agent 可以直接连接，不需要安装 CLI。
+
+### 开关与传输方式
+
+- **桌面 App**：默认同时启动 HTTP API 与 MCP，可在「设置 → 安全 → API 与安全」分别开关，
+  保存后立即生效。
+- **headless 服务**：用 `--api=false` / `--mcp=false`（或环境变量 `GRABBY_SERVE_API` /
+  `GRABBY_SERVE_MCP`，默认均为 `true`）选择只开其中一个：
+  ```bash
+  ./grabby-server --api=false --mcp=true   # 只提供 MCP
+  ./grabby-server --api=true --mcp=false   # 只提供 HTTP API
+  ```
+- **仅支持 stdio 的客户端**：使用桥接命令把 stdio JSON-RPC 转发到正在运行的 Grabby：
+  ```json
+  {
+    "mcpServers": {
+      "grabby": {
+        "command": "/Applications/Grabby.app/Contents/MacOS/Grabby",
+        "args": ["--mcp-stdio"]
+      }
+    }
+  }
+  ```
+  headless 版本把命令换成 `grabby-server --mcp-stdio`。桥接进程默认自动探测本机 5040–5071 端口，
+  也可以用 `--mcp-url http://127.0.0.1:5040/mcp` 或 `GRABBY_MCP_URL` 指定地址；
+  使用前请保持 Grabby APP 或服务处于运行状态。
 
 ### 端点
 
@@ -161,7 +186,7 @@ claude mcp add --transport http grabby http://localhost:5040/mcp \
 
 ### 使用示例（Claude Desktop 配置）
 
-编辑 `~/Library/Application Support/Claude/claude_desktop_config.json`（macOS）：
+若客户端只支持 stdio，推荐使用上面的 `--mcp-stdio` 桥接配置。支持远程 HTTP MCP 的客户端可以直接配置：
 
 ```json
 {

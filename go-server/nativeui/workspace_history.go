@@ -61,38 +61,48 @@ func (a *App) workspaceAlertsBanner() {
 		return
 	}
 
-	// 1. Daily auto-refresh disabled hint with 1-click enable
-	if d.active.DailyAt == "" {
-		ui.Row().Style(s.Padding(7, 10), s.Radius(8), s.Background(bgSubtle()), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-			ui.Text(tr("Daily board is off: daily snapshots will not be saved automatically.")).Style(s.FontSize(12), s.TextColor(textSoft()), s.Grow(1), s.MinWidth(0))
-			quietButton(tr("Enable daily 08:30 board")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11.5)).Tooltip(tr("Automatically catch up due sources and freeze a daily snapshot at 08:30 every day.")).OnClick(a.action(func() {
+	hasFailed := d.freshness != nil && len(d.freshness.FailedSources) > 0
+	noEnabled := d.freshness != nil && d.freshness.EnabledSources == 0 && len(d.sources) > 0
+	dailyOff := d.active.DailyAt == ""
+	if !hasFailed && !noEnabled && !dailyOff {
+		return
+	}
+	// Keep alerts on a single compact strip so Today's Picks stays above the fold.
+	bg := bgSubtle()
+	fg := textSoft()
+	if hasFailed || noEnabled {
+		bg = warm()
+		fg = orange()
+	}
+	ui.Row().Style(s.Padding(6, 10), s.Radius(8), s.Background(bg), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+		var msgs []string
+		if noEnabled {
+			msgs = append(msgs, tr("No enabled sources — updates paused"))
+		} else if hasFailed {
+			names := strings.Join(d.freshness.FailedSources[:min(2, len(d.freshness.FailedSources))], ", ")
+			if len(d.freshness.FailedSources) > 2 {
+				names += tr(" +%d more", len(d.freshness.FailedSources)-2)
+			}
+			msgs = append(msgs, tr("Failed: %s", names))
+		}
+		if dailyOff {
+			msgs = append(msgs, tr("Daily board off"))
+		}
+		ui.Text(strings.Join(msgs, " · ")).Style(s.FontSize(11.5), s.TextColor(fg), s.FontWeight(550), s.Grow(1), s.MinWidth(0), s.MaxLines(1))
+		if dailyOff {
+			quietButton(tr("Enable 08:30")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11), s.Padding(2, 7)).OnClick(a.action(func() {
 				w := d.active
 				w.DailyAt = "08:30"
 				a.saveDesk(w)
 			}))
-		})
-	}
-
-	// 2. Partial source failure banner directly on Discover
-	if d.freshness != nil && len(d.freshness.FailedSources) > 0 {
-		names := strings.Join(d.freshness.FailedSources[:min(3, len(d.freshness.FailedSources))], ", ")
-		if len(d.freshness.FailedSources) > 3 {
-			names += tr(" +%d more", len(d.freshness.FailedSources)-3)
 		}
-		ui.Row().Style(s.Padding(7, 10), s.Radius(8), s.Background(warm()), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
-			ui.Text(tr("Some sources failed to fetch: %s (check network or browser login)", names)).Style(s.FontSize(12), s.TextColor(orange()), s.FontWeight(600), s.Grow(1), s.MinWidth(0))
-			quietButton(tr("Retry failed")).Disabled(d.taskBusy()).Style(s.FontSize(11.5)).Tooltip(tr("Re-fetch only the sources that failed on their last run.")).OnClick(a.action(a.retryFailedSources))
-			quietButton(tr("Sources")).Style(s.FontSize(11.5)).OnClick(a.action(func() { d.navigate("sources") }))
-		})
-	}
-
-	// 3. Zero enabled sources hint
-	if d.freshness != nil && d.freshness.EnabledSources == 0 && len(d.sources) > 0 {
-		ui.Row().Style(s.Padding(7, 10), s.Radius(8), s.Background(warm()), s.Align(s.Center), s.Gap(8)).Children(func() {
-			ui.Text(tr("No enabled sources in this workspace — automatic updates are paused.")).Style(s.FontSize(12), s.TextColor(orange()), s.Grow(1))
-			quietButton(tr("Enable sources")).Style(s.FontSize(11.5)).OnClick(a.action(func() { d.navigate("sources") }))
-		})
-	}
+		if noEnabled {
+			quietButton(tr("Enable sources")).Style(s.FontSize(11), s.Padding(2, 7)).OnClick(a.action(func() { d.navigate("sources") }))
+		} else if hasFailed {
+			quietButton(tr("Retry failed")).Disabled(d.taskBusy()).Style(s.FontSize(11), s.Padding(2, 7)).OnClick(a.action(a.retryFailedSources))
+			quietButton(tr("Sources")).Style(s.FontSize(11), s.Padding(2, 7)).OnClick(a.action(func() { d.navigate("sources") }))
+		}
+	})
 }
 
 func (a *App) dailyDateSwitcher() {

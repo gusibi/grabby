@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.uber.org/zap"
 
@@ -91,10 +92,37 @@ func (o Options) limit(def int) int {
 	return def
 }
 
+// FetchResult is the parsed tweets plus diagnostics describing how the
+// intercepted responses became tweets. The counters are what the fetch log
+// shows when a run adds nothing, so a browser that loaded the timeline but
+// yielded no stored items can still explain where the entries went.
+type FetchResult struct {
+	Tweets []Tweet
+	Stats  FetchStats
+}
+
+// FetchStats captures the parse pipeline counters for one intercept run.
+type FetchStats struct {
+	Captures        int
+	MatchedOps      int
+	TruncatedBodies int
+	ParseErrors     int
+	RawTweets       int
+	SkippedNoID     int
+	DuplicateTweets int
+	Tweets          int
+}
+
 // Search runs an X search and returns matching tweets.
 func Search(ctx context.Context, wm Sender, logger *zap.Logger, query string, opts Options) ([]Tweet, error) {
+	res, err := SearchDetailed(ctx, wm, logger, query, opts)
+	return res.Tweets, err
+}
+
+// SearchDetailed is Search plus response diagnostics.
+func SearchDetailed(ctx context.Context, wm Sender, logger *zap.Logger, query string, opts Options) (FetchResult, error) {
 	if strings.TrimSpace(query) == "" {
-		return nil, fmt.Errorf("query is required")
+		return FetchResult{}, fmt.Errorf("query is required")
 	}
 	pageURL := "https://x.com/search?q=" + url.QueryEscape(query) + "&f=top"
 	return runIntercept(ctx, wm, logger, opts.Browser, pageURL, []string{"SearchTimeline"}, opts.scrollRounds(5), opts.limit(40))
@@ -102,6 +130,12 @@ func Search(ctx context.Context, wm Sender, logger *zap.Logger, query string, op
 
 // Timeline reads the home timeline. kind is "for_you" or "following".
 func Timeline(ctx context.Context, wm Sender, logger *zap.Logger, kind string, opts Options) ([]Tweet, error) {
+	res, err := TimelineDetailed(ctx, wm, logger, kind, opts)
+	return res.Tweets, err
+}
+
+// TimelineDetailed is Timeline plus response diagnostics.
+func TimelineDetailed(ctx context.Context, wm Sender, logger *zap.Logger, kind string, opts Options) (FetchResult, error) {
 	pageURL := "https://x.com/home"
 	ops := []string{"HomeTimeline", "HomeLatestTimeline"}
 	if kind == "following" || kind == "latest" {
@@ -123,16 +157,22 @@ func Timeline(ctx context.Context, wm Sender, logger *zap.Logger, kind string, o
 // result as "verify page/endpoint still accessible", not as "no likes".
 // See docs/browser-executor-plan.md §7.2.
 func Likes(ctx context.Context, wm Sender, logger *zap.Logger, opts Options) ([]Tweet, error) {
+	res, err := LikesDetailed(ctx, wm, logger, opts)
+	return res.Tweets, err
+}
+
+// LikesDetailed is Likes plus response diagnostics.
+func LikesDetailed(ctx context.Context, wm Sender, logger *zap.Logger, opts Options) (FetchResult, error) {
 	const pageURL = "https://x.com/i/history/likes"
 	return runIntercept(ctx, wm, logger, opts.Browser, pageURL, []string{"Likes"}, opts.scrollRounds(8), opts.limit(60))
 }
 
 // runIntercept sends one intercept command, filters captures by operation name,
 // parses tweets, dedupes, and truncates to limit.
-func runIntercept(ctx context.Context, wm Sender, logger *zap.Logger, browser, pageURL string, opNames []string, scrollRounds, limit int) ([]Tweet, error) {
+func runIntercept(ctx context.Context, wm Sender, logger *zap.Logger, browser, pageURL string, opNames []string, scrollRounds, limit int) (FetchResult, error) {
 	connID, err := wm.ResolveBrowserConnID(browser)
 	if err != nil {
-		return nil, fmt.Errorf("browser not available: %w", err)
+		return FetchResult{}, fmt.Errorf("browser not available: %w", err)
 	}
 
 	req := &capture.BrowserRequest{
@@ -157,31 +197,40 @@ func runIntercept(ctx context.Context, wm Sender, logger *zap.Logger, browser, p
 
 	resp, err := wm.SendMessage(ctx, req, connID)
 	if err != nil {
-		return nil, fmt.Errorf("intercept failed: %w", err)
+		return FetchResult{}, fmt.Errorf("intercept failed: %w", err)
 	}
 	if !resp.Success && resp.Error != "" {
-		return nil, fmt.Errorf("intercept error: %s", resp.Error)
+		return FetchResult{}, fmt.Errorf("intercept error: %s", resp.Error)
 	}
 
+	stats := FetchStats{Captures: len(resp.Result.Items)}
 	tweets := make([]Tweet, 0, limit)
 	seen := make(map[string]struct{})
-	matched := 0
-	truncated := 0
 
 	for _, raw := range resp.Result.Items {
 		rec, ok := toRecord(raw)
 		if !ok || !matchesOp(rec.URL, opNames) {
 			continue
 		}
-		matched++
+		stats.MatchedOps++
 		if rec.BodyTruncated {
-			truncated++
+			stats.TruncatedBodies++
 		}
-		for _, t := range extractTweets(rec.Body) {
+		parsed, parseOK := parseTweets(rec.Body)
+		if !parseOK {
+			if !rec.BodyTruncated {
+				stats.ParseErrors++
+			}
+			continue
+		}
+		stats.RawTweets += len(parsed)
+		for _, t := range parsed {
 			if t.ID == "" {
+				stats.SkippedNoID++
 				continue
 			}
 			if _, dup := seen[t.ID]; dup {
+				stats.DuplicateTweets++
 				continue
 			}
 			seen[t.ID] = struct{}{}
@@ -194,33 +243,36 @@ func runIntercept(ctx context.Context, wm Sender, logger *zap.Logger, browser, p
 			break
 		}
 	}
+	stats.Tweets = len(tweets)
 
 	if logger != nil {
 		logger.Info("twitter intercept parsed",
 			zap.String("url", pageURL),
-			zap.Int("captures", len(resp.Result.Items)),
-			zap.Int("matched_ops", matched),
-			zap.Int("truncated_bodies", truncated),
-			zap.Int("tweets", len(tweets)),
+			zap.Int("captures", stats.Captures),
+			zap.Int("matched_ops", stats.MatchedOps),
+			zap.Int("truncated_bodies", stats.TruncatedBodies),
+			zap.Int("parse_errors", stats.ParseErrors),
+			zap.Int("raw_tweets", stats.RawTweets),
+			zap.Int("tweets", stats.Tweets),
 		)
 	}
 
 	if len(tweets) == 0 {
-		if truncated > 0 {
-			return tweets, fmt.Errorf("no tweets captured: %d of %d matched responses were truncated at %d bytes — the capture body budget is too small", truncated, matched, interceptMaxBodyBytes)
+		if stats.TruncatedBodies > 0 {
+			return FetchResult{Tweets: tweets, Stats: stats}, fmt.Errorf("no tweets captured: %d of %d matched responses were truncated at %d bytes — the capture body budget is too small", stats.TruncatedBodies, stats.MatchedOps, interceptMaxBodyBytes)
 		}
 		// Distinguish "captured nothing relevant" (likely not logged in / page
 		// structure changed) from a genuine empty result.
-		return tweets, fmt.Errorf("no tweets captured (matched %d/%d responses) — check login state or that X page structure still matches", matched, len(resp.Result.Items))
+		return FetchResult{Tweets: tweets, Stats: stats}, fmt.Errorf("no tweets captured (matched %d/%d responses) — check login state or that X page structure still matches", stats.MatchedOps, stats.Captures)
 	}
-	if truncated > 0 && logger != nil {
+	if stats.TruncatedBodies > 0 && logger != nil {
 		logger.Warn("twitter intercept dropped truncated responses",
 			zap.String("url", pageURL),
-			zap.Int("truncated_bodies", truncated),
+			zap.Int("truncated_bodies", stats.TruncatedBodies),
 			zap.Int("max_body_bytes", interceptMaxBodyBytes),
 		)
 	}
-	return tweets, nil
+	return FetchResult{Tweets: tweets, Stats: stats}, nil
 }
 
 func toRecord(raw any) (capturedRecord, bool) {
@@ -248,16 +300,24 @@ func matchesOp(u string, opNames []string) bool {
 // objects. A tweet "result" node is a map that has a "legacy" map containing
 // "full_text". This avoids hardcoding the (frequently changing) nesting path.
 func extractTweets(body string) []Tweet {
+	out, _ := parseTweets(body)
+	return out
+}
+
+// parseTweets returns the tweets in a GraphQL body and whether the body was
+// valid JSON. Keeping the validity bit lets the intercept diagnostics tell an
+// empty-but-valid response apart from one that failed to parse.
+func parseTweets(body string) ([]Tweet, bool) {
 	if body == "" {
-		return nil
+		return nil, false
 	}
 	var root any
 	if err := json.Unmarshal([]byte(body), &root); err != nil {
-		return nil
+		return nil, false
 	}
 	var out []Tweet
 	walk(root, &out)
-	return out
+	return out, true
 }
 
 func walk(node any, out *[]Tweet) {
@@ -278,12 +338,23 @@ func walk(node any, out *[]Tweet) {
 }
 
 // tweetFromResult tries to interpret a map as a tweet "result" node.
+//
+// X's GraphQL schema moves fields between releases. The older shape keeps the
+// text and counters under "legacy"; the 2026 shape moves them to "details"
+// (full_text, created_at_ms) and "counts", with URL/media entities exposed as
+// top-level "url_entities" / "media_entities2". Both shapes are accepted so a
+// single field move does not silently collapse the timeline to zero tweets.
 func tweetFromResult(n map[string]any) (Tweet, bool) {
-	legacy, ok := asMap(n["legacy"])
-	if !ok {
+	legacy, hasLegacy := asMap(n["legacy"])
+	details, hasDetails := asMap(n["details"])
+	if !hasLegacy && !hasDetails {
 		return Tweet{}, false
 	}
+
 	text := asString(legacy["full_text"])
+	if text == "" && hasDetails {
+		text = asString(details["full_text"])
+	}
 	if text == "" {
 		return Tweet{}, false
 	}
@@ -304,18 +375,36 @@ func tweetFromResult(n map[string]any) (Tweet, bool) {
 		}
 	}
 
+	createdAt := asString(legacy["created_at"])
+	if createdAt == "" && hasDetails {
+		if ms := asInt64(details["created_at_ms"]); ms > 0 {
+			createdAt = time.UnixMilli(ms).UTC().Format(time.RFC3339)
+		}
+	}
+
+	counts, hasCounts := asMap(n["counts"])
+	countValue := func(key string) any {
+		if hasCounts && counts[key] != nil {
+			return counts[key]
+		}
+		if hasLegacy {
+			return legacy[key]
+		}
+		return nil
+	}
+
 	t := Tweet{
 		Text:          text,
-		CreatedAt:     asString(legacy["created_at"]),
-		FavoriteCount: asInt(legacy["favorite_count"]),
-		RetweetCount:  asInt(legacy["retweet_count"]),
-		ReplyCount:    asInt(legacy["reply_count"]),
-		QuoteCount:    asInt(legacy["quote_count"]),
+		CreatedAt:     createdAt,
+		FavoriteCount: asInt(countValue("favorite_count")),
+		RetweetCount:  asInt(countValue("retweet_count")),
+		ReplyCount:    asInt(countValue("reply_count")),
+		QuoteCount:    asInt(countValue("quote_count")),
 	}
 	t.Counters = map[string]any{}
 	for _, key := range []string{"favorite_count", "retweet_count", "quote_count", "bookmark_count", "reply_count"} {
-		if legacy[key] != nil {
-			t.Counters[key] = strconv.Itoa(asInt(legacy[key]))
+		if v := countValue(key); v != nil {
+			t.Counters[key] = strconv.Itoa(asInt(v))
 		}
 	}
 	if views, ok := asMap(n["views"]); ok {
@@ -325,12 +414,14 @@ func tweetFromResult(n map[string]any) (Tweet, bool) {
 		t.ViewCount = asInt(views["count"])
 	}
 
-	t.ID = asString(n["rest_id"])
-	if t.ID == "" {
+	if hasLegacy {
 		t.ID = asString(legacy["id_str"])
 	}
+	if id := asString(n["rest_id"]); id != "" {
+		t.ID = id
+	}
 
-	// Author: n.core.user_results.result.legacy.{screen_name,name}
+	// Author: n.core.user_results.result.{legacy|core}.{screen_name,name}
 	if core, ok := asMap(n["core"]); ok {
 		if ur, ok := asMap(core["user_results"]); ok {
 			if res, ok := asMap(ur["result"]); ok {
@@ -356,7 +447,13 @@ func tweetFromResult(n map[string]any) (Tweet, bool) {
 	}
 
 	// Expand t.co short links and collect external URLs / X Article links.
-	urlEntities := collectURLEntities(legacy["entities"], noteEntitySet)
+	// Newer payloads expose the complete list at result.url_entities while
+	// legacy.entities only keeps expanded_url.
+	var legacyEntities any
+	if hasLegacy {
+		legacyEntities = legacy["entities"]
+	}
+	urlEntities := collectURLEntities(n["url_entities"], legacyEntities, noteEntitySet)
 	seenLinks := make(map[string]struct{})
 	for _, ue := range urlEntities {
 		if ue.short != "" && ue.expanded != "" {
@@ -397,18 +494,17 @@ func tweetFromResult(n map[string]any) (Tweet, bool) {
 		}
 	}
 
-	// Media URLs from extended_entities.media[].media_url_https
-	if ee, ok := asMap(legacy["extended_entities"]); ok {
-		if media, ok := ee["media"].([]any); ok {
-			for _, m := range media {
-				if mm, ok := asMap(m); ok {
-					if u := asString(mm["media_url_https"]); u != "" {
-						t.Media = append(t.Media, u)
-					}
-				}
-			}
-		}
+	// Media URLs: newer payloads use result.media_entities2[]; older ones use
+	// legacy.extended_entities.media[].
+	seenMedia := make(map[string]struct{}, len(t.Media))
+	for _, u := range t.Media {
+		seenMedia[u] = struct{}{}
 	}
+	var extendedMedia any
+	if hasLegacy {
+		extendedMedia = legacy["extended_entities"]
+	}
+	collectMediaURLs(&t.Media, seenMedia, n["media_entities2"], n["media_entities"], extendedMedia)
 
 	return t, true
 }
@@ -418,18 +514,10 @@ type urlEntity struct {
 	expanded string
 }
 
-func collectURLEntities(entityMaps ...any) []urlEntity {
+func collectURLEntities(sources ...any) []urlEntity {
 	var out []urlEntity
-	for _, em := range entityMaps {
-		m, ok := asMap(em)
-		if !ok {
-			continue
-		}
-		urls, ok := m["urls"].([]any)
-		if !ok {
-			continue
-		}
-		for _, raw := range urls {
+	appendList := func(list []any) {
+		for _, raw := range list {
 			u, ok := asMap(raw)
 			if !ok {
 				continue
@@ -444,7 +532,50 @@ func collectURLEntities(entityMaps ...any) []urlEntity {
 			}
 		}
 	}
+	for _, src := range sources {
+		switch v := src.(type) {
+		case map[string]any:
+			if urls, ok := v["urls"].([]any); ok {
+				appendList(urls)
+			}
+		case []any:
+			appendList(v)
+		}
+	}
 	return out
+}
+
+func collectMediaURLs(out *[]string, seen map[string]struct{}, sources ...any) {
+	appendList := func(list []any) {
+		for _, raw := range list {
+			m, ok := asMap(raw)
+			if !ok {
+				continue
+			}
+			u := strings.TrimSpace(asString(m["media_url_https"]))
+			if u == "" {
+				u = strings.TrimSpace(asString(m["media_url"]))
+			}
+			if u == "" {
+				continue
+			}
+			if _, dup := seen[u]; dup {
+				continue
+			}
+			seen[u] = struct{}{}
+			*out = append(*out, u)
+		}
+	}
+	for _, src := range sources {
+		switch v := src.(type) {
+		case map[string]any:
+			if media, ok := v["media"].([]any); ok {
+				appendList(media)
+			}
+		case []any:
+			appendList(v)
+		}
+	}
 }
 
 func isXArticleURL(raw string) bool {
@@ -494,13 +625,18 @@ func extractArticleResult(n map[string]any) map[string]any {
 }
 
 func extractArticleCoverURL(artRes map[string]any) string {
-	cm, ok := asMap(artRes["cover_media"])
-	if !ok {
-		return ""
-	}
-	if mi, ok := asMap(cm["media_info"]); ok {
-		if u := strings.TrimSpace(asString(mi["original_img_url"])); u != "" {
-			return u
+	for _, key := range []string{"cover_media", "cover_media_results"} {
+		cm, ok := asMap(artRes[key])
+		if !ok {
+			continue
+		}
+		if res, ok := asMap(cm["result"]); ok {
+			cm = res
+		}
+		if mi, ok := asMap(cm["media_info"]); ok {
+			if u := strings.TrimSpace(asString(mi["original_img_url"])); u != "" {
+				return u
+			}
 		}
 	}
 	return ""
@@ -560,16 +696,22 @@ func asString(v any) string {
 }
 
 func asInt(v any) int {
+	return int(asInt64(v))
+}
+
+func asInt64(v any) int64 {
 	switch x := v.(type) {
 	case float64:
-		return int(x)
+		return int64(x)
 	case int:
+		return int64(x)
+	case int64:
 		return x
 	case json.Number:
 		i, _ := x.Int64()
-		return int(i)
+		return i
 	case string:
-		i, _ := strconv.Atoi(strings.TrimSpace(x))
+		i, _ := strconv.ParseInt(strings.TrimSpace(x), 10, 64)
 		return i
 	}
 	return 0

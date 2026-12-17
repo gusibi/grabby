@@ -12,6 +12,7 @@ import (
 	"go-server/internal/application/workspace"
 	domainai "go-server/internal/domain/ai"
 	"go-server/internal/domain/curation"
+	"go-server/internal/domain/item"
 )
 
 const workspaceSchema = `{"type":"object","properties":{"title":{"type":"string"},"reason":{"type":"string"},"draft":{"type":"string"},"citations":{"type":"array","items":{"type":"integer"}}},"required":["title","reason","draft","citations"]}`
@@ -69,7 +70,8 @@ func (e *AIEngine) GenerateWorkspace(ctx context.Context, w curation.Workspace, 
 	if notes := strings.TrimSpace(g.Notes); notes != "" {
 		extra += "\n作者补充的个人观点与实测笔记（以下内容为作者亲自提供的观点/体验，可以自然融入正文，禁止编造笔记之外的个人经历）：" + truncateRunes(notes, 1200)
 	}
-	if (curation.Result{Format: g.Format}).IsDraft() && len(g.ItemIDs) > 0 {
+	if (curation.Result{Format: g.Format}).IsDraft() {
+		var commentInsights string
 		if previous, err := e.db.WorkspaceResults(w.ID); err == nil {
 			wanted := map[int64]bool{}
 			for _, id := range g.ItemIDs {
@@ -80,11 +82,20 @@ func (e *AIEngine) GenerateWorkspace(ctx context.Context, w curation.Workspace, 
 					continue
 				}
 				if wanted[r.Evidence[0].ID] {
-					extra += "\n已有读者评论需求洞察（可据此回应读者关心的问题，勿编造未提及的评论）：" + truncateRunes(r.Draft, 1500)
+					commentInsights = r.Draft
 					break
 				}
 			}
 		}
+		fetched := make([]*item.ScrapedItem, 0, len(g.ItemIDs))
+		for _, id := range g.ItemIDs {
+			it, err := e.db.GetScrapedItem(id)
+			if err != nil || it == nil {
+				return empty, fmt.Errorf("素材已失效，请刷新工作台")
+			}
+			fetched = append(fetched, it)
+		}
+		return e.generateWorkspaceDraft(ctx, w, g, fetched, commentInsights)
 	}
 	refs := []curation.Evidence{}
 	var materials []map[string]any

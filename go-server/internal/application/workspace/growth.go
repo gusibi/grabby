@@ -103,18 +103,24 @@ func applyGrowthWeighted(groups []curation.TopicSample, items []sqlite.ScrapedIt
 					continue
 				}
 				if len(list) >= 5 {
-					series[j].Points = 40 * sort.SearchFloat64s(list, float64(r.Delta)/r.Elapsed) / (len(list) - 1)
+					series[j].Points = 20 * sort.SearchFloat64s(list, float64(r.Delta)/r.Elapsed) / (len(list) - 1)
 				} else {
 					// Sparse cohorts cannot support percentiles. Cap their contribution.
 					base, _ := counter(history[id][0].Metrics, platforms[id])
 					relative := float64(r.Delta) / float64(max(100, base-r.Delta)) / r.Elapsed
-					series[j].Points = min(10, int(40*relative))
+					series[j].Points = min(6, int(20*relative))
 				}
 			}
 			points := recentPoints(series)
 			accel := accelerating(series)
 			if accel {
-				points += 10
+				points += 6
+			}
+			if g.Noise || isNoisePost(byID[id]) {
+				points = 0
+				accel = false
+			} else if scale := heatQualityScale(byID[id].QualityScore); scale < 1 {
+				points = int(math.Round(float64(points) * scale))
 			}
 			if len(g.Growth) == 0 || points > g.Momentum || points == g.Momentum && recentDelta(series) > recentDelta(g.Growth) {
 				g.Momentum = points

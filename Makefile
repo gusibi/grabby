@@ -48,6 +48,7 @@ package: build
 		popup/ \
 		options/ \
 		offscreen/ \
+		logs/ \
 		PRIVACY_POLICY*.md \
 		-x "lib/*.map" \
 		-x "src/*" \
@@ -55,7 +56,6 @@ package: build
 		-x "package.json" \
 		-x "package-lock.json" \
 		-x "build.js" \
-		-x "logs/*" \
 		2>/dev/null || true
 	@echo "==> 打包完成: $(DIST_DIR)/$(PACKAGE_NAME)"
 

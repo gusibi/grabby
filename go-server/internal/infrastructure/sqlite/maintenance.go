@@ -39,6 +39,7 @@ func (d *Database) WipeContent() error {
 		"workspace_results",
 		"ai_usage",
 		"extract_cache",
+		"capture_logs",
 		"tweets",
 		"reddit_posts",
 		"xhs_notes",

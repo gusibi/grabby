@@ -1013,10 +1013,18 @@ AI 读取接口挂载在 `/open/api/ai/` 下；生成、设置和评估类操作
 
 ## MCP 工具
 
-MCP Server 挂载在 HTTP 端口上，提供两种传输：
+MCP Server 与 HTTP API 服务运行在同一个 Go 进程中，但可以独立开关：桌面 App 在「设置 → 安全」里
+切换，headless 服务使用 `--api` / `--mcp` 或 `GRABBY_SERVE_API` / `GRABBY_SERVE_MCP`（默认都开启）。
+关闭 MCP 后 `/mcp*` 返回 `404`；关闭 API 服务后除浏览器扩展握手外的 `/api/*`、`/open/api/*` 返回 `404`，
+`/mcp` 不受影响。
+
+MCP 提供两种 HTTP 传输：
 
 - `http://localhost:5040/mcp` — Streamable HTTP（推荐）
 - `http://localhost:5040/mcp/sse` — SSE（兼容旧客户端，消息通道为 `/mcp/message`）
+
+仅支持 stdio 的客户端可以启动 `Grabby --mcp-stdio`（或 `grabby-server --mcp-stdio`），
+由它把 stdio JSON-RPC 转发到正在运行的 Grabby HTTP MCP。
 
 配置了 `GRABBY_API_TOKEN` / `GRABBY_ADMIN_KEY` 时需要携带 token：
 `Authorization: Bearer <token>`、`X-API-Key` 或 `X-Grabby-Token`。

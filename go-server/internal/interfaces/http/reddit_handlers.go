@@ -2,6 +2,7 @@ package httpiface
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -38,12 +39,17 @@ func (h *redditHandlers) thread(c echo.Context) error {
 	if req.URL == "" {
 		return detailErr(c, http.StatusBadRequest, "url is required")
 	}
+	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
 	thread, err := reddit.FetchThread(ctx, h.deps.WSManager, h.deps.Logger, req.URL, reddit.Options{Browser: req.Browser})
 	if err != nil {
+		recordCaptureError(h.deps, "reddit_thread", req.URL, "", err.Error(), started)
 		return redditErr(c, err)
 	}
+	count := len(thread.Comments) + 1
+	recordCapture(h.deps, "reddit_thread", req.URL, thread.Post.Title, "success",
+		fmt.Sprintf("抓取帖子及 %d 条评论", len(thread.Comments)), "", count, started)
 	return c.JSON(http.StatusOK, dto.RedditThreadAPIResponse{
 		Success:  true,
 		URL:      thread.Post.URL,
@@ -60,13 +66,17 @@ func (h *redditHandlers) subreddit(c echo.Context) error {
 	if req.Subreddit == "" {
 		return detailErr(c, http.StatusBadRequest, "subreddit is required")
 	}
+	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
 	posts, err := reddit.FetchSubredditPages(ctx, h.deps.WSManager, h.deps.Logger, req.Subreddit, reddit.Options{Browser: req.Browser, Limit: req.Limit})
 	if err != nil {
+		recordCaptureError(h.deps, "reddit_subreddit", req.Subreddit, "", err.Error(), started)
 		return redditErr(c, err)
 	}
 	h.archivePosts(posts)
+	recordCapture(h.deps, "reddit_subreddit", req.Subreddit, "", "success",
+		fmt.Sprintf("抓取 %d 条帖子", len(posts)), "", len(posts), started)
 	return c.JSON(http.StatusOK, dto.RedditSubredditAPIResponse{
 		Success: true,
 		Count:   len(posts),
@@ -82,13 +92,17 @@ func (h *redditHandlers) search(c echo.Context) error {
 	if req.Query == "" {
 		return detailErr(c, http.StatusBadRequest, "query is required")
 	}
+	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
 	posts, err := reddit.FetchSearchPages(ctx, h.deps.WSManager, h.deps.Logger, req.Query, req.Subreddit, req.Sort, reddit.Options{Browser: req.Browser, Limit: req.Limit})
 	if err != nil {
+		recordCaptureError(h.deps, "reddit_search", req.Query, "", err.Error(), started)
 		return redditErr(c, err)
 	}
 	h.archivePosts(posts)
+	recordCapture(h.deps, "reddit_search", req.Query, "", "success",
+		fmt.Sprintf("抓取 %d 条帖子", len(posts)), "", len(posts), started)
 	return c.JSON(http.StatusOK, dto.RedditSearchAPIResponse{
 		Success: true,
 		Count:   len(posts),

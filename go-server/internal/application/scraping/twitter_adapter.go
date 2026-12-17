@@ -22,6 +22,7 @@ const (
 	defaultTwitterMaxItems          = 40
 	defaultTwitterMaxArticleFetches = 8
 	defaultTwitterFetchTimeout      = 120 * time.Second
+	defaultTwitterArticleTimeout    = 60 * time.Second
 	minArticleBodyRunes             = 200
 )
 
@@ -42,7 +43,7 @@ type TwitterConfig struct {
 type TwitterAdapter struct {
 	scraper *Scraper
 	// fetchFn allows tests to stub the browser-backed twitter fetch.
-	fetchFn func(ctx context.Context, src source.Source, cfg TwitterConfig) ([]twitter.Tweet, error)
+	fetchFn func(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error)
 	// fetchArticleFn allows tests to stub full-article extraction (for X Articles and external links).
 	fetchArticleFn func(ctx context.Context, targetURL string, preferBrowser bool) (title string, body string, err error)
 }
@@ -62,58 +63,116 @@ func (a *TwitterAdapter) Fetch(ctx context.Context, src source.Source) ([]item.S
 }
 
 func (a *TwitterAdapter) FetchWithReports(ctx context.Context, src source.Source) ([]item.ScrapedItem, []ItemReport, error) {
+	items, reports, _, err := a.FetchWithReportsAndNote(ctx, src)
+	return items, reports, err
+}
+
+// FetchWithReportsAndNote returns the per-item reports plus a one-line
+// diagnostic note about how many intercepted responses were parsed, so the
+// fetch log explains runs that discovered tweets but stored none.
+func (a *TwitterAdapter) FetchWithReportsAndNote(ctx context.Context, src source.Source) ([]item.ScrapedItem, []ItemReport, string, error) {
+	sink := &memoryItemSink{}
+	_, note, err := a.FetchStreaming(ctx, src, sink)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return sink.items, sink.reports, note, nil
+}
+
+type twitterEnrichment struct {
+	itemID        int64
+	logItemID     int64
+	tweet         twitter.Tweet
+	tweetURL      string
+	targetURL     string
+	preferBrowser bool
+	source        string
+	category      string
+	itemCategory  string
+	counters      map[string]any
+	rep           ItemReport
+}
+
+// FetchStreaming writes each tweet as soon as it is understood, then enriches
+// eligible items with X Article / external-link bodies. Enrichment updates the
+// already-stored base item and its fetch-log row in place; a failure or timeout
+// only marks the optional article text as skipped and never rolls back the
+// tweet or blocks later items.
+func (a *TwitterAdapter) FetchStreaming(ctx context.Context, src source.Source, sink itemSink) (int, string, error) {
 	cfg := parseTwitterConfig(src.Config)
 
 	fetchCtx := ctx
 	var cancel context.CancelFunc
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		fetchCtx, cancel = context.WithTimeout(ctx, defaultTwitterFetchTimeout)
-		defer cancel()
+	}
+	fetched, err := a.fetchFn(fetchCtx, src, cfg)
+	if cancel != nil {
+		cancel()
+	}
+	if err != nil {
+		return 0, "", err
 	}
 
-	tweets, err := a.fetchFn(fetchCtx, src, cfg)
-	if err != nil {
-		return nil, nil, err
-	}
+	tweets := fetched.Tweets
+	note := twitterStatsNote(fetched.Stats)
+	sink.SetSummaryHint(note)
+	sink.Progress(fmt.Sprintf("已拉取到 %d 条推文，正在逐条写入并补全内容…", len(tweets)))
 
 	category := strings.TrimSpace(src.DefaultCategory)
 	if category == "" || category == "auto" {
 		category = "tweet"
 	}
 
-	items := make([]item.ScrapedItem, 0, len(tweets))
-	reports := make([]ItemReport, 0, len(tweets))
 	keptForArchive := make([]twitter.Tweet, 0, len(tweets))
 	seen := make(map[string]struct{}, len(tweets))
+	enrichments := make([]*twitterEnrichment, 0)
 	articleFetches := 0
+	added := 0
+	found := 0
 
 	for _, t := range tweets {
+		title := formatTweetTitle(t)
 		tweetURL := normalizeTweetURL(t)
 		if tweetURL == "" {
+			sink.EmitReport(ItemReport{
+				Title:    title,
+				Category: category,
+				Status:   "skipped",
+				Reason:   "缺少推文 ID 或链接，无法入库",
+			})
+			found++
 			continue
 		}
 		if _, dup := seen[tweetURL]; dup {
+			sink.EmitReport(ItemReport{
+				Title:    title,
+				URL:      tweetURL,
+				Category: category,
+				Status:   "skipped",
+				Reason:   "重复推文（本轮抓取中已出现）",
+			})
+			found++
 			continue
 		}
 		seen[tweetURL] = struct{}{}
-
-		title := formatTweetTitle(t)
 
 		counters := t.Counters
 		if counters == nil {
 			counters = map[string]any{"view_count": t.ViewCount, "favorite_count": t.FavoriteCount, "reply_count": t.ReplyCount, "retweet_count": t.RetweetCount, "quote_count": t.QuoteCount}
 		}
+
 		// Skip tweets already stored in the library so periodic timeline polling
 		// does not re-trigger AI analysis on the same tweets.
 		if a.scraper != nil && a.scraper.db != nil {
 			if existing, err := a.scraper.db.GetScrapedItemFullByURL(tweetURL); err == nil && existing != nil {
-				if err := a.scraper.db.PatchItemCounters(existing.ID, counters); err != nil {
-					return nil, nil, err
+				if err := a.scraper.db.PatchItemCounters(existing.ID, counters); err != nil && a.scraper.logger != nil {
+					a.scraper.logger.Warn("failed to patch existing tweet counters", zap.Int64("item_id", existing.ID), zap.Error(err))
 				}
 				if tweetFilterReason(t, cfg) == "" {
 					keptForArchive = append(keptForArchive, t)
 				}
-				reports = append(reports, ItemReport{
+				sink.EmitReport(ItemReport{
 					ItemID:   existing.ID,
 					Title:    firstNonEmpty(existing.Title, title),
 					URL:      tweetURL,
@@ -128,147 +187,220 @@ func (a *TwitterAdapter) FetchWithReports(ctx context.Context, src source.Source
 						Chars:  utf8.RuneCountInString(existing.Content),
 					}},
 				})
+				found++
 				continue
 			}
 		}
 		if reason := tweetFilterReason(t, cfg); reason != "" {
-			reports = append(reports, ItemReport{
+			sink.EmitReport(ItemReport{
 				Title:    title,
 				URL:      tweetURL,
 				Category: category,
 				Status:   "skipped",
 				Reason:   reason,
 			})
+			found++
 			continue
 		}
 
 		keptForArchive = append(keptForArchive, t)
-
-		var fetchedArticleTitle, fetchedArticleBody, fetchedArticleURL string
-		var articleTextResult *source.FetchTextResult
-
-		// 1) X Article without full body in GraphQL -> open via browser to grab full article.
-		if t.IsArticle {
-			if utf8.RuneCountInString(strings.TrimSpace(t.ArticleText)) >= minArticleBodyRunes {
-				fetchedArticleTitle = t.ArticleTitle
-				fetchedArticleBody = strings.TrimSpace(t.ArticleText)
-				fetchedArticleURL = firstNonEmpty(t.ArticleURL, tweetURL)
-			} else if articleFetches < cfg.MaxArticleFetches {
-				articleFetches++
-				targetURL := firstNonEmpty(t.ArticleURL, tweetURL)
-				artTitle, artBody, artErr := a.fetchArticleFn(fetchCtx, targetURL, true)
-				if artErr == nil && utf8.RuneCountInString(artBody) >= minArticleBodyRunes {
-					fetchedArticleTitle = firstNonEmpty(t.ArticleTitle, artTitle)
-					fetchedArticleBody = artBody
-					fetchedArticleURL = targetURL
-					articleTextResult = &source.FetchTextResult{
-						Kind: "article", Status: "stored", Source: "x_article_browser",
-						URL: targetURL, Chars: utf8.RuneCountInString(artBody),
-					}
-				} else if artErr != nil {
-					articleTextResult = &source.FetchTextResult{
-						Kind: "article", Status: "failed", Source: "x_article_browser",
-						URL: targetURL, Reason: artErr.Error(), Stage: failureStage(artErr),
-					}
-				}
-			}
-		} else if len(t.Links) > 0 && articleFetches < cfg.MaxArticleFetches {
-			// 2) Tweet linking to an external article -> fetch full article (HTTP first, browser fallback).
-			extURL := t.Links[0]
-			articleFetches++
-			artTitle, artBody, artErr := a.fetchArticleFn(fetchCtx, extURL, false)
-			if artErr == nil && utf8.RuneCountInString(artBody) >= minArticleBodyRunes {
-				fetchedArticleTitle = artTitle
-				fetchedArticleBody = artBody
-				fetchedArticleURL = extURL
-				articleTextResult = &source.FetchTextResult{
-					Kind: "article", Status: "stored", Source: "linked_article",
-					URL: extURL, Chars: utf8.RuneCountInString(artBody),
-				}
-			} else if artErr != nil {
-				articleTextResult = &source.FetchTextResult{
-					Kind: "article", Status: "skipped", Source: "linked_article",
-					URL: extURL, Reason: artErr.Error(),
-				}
-			}
-		}
-
-		if t.IsArticle && fetchedArticleTitle != "" && t.ArticleTitle == "" {
-			t.ArticleTitle = fetchedArticleTitle
-			title = formatTweetTitle(t)
-		}
-
-		content := formatTweetMarkdown(t, fetchedArticleTitle, fetchedArticleBody, fetchedArticleURL)
-		summarySrc := strings.TrimSpace(t.Text)
-		if t.IsArticle && fetchedArticleBody != "" {
-			summarySrc = firstNonEmpty(fetchedArticleTitle, t.ArticleTitle) + " — " + fetchedArticleBody
-		}
-		summary := truncateSummary(summarySrc, 240)
-		pub := parseTweetTime(t.CreatedAt)
-		origin := "X (Twitter)"
-		if t.Author != "" {
-			origin = "X · @" + t.Author
-		}
-
-		meta := map[string]any{
-			"content_source": "twitter_timeline",
-			"tweet_id":       t.ID,
-			"author":         t.Author,
-			"author_name":    t.AuthorName,
-		}
-		for key, value := range counters {
-			meta[key] = value
-		}
-		if len(t.Media) > 0 {
-			meta["media"] = t.Media
-		}
-		if t.IsArticle {
-			meta["is_article"] = true
-		}
-		if fetchedArticleURL != "" && fetchedArticleBody != "" {
-			meta["article_fetched"] = true
-			meta["article_url"] = fetchedArticleURL
-		}
 
 		itemCategory := category
 		if t.IsArticle && (strings.TrimSpace(src.DefaultCategory) == "" || src.DefaultCategory == "auto") {
 			itemCategory = "article"
 		}
 
-		items = append(items, item.ScrapedItem{
-			SourceID:     src.ID,
-			OriginSource: origin,
-			Title:        title,
-			URL:          tweetURL,
-			Summary:      summary,
-			Content:      content,
-			Category:     itemCategory,
-			Tags:         t.Author,
-			PublishedAt:  pub,
-			Metadata:     marshalMetadata(meta),
-		})
+		// X Article bodies already present in the GraphQL response need no
+		// browser round-trip.
+		inlineTitle, inlineBody, inlineURL := "", "", ""
+		if t.IsArticle && utf8.RuneCountInString(strings.TrimSpace(t.ArticleText)) >= minArticleBodyRunes {
+			inlineTitle = t.ArticleTitle
+			inlineBody = strings.TrimSpace(t.ArticleText)
+			inlineURL = firstNonEmpty(t.ArticleURL, tweetURL)
+		}
+
+		baseItem, itemTitle := buildTwitterScrapedItem(src, t, tweetURL, itemCategory, counters, inlineTitle, inlineBody, inlineURL)
 		texts := []source.FetchTextResult{{
 			Kind:   "content",
 			Status: "stored",
 			Source: "twitter_timeline",
 			URL:    tweetURL,
-			Chars:  utf8.RuneCountInString(content),
+			Chars:  utf8.RuneCountInString(baseItem.Content),
 		}}
-		if articleTextResult != nil {
-			texts = append(texts, *articleTextResult)
+
+		var job *twitterEnrichment
+		if t.IsArticle {
+			if inlineBody == "" && articleFetches < cfg.MaxArticleFetches {
+				articleFetches++
+				targetURL := firstNonEmpty(t.ArticleURL, tweetURL)
+				job = &twitterEnrichment{
+					tweet: t, tweetURL: tweetURL, targetURL: targetURL, preferBrowser: true,
+					source: "x_article_browser", category: category, itemCategory: itemCategory, counters: counters,
+				}
+				texts = append(texts, source.FetchTextResult{
+					Kind: "article", Status: "pending", Source: "x_article_browser",
+					URL: targetURL, Reason: "正在获取扩展内容",
+				})
+			}
+		} else if len(t.Links) > 0 && articleFetches < cfg.MaxArticleFetches {
+			articleFetches++
+			extURL := t.Links[0]
+			job = &twitterEnrichment{
+				tweet: t, tweetURL: tweetURL, targetURL: extURL, preferBrowser: false,
+				source: "linked_article", category: category, itemCategory: itemCategory, counters: counters,
+			}
+			texts = append(texts, source.FetchTextResult{
+				Kind: "article", Status: "pending", Source: "linked_article",
+				URL: extURL, Reason: "正在获取扩展内容",
+			})
 		}
-		reports = append(reports, ItemReport{
-			Title:    title,
+
+		rep := ItemReport{
+			Title:    itemTitle,
 			URL:      tweetURL,
 			Category: itemCategory,
 			Status:   "stored",
 			Texts:    texts,
-		})
+		}
+		itemID, logID, wasAdded := sink.Emit(baseItem, rep)
+		if wasAdded {
+			added++
+		}
+		found++
+		if job != nil && itemID > 0 {
+			job.itemID = itemID
+			job.logItemID = logID
+			job.rep = rep
+			enrichments = append(enrichments, job)
+		}
 	}
 
 	a.archiveTweets(keptForArchive, twitterArchiveSource(src.URL))
 
-	return items, reports, nil
+	total := len(enrichments)
+	for i, job := range enrichments {
+		remaining := total - i - 1
+		sink.Progress(fmt.Sprintf("已获取 %d 条推文，正在补全扩展内容（%d/%d，剩余 %d 篇）…", found, i+1, total, remaining))
+
+		artCtx, artCancel := context.WithTimeout(ctx, defaultTwitterArticleTimeout)
+		artTitle, artBody, artErr := a.fetchArticleFn(artCtx, job.targetURL, job.preferBrowser)
+		artCancel()
+
+		rep := job.rep
+		if artErr == nil && utf8.RuneCountInString(strings.TrimSpace(artBody)) >= minArticleBodyRunes {
+			enriched, enrichedTitle := buildTwitterScrapedItem(src, job.tweet, job.tweetURL, job.itemCategory, job.counters, artTitle, artBody, job.targetURL)
+			rep.Title = enrichedTitle
+			rep.Texts = replaceEnrichmentTexts(rep.Texts, "stored", job.source, job.targetURL, "",
+				utf8.RuneCountInString(strings.TrimSpace(artBody)), utf8.RuneCountInString(enriched.Content))
+			sink.Update(job.itemID, job.logItemID, &enriched, rep)
+		} else {
+			reason := "扩展内容正文不足 200 字，已保留基础推文"
+			if artErr != nil {
+				reason = "扩展内容获取失败，已保留基础推文：" + artErr.Error()
+			}
+			rep.Texts = replaceEnrichmentTexts(rep.Texts, "skipped", job.source, job.targetURL, reason, 0, 0)
+			sink.Update(job.itemID, job.logItemID, nil, rep)
+		}
+	}
+	if total > 0 {
+		sink.Progress(fmt.Sprintf("已获取 %d 条推文，扩展内容处理完成", found))
+	}
+	return added, note, nil
+}
+
+func replaceEnrichmentTexts(texts []source.FetchTextResult, status, sourceName, targetURL, reason string, articleChars, contentChars int) []source.FetchTextResult {
+	out := append([]source.FetchTextResult(nil), texts...)
+	for i := range out {
+		if out[i].Kind == "article" {
+			out[i].Status = status
+			out[i].Source = sourceName
+			out[i].URL = targetURL
+			out[i].Chars = articleChars
+			out[i].Reason = reason
+			out[i].Stage = ""
+		}
+		if contentChars > 0 && out[i].Kind == "content" {
+			out[i].Chars = contentChars
+		}
+	}
+	return out
+}
+
+func buildTwitterScrapedItem(src source.Source, t twitter.Tweet, tweetURL, itemCategory string, counters map[string]any, articleTitle, articleBody, articleURL string) (item.ScrapedItem, string) {
+	if t.IsArticle && articleTitle != "" && t.ArticleTitle == "" {
+		t.ArticleTitle = articleTitle
+	}
+	title := formatTweetTitle(t)
+	content := formatTweetMarkdown(t, articleTitle, articleBody, articleURL)
+	summarySrc := strings.TrimSpace(t.Text)
+	if t.IsArticle && articleBody != "" {
+		summarySrc = firstNonEmpty(articleTitle, t.ArticleTitle) + " — " + articleBody
+	}
+	summary := truncateSummary(summarySrc, 240)
+	pub := parseTweetTime(t.CreatedAt)
+	origin := "X (Twitter)"
+	if t.Author != "" {
+		origin = "X · @" + t.Author
+	}
+
+	meta := map[string]any{
+		"content_source": "twitter_timeline",
+		"tweet_id":       t.ID,
+		"author":         t.Author,
+		"author_name":    t.AuthorName,
+	}
+	for key, value := range counters {
+		meta[key] = value
+	}
+	if len(t.Media) > 0 {
+		meta["media"] = t.Media
+	}
+	if t.IsArticle {
+		meta["is_article"] = true
+	}
+	if articleURL != "" && articleBody != "" {
+		meta["article_fetched"] = true
+		meta["article_url"] = articleURL
+	}
+
+	return item.ScrapedItem{
+		SourceID:     src.ID,
+		OriginSource: origin,
+		Title:        title,
+		URL:          tweetURL,
+		Summary:      summary,
+		Content:      content,
+		Category:     itemCategory,
+		Tags:         t.Author,
+		PublishedAt:  pub,
+		Metadata:     marshalMetadata(meta),
+	}, title
+}
+
+// twitterStatsNote summarizes the X intercept pipeline for the fetch log. It
+// stays empty for stubbed/non-browser fetches that have no stats.
+func twitterStatsNote(s twitter.FetchStats) string {
+	if s.Captures == 0 && s.MatchedOps == 0 && s.RawTweets == 0 && s.Tweets == 0 {
+		return ""
+	}
+	parts := []string{
+		fmt.Sprintf("拦截响应 %d 个", s.Captures),
+		fmt.Sprintf("匹配 %d 个", s.MatchedOps),
+	}
+	if s.ParseErrors > 0 {
+		parts = append(parts, fmt.Sprintf("解析失败 %d 个", s.ParseErrors))
+	}
+	if s.TruncatedBodies > 0 {
+		parts = append(parts, fmt.Sprintf("响应截断 %d 个", s.TruncatedBodies))
+	}
+	parts = append(parts, fmt.Sprintf("解析推文 %d 条", s.RawTweets))
+	if s.SkippedNoID > 0 {
+		parts = append(parts, fmt.Sprintf("缺少 ID %d 条", s.SkippedNoID))
+	}
+	if s.DuplicateTweets > 0 {
+		parts = append(parts, fmt.Sprintf("响应内重复 %d 条", s.DuplicateTweets))
+	}
+	return "X 抓取诊断：" + strings.Join(parts, "，")
 }
 
 func tweetFilterReason(t twitter.Tweet, cfg TwitterConfig) string {
@@ -298,10 +430,12 @@ func (a *TwitterAdapter) fetchArticleContent(ctx context.Context, targetURL stri
 		return strings.TrimSpace(title), strings.TrimSpace(body), nil
 	}
 
-	// External link: try fast HTTP extraction first, then fall back to browser.
-	artCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	res, err := ExtractWebArticleDetails(artCtx, targetURL)
+	// External link: try fast HTTP extraction first, then fall back to browser
+	// with its own timeout so an HTTP timeout does not consume the browser's
+	// extraction budget.
+	httpCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	res, err := ExtractWebArticleDetails(httpCtx, targetURL)
+	cancel()
 	if err == nil && !res.IsPDF {
 		_, body := render.ExtractFrontMatter(res.Markdown)
 		if utf8.RuneCountInString(strings.TrimSpace(body)) >= minArticleBodyRunes {
@@ -309,7 +443,7 @@ func (a *TwitterAdapter) fetchArticleContent(ctx context.Context, targetURL stri
 		}
 	}
 	if a.scraper != nil && a.scraper.wsManager != nil {
-		md, title, berr := a.scraper.extractPageViaBrowser(artCtx, targetURL)
+		md, title, berr := a.scraper.extractPageViaBrowser(ctx, targetURL)
 		if berr == nil {
 			_, body := render.ExtractFrontMatter(md)
 			if utf8.RuneCountInString(strings.TrimSpace(body)) >= minArticleBodyRunes {
@@ -326,9 +460,9 @@ func (a *TwitterAdapter) fetchArticleContent(ctx context.Context, targetURL stri
 	return "", "", fmt.Errorf("外链正文不足 %d 字", minArticleBodyRunes)
 }
 
-func (a *TwitterAdapter) fetchFromBrowser(ctx context.Context, src source.Source, cfg TwitterConfig) ([]twitter.Tweet, error) {
+func (a *TwitterAdapter) fetchFromBrowser(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error) {
 	if a.scraper == nil || a.scraper.wsManager == nil {
-		return nil, fmt.Errorf("未连接浏览器扩展，无法抓取推特时间线")
+		return twitter.FetchResult{}, fmt.Errorf("未连接浏览器扩展，无法抓取推特时间线")
 	}
 
 	opts := twitter.Options{
@@ -340,11 +474,11 @@ func (a *TwitterAdapter) fetchFromBrowser(ctx context.Context, src source.Source
 	mode, query, kind := resolveTwitterSourceTarget(src.URL, cfg.Kind)
 	switch mode {
 	case "search":
-		return twitter.Search(ctx, a.scraper.wsManager, a.scraper.logger, query, opts)
+		return twitter.SearchDetailed(ctx, a.scraper.wsManager, a.scraper.logger, query, opts)
 	case "likes":
-		return twitter.Likes(ctx, a.scraper.wsManager, a.scraper.logger, opts)
+		return twitter.LikesDetailed(ctx, a.scraper.wsManager, a.scraper.logger, opts)
 	default:
-		return twitter.Timeline(ctx, a.scraper.wsManager, a.scraper.logger, kind, opts)
+		return twitter.TimelineDetailed(ctx, a.scraper.wsManager, a.scraper.logger, kind, opts)
 	}
 }
 

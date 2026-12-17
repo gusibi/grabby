@@ -20,6 +20,7 @@ type Workspace struct {
 type Evidence struct {
 	ID                 int64
 	Title, URL, Source string
+	Media              []string `json:",omitempty"`
 }
 
 // TopicKey is the AI-assigned identity of one item's topic.
@@ -53,6 +54,21 @@ type DraftEdit struct {
 	Feedback           *Metrics
 	ID, Revision       int64
 	Title, Draft, Link string
+	Platform, Format   string   `json:",omitempty"`
+	TitleOptions       []string `json:",omitempty"`
+	Checks             []string `json:",omitempty"`
+}
+
+type RewriteRequest struct {
+	ID          int64
+	Revision    int64
+	Title       string
+	Draft       string
+	Platform    string `json:",omitempty"`
+	Format      string `json:",omitempty"`
+	Instruction string
+	CardIndex   *int        `json:",omitempty"`
+	Cards       []DraftCard `json:",omitempty"`
 }
 
 func (r Result) IsDraft() bool {
@@ -66,8 +82,11 @@ type Result struct {
 	ID, Revision                              int64
 	TopicID                                   string `json:",omitempty"`
 	Platform, Link                            string
+	TemplateID, TemplateName                  string `json:",omitempty"`
 	PublishedAt                               *time.Time
 	Pitches                                   []Pitch
+	TitleOptions                              []string `json:",omitempty"`
+	Checks                                    []string `json:",omitempty"`
 	Title, Reason, Draft, Format, Model, Goal string
 	Question, Feed                            string
 	Evidence                                  []Evidence
@@ -80,6 +99,8 @@ type Generation struct {
 	Format             string
 	Question, Comments string
 	Angle, Platform    string
+	Tone               string `json:",omitempty"`
+	TemplateID         string `json:",omitempty"`
 	Notes              string `json:",omitempty"`
 }
 
@@ -106,6 +127,9 @@ type TopicSample struct {
 	IDs                           []int64
 	Sources                       int
 	Rank, Score, Quality, Recency int
+	RawQuality                    int    `json:",omitempty"`
+	PrimaryPlatform               string `json:",omitempty"`
+	Noise                         bool   `json:",omitempty"`
 	Latest                        time.Time
 	Title                         string
 }

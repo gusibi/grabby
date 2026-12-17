@@ -12,13 +12,15 @@ import (
 	"go-server/internal/domain/item"
 	"go-server/internal/domain/source"
 	"go-server/internal/ingestion"
+
+	"go.uber.org/zap"
 )
 
 const (
 	defaultXHSLimit             = 20
 	defaultXHSScrollRounds      = 4
 	defaultXHSFetchTimeout      = 300 * time.Second
-	defaultXHSNoteDetailTimeout = 25 * time.Second
+	defaultXHSNoteDetailTimeout = 60 * time.Second
 	defaultXHSDetailPause       = 800 * time.Millisecond
 )
 
@@ -212,8 +214,15 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 				if t := notePublishedAt(n); t != nil {
 					_ = p.scraper.db.PatchItemPublishedAt(existing.ID, *t)
 				}
+				existingDetail := strings.Contains(existing.Metadata, `"detail_fetched":true`)
 				needsTime := n.PublishTime == 0 && !strings.Contains(existing.Metadata, `"publish_time"`)
-				if refreshes < 3 && (n.CommentCount == "" || n.CollectedCount == "" || needsTime) && cfg.shouldFetchFullContent() && p.fetchNoteFn != nil && fetchCtx.Err() == nil {
+				needsCounterRefresh := n.CommentCount == "" || n.CollectedCount == ""
+				// Existing rows stored from a search card only (detail fetch failed or
+				// timed out on an earlier run) must be re-fetched and rewritten so the
+				// full note body, images, comments, and publish time eventually land.
+				needsDetail := !existingDetail || needsTime || needsCounterRefresh
+				detailOK := false
+				if refreshes < 3 && needsDetail && cfg.shouldFetchFullContent() && p.fetchNoteFn != nil && fetchCtx.Err() == nil {
 					if detailFetches > 0 && p.detailPause > 0 {
 						select {
 						case <-time.After(p.detailPause):
@@ -225,12 +234,33 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 					cancel()
 					refreshes++
 					detailFetches++
-					if detailErr == nil && detail != nil {
-						mergeXiaohongshuNote(&n, detail)
-						if t := notePublishedAt(n); t != nil {
-							_ = p.scraper.db.PatchItemPublishedAt(existing.ID, *t)
+					if detailErr != nil {
+						if p.scraper != nil && p.scraper.logger != nil {
+							p.scraper.logger.Warn("xiaohongshu existing note detail fetch failed",
+								zap.String("url", rawURL), zap.Error(detailErr))
 						}
+					} else if detail != nil {
+						mergeXiaohongshuNote(&n, detail)
+						detailOK = true
 					}
+				}
+				if detailOK && !existingDetail {
+					// Repair legacy/partial rows: persist the enriched content & metadata
+					// while preserving user state (read/starred) via UpdateScrapedItemFromScrape.
+					if t := notePublishedAt(n); t != nil {
+						_ = p.scraper.db.PatchItemPublishedAt(existing.ID, *t)
+					}
+					finalTitle := strings.TrimSpace(n.Title)
+					if finalTitle == "" {
+						finalTitle = title
+					}
+					body := buildXiaohongshuMarkdown(n, finalTitle)
+					summary := buildXiaohongshuSummary(n, finalTitle)
+					meta := buildXiaohongshuMetadata(n, true)
+					if err := p.scraper.db.UpdateScrapedItemFromScrape(existing.ID, finalTitle, summary, body, category, meta, notePublishedAt(n)); err != nil {
+						return nil, err
+					}
+					title = finalTitle
 				}
 				if err := p.scraper.db.PatchItemCounters(existing.ID, map[string]any{
 					"view_count":      n.ViewCount,
@@ -268,6 +298,7 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 		// List cards (user_notes / search) do not include full desc, all images,
 		// saves/comments, or publish time. Enrich each new note via FetchNote using
 		// the tokenized URL before storing whenever any of those are missing.
+		detailFetched := false
 		if cfg.shouldFetchFullContent() && p.fetchNoteFn != nil && fetchCtx.Err() == nil &&
 			(strings.TrimSpace(n.Desc) == "" || n.PublishTime == 0 || n.CollectedCount == "" || n.CommentCount == "") {
 			if detailFetches > 0 && p.detailPause > 0 {
@@ -281,8 +312,14 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 				detail, err := p.fetchNoteFn(detailCtx, rawURL, cfg)
 				detailCancel()
 				detailFetches++
-				if err == nil && detail != nil {
+				if err != nil {
+					if p.scraper != nil && p.scraper.logger != nil {
+						p.scraper.logger.Warn("xiaohongshu note detail fetch failed",
+							zap.String("url", rawURL), zap.Error(err))
+					}
+				} else if detail != nil {
 					mergeXiaohongshuNote(&n, detail)
+					detailFetched = true
 					if t := strings.TrimSpace(n.Title); t != "" {
 						title = t
 					}
@@ -306,36 +343,8 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 		}
 
 		body := buildXiaohongshuMarkdown(n, title)
-		summary := strings.TrimSpace(n.Desc)
-		if summary == "" {
-			summary = title
-		}
-		if len([]rune(summary)) > 220 {
-			summary = string([]rune(summary)[:220]) + "..."
-		}
-
-		metaMap := map[string]any{
-			"platform":        "xiaohongshu",
-			"note_id":         n.ID,
-			"author":          n.Author,
-			"author_id":       n.AuthorID,
-			"note_type":       n.Type,
-			"view_count":      n.ViewCount,
-			"liked_count":     n.LikedCount,
-			"collected_count": n.CollectedCount,
-			"comment_count":   n.CommentCount,
-			"share_count":     n.ShareCount,
-		}
-		if len(n.Images) > 0 {
-			metaMap["images"] = n.Images
-		}
-		if len(n.Comments) > 0 {
-			metaMap["comments_captured"] = len(n.Comments)
-		}
-		if n.PublishTime > 0 {
-			metaMap["publish_time"] = n.PublishTime
-		}
-		metaBytes, _ := json.Marshal(metaMap)
+		summary := buildXiaohongshuSummary(n, title)
+		meta := buildXiaohongshuMetadata(n, detailFetched)
 
 		origin := src.Name
 		if strings.TrimSpace(n.Author) != "" {
@@ -356,7 +365,7 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			Category:       category,
 			SourceCategory: src.Category,
 			PublishedAt:    publishedAt,
-			Metadata:       string(metaBytes),
+			Metadata:       meta,
 		})
 		reports = append(reports, ingestion.ItemReport{
 			Title:    title,
@@ -466,6 +475,44 @@ func mergeXiaohongshuNote(dst *xiaohongshu.Note, detail *xiaohongshu.Note) {
 	if len(detail.Comments) > 0 {
 		dst.Comments = detail.Comments
 	}
+}
+
+func buildXiaohongshuSummary(n xiaohongshu.Note, title string) string {
+	summary := strings.TrimSpace(n.Desc)
+	if summary == "" {
+		summary = title
+	}
+	if len([]rune(summary)) > 220 {
+		summary = string([]rune(summary)[:220]) + "..."
+	}
+	return summary
+}
+
+func buildXiaohongshuMetadata(n xiaohongshu.Note, detailFetched bool) string {
+	metaMap := map[string]any{
+		"platform":        "xiaohongshu",
+		"note_id":         n.ID,
+		"author":          n.Author,
+		"author_id":       n.AuthorID,
+		"note_type":       n.Type,
+		"view_count":      n.ViewCount,
+		"liked_count":     n.LikedCount,
+		"collected_count": n.CollectedCount,
+		"comment_count":   n.CommentCount,
+		"share_count":     n.ShareCount,
+		"detail_fetched":  detailFetched,
+	}
+	if len(n.Images) > 0 {
+		metaMap["images"] = n.Images
+	}
+	if len(n.Comments) > 0 {
+		metaMap["comments_captured"] = len(n.Comments)
+	}
+	if n.PublishTime > 0 {
+		metaMap["publish_time"] = n.PublishTime
+	}
+	metaBytes, _ := json.Marshal(metaMap)
+	return string(metaBytes)
 }
 
 func buildXiaohongshuMarkdown(n xiaohongshu.Note, title string) string {

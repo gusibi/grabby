@@ -33,7 +33,7 @@ func TestRates(t *testing.T) {
 		h[i] = []curation.Observation{sample(0, int(100+i)), sample(6, 100)}
 	}
 	applyGrowth(groups, items, h, now)
-	if groups[0].IDs[0] != 5 || groups[0].Momentum != 40 || groups[5].Momentum != 0 {
+	if groups[0].IDs[0] != 5 || groups[0].Momentum != 20 || groups[5].Momentum != 0 {
 		t.Fatal(groups)
 	}
 }

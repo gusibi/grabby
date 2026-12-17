@@ -73,6 +73,9 @@ func (a *App) workspacePage() ui.Element {
 					} else {
 						quietButtonDisabled(tr("Fetch sources"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(collectTip).OnClick(a.action(a.collectDesk))
 					}
+					if d.count > 0 && d.clusteredCount < d.count/2 {
+						quietButtonDisabled(tr("AI cluster (%d/%d)", d.clusteredCount, d.count), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(12)).Tooltip(tr("Merge duplicate and cross-lingual coverage of the same story into one topic.")).OnClick(a.action(a.clusterDesk))
+					}
 					rerankTip := tr("Recalculate local topic clustering, scores, and growth from already-stored items without fetching from the network.")
 					iconTextButton(iconRefresh, tr("Re-rank")).Disabled(d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(rerankTip).OnClick(a.action(func() { a.openDesk(d.active.ID, true) }))
 				}
@@ -568,9 +571,12 @@ func (a *App) deskResult(r curation.Result) {
 		ui.Text(meta).Style(s.FontSize(12), s.TextColor(textSoft()), s.Grow(1), s.MaxLines(1))
 		quietButton(tr("Copy with sources")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(12)).OnClick(a.action(func() {
 			var b strings.Builder
-			fmt.Fprintf(&b, "# %s\n\n%s\n\n%s\n", r.Title, r.Reason, r.Draft)
-			for _, e := range r.Evidence {
-				fmt.Fprintf(&b, "\n- %s %s", e.Title, e.URL)
+			fmt.Fprintf(&b, "%s\n\n%s\n", r.Title, r.Draft)
+			if len(r.Evidence) > 0 {
+				b.WriteString("\n参考来源：")
+				for _, e := range r.Evidence {
+					fmt.Fprintf(&b, "\n- %s %s", e.Title, e.URL)
+				}
 			}
 			a.copyText(b.String())
 		}))
@@ -595,6 +601,16 @@ func (a *App) deskResult(r curation.Result) {
 				}
 			})
 			hint(r.Reason)
+		})
+	}
+	if len(r.Checks) > 0 && r.IsDraft() {
+		ui.Column().Style(s.Padding(10, 12), s.Radius(8), s.Background(warm()), s.Gap(4)).Children(func() {
+			deskRow(func() {
+				accentChip(tr("Checks before posting"))
+			})
+			for _, chk := range r.Checks {
+				ui.Text("• "+chk).Style(s.FontSize(12), s.TextColor(textSoft()), s.LineHeight(1.4))
+			}
 		})
 	}
 	if len(r.Pitches) > 0 {
@@ -623,8 +639,29 @@ func (a *App) deskResult(r curation.Result) {
 	}
 	if len(r.Evidence) > 0 {
 		deskTitle(tr("Source material"))
+		var mediaURLs []string
 		for _, e := range r.Evidence {
 			a.deskReference(Item{ID: e.ID, Title: e.Title, URL: e.URL, OriginSource: e.Source})
+			for _, u := range e.Media {
+				if len(mediaURLs) < 6 {
+					mediaURLs = append(mediaURLs, u)
+				}
+			}
+		}
+		if len(mediaURLs) > 0 && r.IsDraft() {
+			ui.Column().Style(s.Padding(10, 12), s.Radius(8), s.Background(bgSubtle()), s.Gap(6)).Children(func() {
+				metaLabel(tr("Source images (%d) · click to copy URL", len(mediaURLs)))
+				ui.Row().Style(s.Wrap(true), s.Gap(6)).Children(func() {
+					for i, u := range mediaURLs {
+						u := u
+						idx := i + 1
+						quietButton(tr("Image %d", idx)).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11.5)).Tooltip(u).OnClick(a.action(func() {
+							a.copyText(u)
+							a.notify(tr("Image URL copied"))
+						}))
+					}
+				})
+			})
 		}
 	}
 }
