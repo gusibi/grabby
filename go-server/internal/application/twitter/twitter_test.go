@@ -2,6 +2,8 @@ package twitter
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -379,5 +381,125 @@ func TestExtractTweetsNewSchema(t *testing.T) {
 	}
 	if len(second.Media) != 1 || second.Media[0] != "https://pbs.twimg.com/media/cover.jpg" {
 		t.Errorf("article cover = %v", second.Media)
+	}
+}
+
+type scriptedSender struct {
+	reqs []*capture.BrowserRequest
+	fn   func(req *capture.BrowserRequest) (*capture.BrowserResponse, error)
+}
+
+func (s *scriptedSender) ResolveBrowserConnID(string) (string, error) { return "conn-1", nil }
+
+func (s *scriptedSender) SendMessage(_ context.Context, req *capture.BrowserRequest, _ string) (*capture.BrowserResponse, error) {
+	s.reqs = append(s.reqs, req)
+	return s.fn(req)
+}
+
+func makeLikesPayload(ids ...string) string {
+	entries := make([]string, 0, len(ids))
+	for _, id := range ids {
+		entries = append(entries, `{"content":{"itemContent":{"tweet_results":{"result":{"rest_id":"`+id+`","core":{"user_results":{"result":{"core":{"screen_name":"u`+id+`","name":"User `+id+`"}}}},"details":{"full_text":"tweet `+id+`","created_at_ms":1797600000000},"counts":{"favorite_count":1},"legacy":{}}}}}}`)
+	}
+	return `{"data":{"user_result_by_rest_id":{"result":{"favorites_by_time_timeline_v2":{"timeline":{"instructions":[{"entries":[` + strings.Join(entries, ",") + `]}]}}}}}}`
+}
+
+func wrapLikesSSR(payload string) string {
+	encoded, _ := json.Marshal(payload)
+	return `<html><script>($R=>{result:$R[32]={kind:0,value:` + string(encoded) + `}})($R["tsr"]);document.currentScript.remove()</script></html>`
+}
+
+func TestLikesMergesSSRFirstPageAndLikesQuery(t *testing.T) {
+	ssrPayload := makeLikesPayload("300", "299")
+	page2Payload := makeLikesPayload("299", "298", "297")
+	sender := &scriptedSender{
+		fn: func(req *capture.BrowserRequest) (*capture.BrowserResponse, error) {
+			switch req.Command {
+			case "fetchInPage":
+				return &capture.BrowserResponse{
+					Success: true,
+					Result:  capture.PageResult{Text: wrapLikesSSR(ssrPayload)},
+				}, nil
+			case "intercept":
+				return &capture.BrowserResponse{
+					Success: true,
+					Result: capture.PageResult{Items: []any{map[string]any{
+						"url":  "https://api.x.com/graphql/B97fCN_hZvbrEEGLLGCQ7w/likesQuery?variables=%7B%22cursor%22%3A%22abc%22%7D",
+						"body": page2Payload,
+					}}},
+				}, nil
+			default:
+				t.Fatalf("unexpected command %q", req.Command)
+				return nil, nil
+			}
+		},
+	}
+
+	res, err := LikesDetailed(context.Background(), sender, nil, Options{Limit: 4})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(sender.reqs) != 2 {
+		t.Fatalf("expected 2 requests (fetchInPage + intercept), got %d", len(sender.reqs))
+	}
+	patterns, _ := sender.reqs[1].Params["patterns"].([]string)
+	if strings.Join(patterns, ",") != "Likes,likesQuery" {
+		t.Errorf("patterns = %v, want [Likes likesQuery]", patterns)
+	}
+	gotIDs := make([]string, len(res.Tweets))
+	for i, tw := range res.Tweets {
+		gotIDs[i] = tw.ID
+	}
+	if strings.Join(gotIDs, ",") != "300,299,298,297" {
+		t.Errorf("ids = %v, want [300 299 298 297]", gotIDs)
+	}
+	if res.Stats.DuplicateTweets != 1 {
+		t.Errorf("DuplicateTweets = %d, want 1", res.Stats.DuplicateTweets)
+	}
+}
+
+func TestLikesSkipsInterceptWhenSSRSatisfiesLimit(t *testing.T) {
+	ssrPayload := makeLikesPayload("300", "299", "298")
+	sender := &scriptedSender{
+		fn: func(req *capture.BrowserRequest) (*capture.BrowserResponse, error) {
+			if req.Command != "fetchInPage" {
+				t.Fatalf("expected only fetchInPage, got %q", req.Command)
+			}
+			return &capture.BrowserResponse{
+				Success: true,
+				Result:  capture.PageResult{Text: wrapLikesSSR(ssrPayload)},
+			}, nil
+		},
+	}
+
+	tweets, err := Likes(context.Background(), sender, nil, Options{Limit: 2})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(tweets) != 2 || tweets[0].ID != "300" || tweets[1].ID != "299" {
+		t.Errorf("unexpected tweets: %+v", tweets)
+	}
+}
+
+func TestLikesReturnsSSRWhenInterceptEmptyOrFails(t *testing.T) {
+	ssrPayload := makeLikesPayload("300")
+	sender := &scriptedSender{
+		fn: func(req *capture.BrowserRequest) (*capture.BrowserResponse, error) {
+			if req.Command == "fetchInPage" {
+				return &capture.BrowserResponse{
+					Success: true,
+					Result:  capture.PageResult{Text: wrapLikesSSR(ssrPayload)},
+				}, nil
+			}
+			return nil, errors.New("waiting for response timed out")
+		},
+	}
+
+	tweets, err := Likes(context.Background(), sender, nil, Options{Limit: 10})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(tweets) != 1 || tweets[0].ID != "300" {
+		t.Errorf("unexpected tweets: %+v", tweets)
 	}
 }

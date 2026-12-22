@@ -683,6 +683,34 @@ PRAGMA user_version = 21;`); err != nil {
 			return err
 		}
 	}
+	if version < 22 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if _, err = tx.Exec(`
+CREATE TABLE IF NOT EXISTS workspace_item_overrides(
+ workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+ item_id INTEGER NOT NULL REFERENCES scraped_items(id) ON DELETE CASCADE,
+ action TEXT NOT NULL,
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(workspace_id,item_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS workspace_topic_overrides(
+ workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+ item_id INTEGER NOT NULL REFERENCES scraped_items(id) ON DELETE CASCADE,
+ group_key TEXT NOT NULL,
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(workspace_id,item_id)
+) WITHOUT ROWID;
+PRAGMA user_version = 22;`); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

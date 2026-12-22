@@ -101,4 +101,50 @@ func TestResolveRewritePreset(t *testing.T) {
 	if p != "公众号" || f != "article" {
 		t.Fatalf("expected 公众号 article, got %s %s", p, f)
 	}
+	for _, tc := range []struct {
+		platform, format string
+		want             string
+	}{
+		{"X", "post", "140"},
+		{"X", "article", "130"},
+		{"小红书", "post", "20"},
+		{"公众号", "article", "1200"},
+	} {
+		p, f, instr := resolveRewritePreset(curation.RewriteRequest{Instruction: "fit"}, curation.Result{Platform: tc.platform, Format: tc.format})
+		if p != tc.platform || f != tc.format || !strings.Contains(instr, tc.want) {
+			t.Fatalf("fit preset(%s,%s) = %s %s %q, want limit %s", tc.platform, tc.format, p, f, instr, tc.want)
+		}
+	}
+}
+
+func TestSentenceRefsResolution(t *testing.T) {
+	refs := []curation.Evidence{
+		{ID: 11, Title: "Source One", URL: "https://example.com/1"},
+		{ID: 12, Title: "Source Two", URL: "https://example.com/2"},
+	}
+	raw := `{"title":"标题","reason":"角度","draft":"第一句有来源。第二句是推断。第三句无来源。","checks":[],"citations":[1],"sentence_refs":[
+		{"text":"第一句有来源。","citations":[1]},
+		{"text":"第二句是推断。","citations":[],"unverified":true,"note":"属于预测"},
+		{"text":"第三句无来源。","citations":[99]},
+		{"text":"不在正文里。","citations":[2]}
+	]}`
+	r, err := parseWorkspaceDraft(raw, refs, &factBrief{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.SentenceRefs) != 3 {
+		t.Fatalf("expected 3 resolved sentence refs, got %+v", r.SentenceRefs)
+	}
+	first := r.SentenceRefs[0]
+	if first.Text != "第一句有来源。" || len(first.Evidence) != 1 || first.Evidence[0].ID != 11 || first.Unverified {
+		t.Fatalf("first ref mismatch: %+v", first)
+	}
+	second := r.SentenceRefs[1]
+	if !second.Unverified || second.Note != "属于预测" || len(second.Evidence) != 0 {
+		t.Fatalf("second ref mismatch: %+v", second)
+	}
+	third := r.SentenceRefs[2]
+	if !third.Unverified || !strings.Contains(third.Note, "核实") || len(third.Evidence) != 0 {
+		t.Fatalf("unresolved citation should be flagged for verification: %+v", third)
+	}
 }

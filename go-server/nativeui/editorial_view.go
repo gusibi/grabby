@@ -162,7 +162,7 @@ func (a *App) editorialEntry(i int, t deskTopic) {
 						softChip(formatName(p.Format))
 					}
 					m := curation.ReadMetrics(it.Metadata, it.URL)
-					label := fmt.Sprintf("%s · %s · %s", a.itemSourceLabel(it, m), tr("%d sources · %d items", t.sources, len(t.items)), timeAgo(t.latest))
+					label := fmt.Sprintf("%s · %s · %s", a.itemSourceLabel(it, m), tr("%d sources (%d independent) · %d items", t.sources, t.independent(), len(t.items)), timeAgo(t.latest))
 					if stats := metricText(m); stats != "" {
 						label += " · " + stats
 					}
@@ -216,7 +216,7 @@ func (a *App) editorialDetail(t deskTopic) {
 				}
 			}))
 			quietButtonDisabled(tr("Save as template"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(3, 8), s.FontSize(11.5)).Tooltip(tr("Extract the reusable writing skeleton from the lead post into your template library.")).OnClick(a.action(func() {
-				a.extractTemplateFromItem(first.ID, orDefault(d.target, "X"), "")
+				a.extractTemplateFromItem(first.ID, orDefault(orDefault(d.target, d.active.Brief.Platform), "X"), "")
 			}))
 			quietButton(tr("Mark topic done")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(3, 8), s.FontSize(11.5)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "done") }))
 			quietButton(tr("Ignore topic")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(6), s.Padding(3, 8), s.FontSize(11.5)).Disabled(d.marking).OnClick(a.action(func() { a.markDeskTopic(t, "ignored") }))
@@ -253,6 +253,10 @@ func (a *App) editorialDetail(t deskTopic) {
 		if text := cleanSummary(it.DisplaySummary()); text != "" {
 			hint(truncate(text, 115))
 		}
+		if len(t.items) > 1 {
+			itID := it.ID
+			quietButton(tr("Split into own topic")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11), s.Padding(2, 7)).Tooltip(tr("Keep this item as its own topic if it was grouped with a different story.")).OnClick(a.action(func() { a.splitTopicItem(itID) }))
+		}
 	}
 	for _, r := range d.results {
 		if r.Format == "needs" && len(r.Evidence) > 0 && r.Evidence[0].ID == first.ID {
@@ -266,7 +270,60 @@ func (a *App) editorialDetail(t deskTopic) {
 		deskTitle(tr("More sources"))
 		for _, it := range t.items[3:] {
 			a.deskReference(it)
+			if len(t.items) > 1 {
+				itID := it.ID
+				quietButton(tr("Split into own topic")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11), s.Padding(2, 7)).OnClick(a.action(func() { a.splitTopicItem(itID) }))
+			}
 		}
+	}
+	if len(d.topics) > 1 {
+		ui.Divider()
+		deskRow(func() {
+			ui.Text(tr("Wrong grouping? Split an item above, or merge this topic into another:")).Style(s.FontSize(11.5), s.TextColor(textSoft()), s.Grow(1), s.MinWidth(0))
+			var labels []string
+			var ids []int64
+			curLabel := ""
+			for _, other := range d.topics {
+				if len(other.items) == 0 || other.items[0].ID == first.ID {
+					continue
+				}
+				label := fmt.Sprintf("#%d · %s", other.rank, truncate(orDefault(other.items[0].Title, other.items[0].URL), 34))
+				labels = append(labels, label)
+				ids = append(ids, other.items[0].ID)
+				if other.items[0].ID == d.mergeTargetID {
+					curLabel = label
+				}
+			}
+			if len(labels) == 0 {
+				return
+			}
+			if curLabel == "" {
+				curLabel = labels[0]
+				d.mergeTargetID = ids[0]
+			}
+			selectInput(&curLabel, labels).Style(s.Width(230)).OnChange(a.action(func() {
+				for i, label := range labels {
+					if label == curLabel {
+						d.mergeTargetID = ids[i]
+						return
+					}
+				}
+			}))
+			quietButtonDisabled(tr("Merge into this topic"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11.5)).Tooltip(tr("Merge this topic's items with the selected topic so they appear as one story.")).OnClick(a.action(func() {
+				var targetIDs []int64
+				for _, other := range d.topics {
+					if len(other.items) > 0 && other.items[0].ID == d.mergeTargetID {
+						targetIDs = other.ids()
+						break
+					}
+				}
+				if len(targetIDs) == 0 {
+					return
+				}
+				combined := append(append([]int64(nil), t.ids()...), targetIDs...)
+				a.mergeTopicItems(combined)
+			}))
+		})
 	}
 }
 
@@ -279,7 +336,7 @@ func (a *App) writingBar(t deskTopic) {
 			metaLabel(tr("Topic notes · %d/1200 · auto-save", len([]rune(n.body))))
 		}
 		ui.Row().Style(s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
-			target := orDefault(a.desk.target, "X")
+			target := orDefault(orDefault(a.desk.target, d.active.Brief.Platform), "X")
 			if target != "X" && target != "小红书" && target != "公众号" {
 				target = "X"
 			}

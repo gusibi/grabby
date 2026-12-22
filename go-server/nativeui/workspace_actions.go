@@ -278,3 +278,43 @@ func (a *App) fetchDeskComments(link string) {
 		})
 	}()
 }
+
+func (a *App) splitTopicItem(itemID int64) {
+	a.postTopicGroup("split", []int64{itemID})
+}
+
+func (a *App) mergeTopicItems(ids []int64) {
+	a.postTopicGroup("merge", ids)
+}
+
+func (a *App) postTopicGroup(action string, ids []int64) {
+	d := &a.desk
+	if d.active.ID == 0 || d.busy || len(ids) == 0 {
+		return
+	}
+	d.marking = true
+	wsID := d.active.ID
+	seq := d.seq
+	path := fmt.Sprintf("/api/workspaces/%d/topics/group", wsID)
+	payload := map[string]any{"action": action, "item_ids": ids}
+	go func() {
+		var board clusterBoardPayload
+		err := a.client.post(path, payload, &board)
+		a.post(func() {
+			if d.seq != seq {
+				return
+			}
+			d.marking = false
+			if err != nil {
+				a.notifyErr(err.Error())
+				return
+			}
+			if action == "split" {
+				a.notify(tr("Item split into its own topic"))
+			} else if action == "merge" {
+				a.notify(tr("Topics merged"))
+			}
+			a.openDesk(wsID, false)
+		})
+	}()
+}

@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/joho/godotenv"
 
@@ -100,6 +101,33 @@ func (s *Settings) SetServeMCP(on bool) {
 	defer s.capabilityMu.Unlock()
 	s.serveMCPSet = true
 	s.serveMCP = on
+}
+
+// WebsocketTimeoutDuration returns the current timeout for waiting on browser
+// extension WebSocket responses, falling back to DefaultWebsocketTimeoutSeconds.
+func (s *Settings) WebsocketTimeoutDuration() time.Duration {
+	if s == nil {
+		return time.Duration(DefaultWebsocketTimeoutSeconds) * time.Second
+	}
+	s.capabilityMu.RLock()
+	secs := s.WebsocketTimeout
+	s.capabilityMu.RUnlock()
+	if secs <= 0 {
+		return time.Duration(DefaultWebsocketTimeoutSeconds) * time.Second
+	}
+	return time.Duration(secs * float64(time.Second))
+}
+
+// SetWebsocketTimeoutSeconds updates the live browser WebSocket timeout (clamped
+// to [MinWebsocketTimeoutSeconds, MaxWebsocketTimeoutSeconds]).
+func (s *Settings) SetWebsocketTimeoutSeconds(seconds int) {
+	if s == nil {
+		return
+	}
+	clamped := ClampWebsocketTimeoutSeconds(seconds)
+	s.capabilityMu.Lock()
+	s.WebsocketTimeout = float64(clamped)
+	s.capabilityMu.Unlock()
 }
 
 // SetInternalToken sets the per-process token the desktop UI uses. An empty

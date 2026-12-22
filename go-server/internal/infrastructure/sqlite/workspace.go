@@ -231,7 +231,14 @@ func (d *Database) workspaceMaterialsWithMore(id int64, weekly bool) ([]ScrapedI
 		brief.Authors = brief.Accounts
 		brief.Hours = 168
 	}
-	return d.previewMaterialsLimit(feed, brief, curation.DefaultWorkspaceCandidateLimit)
+	items, hasMore, err := d.previewMaterialsLimit(feed, brief, curation.DefaultWorkspaceCandidateLimit)
+	if err != nil {
+		return nil, false, err
+	}
+	if weekly {
+		return items, hasMore, nil
+	}
+	return d.applyWorkspaceItemOverrides(id, items, hasMore, curation.DefaultWorkspaceCandidateLimit)
 }
 func (d *Database) PreviewMaterials(feed string, brief curation.Brief) ([]ScrapedItemWithAI, error) {
 	items, _, err := d.previewMaterialsLimit(feed, brief, curation.DefaultWorkspaceCandidateLimit)
@@ -422,17 +429,38 @@ func (d *Database) WorkspaceSources(id int64) ([]curation.WorkspaceSourceStatus,
 			}
 		}
 	}
+	lastSuccess := map[string]time.Time{}
+	if succRows, qerr := d.db.Query(`SELECT source_id, CAST(MAX(finished_at) AS TEXT) FROM fetch_logs WHERE finished_at IS NOT NULL AND status NOT IN ('error','pending','running','skipped') GROUP BY source_id`); qerr == nil {
+		defer succRows.Close()
+		for succRows.Next() {
+			var sid string
+			var finished sql.NullString
+			if succRows.Scan(&sid, &finished) == nil && finished.Valid && finished.String != "" {
+				t, err := time.Parse(sqliteTimeLayout, finished.String)
+				if err != nil {
+					t, err = time.Parse(time.RFC3339Nano, finished.String)
+				}
+				if err == nil {
+					lastSuccess[sid] = t
+				}
+			}
+		}
+	}
 
 	var included, suggested []curation.WorkspaceSourceStatus
 	for _, s := range sources {
 		direct := slices.Contains(brief.SourceIDs, s.ID)
 		inScope := (len(brief.Groups)+len(brief.SourceIDs) == 0 || direct || slices.Contains(brief.Groups, s.Category)) && (feedFilter.SourceID == "" || feedFilter.SourceID == s.ID) && (feedFilter.SourceCategory == "" || feedFilter.SourceCategory == s.Category)
 		lastErr := ""
-		if s.HealthState == "error" || s.HealthState == "warning" {
+		if s.HealthState != "" && s.HealthState != "ok" {
 			lastErr = s.HealthMessage
-		} else if s.LastFetchStatus != nil && *s.LastFetchStatus == "error" {
+		} else if s.LastFetchStatus != nil && (*s.LastFetchStatus == "error" || *s.LastFetchStatus == "partial") {
 			lastErr = s.HealthMessage
-			if lastErr == "" {
+		}
+		if lastErr == "" && s.HealthState != "" && s.HealthState != "ok" {
+			if s.HealthState == "auth_expired" {
+				lastErr = "login expired"
+			} else {
 				lastErr = "fetch error"
 			}
 		}
@@ -447,6 +475,13 @@ func (d *Database) WorkspaceSources(id int64) ([]curation.WorkspaceSourceStatus,
 			RecentItems:   recent[s.ID],
 			LastFetchedAt: s.LastFetchAt,
 			LastError:     lastErr,
+		}
+		if t, ok := lastSuccess[s.ID]; ok {
+			tt := t
+			st.LastSuccessAt = &tt
+		}
+		if lastErr != "" {
+			st.ErrorKind = classifyFetchError(lastErr)
 		}
 		if inScope {
 			included = append(included, st)
@@ -487,4 +522,35 @@ func (d *Database) SaveWorkspaceNote(id, item int64, body string) error {
 		return sql.ErrNoRows
 	}
 	return nil
+}
+
+// classifyFetchError maps raw fetch errors to a small set of user-facing
+// categories so the UI can explain what went wrong and how to recover.
+func classifyFetchError(raw string) string {
+	m := strings.ToLower(strings.TrimSpace(raw))
+	if m == "" {
+		return "unknown"
+	}
+	switch {
+	case strings.Contains(m, "401") || strings.Contains(m, "unauthorized") || strings.Contains(m, "cookie") || strings.Contains(m, "login") || strings.Contains(m, "auth") || strings.Contains(m, "invalid token") || strings.Contains(m, "api key"):
+		return "auth"
+	case strings.Contains(m, "403") || strings.Contains(m, "forbidden") || strings.Contains(m, "permission") || strings.Contains(m, "access denied"):
+		return "permission"
+	case strings.Contains(m, "404") || strings.Contains(m, "not found") || strings.Contains(m, "410"):
+		return "not_found"
+	case strings.Contains(m, "429") || strings.Contains(m, "rate limit") || strings.Contains(m, "too many requests") || strings.Contains(m, "quota"):
+		return "rate_limit"
+	case strings.Contains(m, "timeout") || strings.Contains(m, "timed out") || strings.Contains(m, "deadline exceeded"):
+		return "timeout"
+	case strings.Contains(m, "no such host") || strings.Contains(m, "connection") || strings.Contains(m, "network") || strings.Contains(m, "dns") || strings.Contains(m, "refused") || strings.Contains(m, "reset by peer") || strings.Contains(m, "tls") || strings.Contains(m, "certificate"):
+		return "network"
+	case strings.Contains(m, "parse") || strings.Contains(m, "unmarshal") || strings.Contains(m, "invalid character") || strings.Contains(m, "xml") || strings.Contains(m, "json") || strings.Contains(m, "unexpected") || strings.Contains(m, "decode"):
+		return "parse"
+	case strings.Contains(m, "http error code: 5") || strings.Contains(m, "bad gateway") || strings.Contains(m, "service unavailable") || strings.Contains(m, "gateway timeout") || strings.Contains(m, "internal server error"):
+		return "source_down"
+	case strings.Contains(m, "http error code:"):
+		return "http"
+	default:
+		return "unknown"
+	}
 }

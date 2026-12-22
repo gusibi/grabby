@@ -294,7 +294,7 @@ func (a *App) draftBenchmarkItem(it Item) {
 		return
 	}
 	a.submitDesk(curation.Generation{
-		Platform:    orDefault(d.target, "X"),
+		Platform:    orDefault(orDefault(d.target, d.active.Brief.Platform), "X"),
 		Tone:        d.tone,
 		TemplateID:  d.templateID,
 		WorkspaceID: d.active.ID,

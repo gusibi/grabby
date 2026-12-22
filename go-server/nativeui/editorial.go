@@ -181,7 +181,7 @@ func (d *workspaceState) outputText() string {
 }
 func (d *workspaceState) why(t deskTopic) string {
 
-	reason := tr("%d sources · %d items · %d pts", t.sources, len(t.items), t.score) + " · " + timeAgo(t.latest)
+	reason := tr("%d sources (%d independent) · %d items · %d pts", t.sources, t.independent(), len(t.items), t.score) + " · " + timeAgo(t.latest)
 	parts := []string{}
 	if t.sourceScore > 0 {
 		parts = append(parts, tr("Sources +%d", t.sourceScore))
@@ -238,8 +238,10 @@ func (d *workspaceState) why(t deskTopic) string {
 	}
 	if t.growing() {
 		reason += "\n" + tr("More coverage since the last snapshot. Check the newest reports for a fresh angle.")
-	} else if t.sourceScore > 5 {
-		reason += "\n" + tr("Compare the reports and check whether they share an original source.")
+	} else if t.independent() > 1 {
+		reason += "\n" + tr("Multiple independent sources cover this. Still check whether they cite the same original source.")
+	} else if t.sources > 1 {
+		reason += "\n" + tr("Several items cover this, but they likely share one origin or are reposts — not independent cross-confirmation.")
 	} else {
 		reason += "\n" + tr("Single source. Verify claims before writing.")
 	}

@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"go.uber.org/zap"
 
@@ -16,9 +17,10 @@ import (
 )
 
 const (
-	factBriefSchema = `{"type":"object","properties":{"core_thesis":{"type":"string"},"key_points":{"type":"array","items":{"type":"string"}},"examples":{"type":"array","items":{"type":"string"}},"quotes":{"type":"array","items":{"type":"string"}},"sources_credit":{"type":"array","items":{"type":"string"}},"unverified":{"type":"array","items":{"type":"string"}},"citations":{"type":"array","items":{"type":"integer"}}},"required":["core_thesis","key_points","sources_credit","unverified","citations"]}`
-	draftSchema     = `{"type":"object","properties":{"title":{"type":"string"},"title_options":{"type":"array","items":{"type":"string"}},"reason":{"type":"string"},"draft":{"type":"string"},"checks":{"type":"array","items":{"type":"string"}},"citations":{"type":"array","items":{"type":"integer"}}},"required":["title","title_options","reason","draft","checks","citations"]}`
-	rewriteSchema   = `{"type":"object","properties":{"title":{"type":"string"},"title_options":{"type":"array","items":{"type":"string"}},"draft":{"type":"string"},"checks":{"type":"array","items":{"type":"string"}}},"required":["title","title_options","draft","checks"]}`
+	factBriefSchema   = `{"type":"object","properties":{"core_thesis":{"type":"string"},"key_points":{"type":"array","items":{"type":"string"}},"examples":{"type":"array","items":{"type":"string"}},"quotes":{"type":"array","items":{"type":"string"}},"sources_credit":{"type":"array","items":{"type":"string"}},"unverified":{"type":"array","items":{"type":"string"}},"citations":{"type":"array","items":{"type":"integer"}}},"required":["core_thesis","key_points","sources_credit","unverified","citations"]}`
+	sentenceRefSchema = `"sentence_refs":{"type":"array","items":{"type":"object","properties":{"text":{"type":"string"},"citations":{"type":"array","items":{"type":"integer"}},"unverified":{"type":"boolean"},"note":{"type":"string"}},"required":["text"]}}`
+	draftSchema       = `{"type":"object","properties":{"title":{"type":"string"},"title_options":{"type":"array","items":{"type":"string"}},"reason":{"type":"string"},"draft":{"type":"string"},"checks":{"type":"array","items":{"type":"string"}},"citations":{"type":"array","items":{"type":"integer"}},` + sentenceRefSchema + `},"required":["title","title_options","reason","draft","checks","citations"]}`
+	rewriteSchema     = `{"type":"object","properties":{"title":{"type":"string"},"title_options":{"type":"array","items":{"type":"string"}},"draft":{"type":"string"},"checks":{"type":"array","items":{"type":"string"}},` + sentenceRefSchema + `},"required":["title","title_options","draft","checks"]}`
 )
 
 var (
@@ -492,7 +494,12 @@ func (e *AIEngine) generateWorkspaceDraft(ctx context.Context, w curation.Worksp
 - "reason"：1-2 句话给作者自己看，说明这次采用的切入角度和推荐理由（不会放进正文）。
 - "draft"：可直接复制发布的完整正文（严格遵守平台字数、分段、标签要求；绝对不要出现“素材1/2”“证据说明”“未独立核验”等内部话语）。
 - "checks"：字符串数组，给作者内部核对的待确认事项（如未独立核验的说法、建议搭配的原文配图或链接；没有则返回空数组 []）。
-- "citations"：实际引用的素材 number 整数数组（从 1 开始，至少 1 条）。`)
+- "citations"：实际引用的素材 number 整数数组（从 1 开始，至少 1 条）。
+- "sentence_refs"：逐句来源数组（3-10 条），挑出正文里陈述具体事实/数字/结论的关键句：
+  - "text"：必须是最终 draft 中实际出现的原句或完整子句（不要改写，不要加引号）；
+  - "citations"：支撑这句话的素材 number 整数数组（从 1 开始）；若这句话来自事实简报中多条素材可填多个；
+  - "unverified"：如果这句话没有素材直接支撑，属于推断、预测、常识补充或需读者核实，设为 true；
+  - "note"：简短说明待核实原因或推断依据（unverified=false 时可为空字符串）。`)
 
 	cfg := e.Settings()
 	raw, model, err := e.generateReaderTaskWithSystem(ctx, cfg.InterpretationProfileID, cfg.InterpretationModel, writerSystemPrompt, b.String(), "workspace", draftSchema)
@@ -518,12 +525,13 @@ func (e *AIEngine) generateWorkspaceDraft(ctx context.Context, w curation.Worksp
 
 func parseWorkspaceDraft(raw string, refs []curation.Evidence, brief *factBrief) (curation.Result, error) {
 	var p struct {
-		Title        string   `json:"title"`
-		TitleOptions []string `json:"title_options"`
-		Reason       string   `json:"reason"`
-		Draft        string   `json:"draft"`
-		Checks       []string `json:"checks"`
-		Citations    []int    `json:"citations"`
+		Title        string           `json:"title"`
+		TitleOptions []string         `json:"title_options"`
+		Reason       string           `json:"reason"`
+		Draft        string           `json:"draft"`
+		Checks       []string         `json:"checks"`
+		Citations    []int            `json:"citations"`
+		SentenceRefs []rawSentenceRef `json:"sentence_refs"`
 	}
 	var r curation.Result
 	if json.Unmarshal([]byte(trimToJSON(raw)), &p) != nil || strings.TrimSpace(p.Title) == "" || strings.TrimSpace(p.Draft) == "" {
@@ -558,7 +566,74 @@ func parseWorkspaceDraft(raw string, refs []curation.Evidence, brief *factBrief)
 	if len(r.Evidence) == 0 {
 		return curation.Result{}, fmt.Errorf("AI 返回的引用不完整，请重试")
 	}
+	r.SentenceRefs = resolveSentenceRefs(p.SentenceRefs, r.Draft, refs)
 	return r, nil
+}
+
+type rawSentenceRef struct {
+	Text       string `json:"text"`
+	Citations  []int  `json:"citations"`
+	Unverified bool   `json:"unverified"`
+	Note       string `json:"note"`
+}
+
+func normalizeSentenceText(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// resolveSentenceRefs keeps only sentence references whose text actually
+// appears in the final draft, and maps citation numbers back to sources.
+func resolveSentenceRefs(raw []rawSentenceRef, draft string, refs []curation.Evidence) []curation.SentenceRef {
+	if len(raw) == 0 {
+		return nil
+	}
+	haystack := normalizeSentenceText(draft)
+	if haystack == "" {
+		return nil
+	}
+	var out []curation.SentenceRef
+	seen := map[string]bool{}
+	for _, item := range raw {
+		text := strings.TrimSpace(item.Text)
+		key := normalizeSentenceText(text)
+		if key == "" || seen[key] || !strings.Contains(haystack, key) {
+			continue
+		}
+		seen[key] = true
+		ref := curation.SentenceRef{
+			Text:       text,
+			Unverified: item.Unverified,
+			Note:       strings.TrimSpace(item.Note),
+		}
+		evSeen := map[int]bool{}
+		for _, n := range item.Citations {
+			if n < 1 || n > len(refs) || evSeen[n] {
+				continue
+			}
+			evSeen[n] = true
+			ref.Citations = append(ref.Citations, n)
+			ref.Evidence = append(ref.Evidence, refs[n-1])
+		}
+		if len(ref.Evidence) == 0 && !ref.Unverified && ref.Note == "" {
+			// No resolved source and not explicitly flagged: surface as
+			// unverified instead of silently implying support.
+			ref.Unverified = true
+		}
+		if ref.Unverified && ref.Note == "" {
+			ref.Note = "无直接来源支撑，发布前请核实"
+		}
+		out = append(out, ref)
+		if len(out) >= 12 {
+			break
+		}
+	}
+	return out
 }
 
 func dedupeStrings(list []string, limit int) []string {
@@ -600,6 +675,8 @@ func resolveRewritePreset(req curation.RewriteRequest, current curation.Result) 
 		instruction = "重点重写开头前两句和 3 个候选标题，让开头更有反常识感、画面感或痛点共鸣，正文其余部分做必要微调以自然衔接。"
 	case "shorter":
 		instruction = "将正文压缩到当前长度的一半左右，删掉铺垫和次要细节，只保留最硬核、最值得转发的 1-3 个要点。"
+	case "fit":
+		instruction = fitPlatformInstruction(platform, format)
 	case "to_x":
 		platform, format = "X", "post"
 		instruction = "改写成适合直接发在 X (Twitter) 上的单条短帖（严格 140 汉字以内），保留最核心的亮点和原作者署名。"
@@ -614,6 +691,22 @@ func resolveRewritePreset(req curation.RewriteRequest, current curation.Result) 
 		instruction = "改写成微信公众号完整文章（1200 字左右，清晰导语 + ## 小标题分节 + 手机端短段落 + 克制收尾）。"
 	}
 	return platform, format, instruction
+}
+
+func fitPlatformInstruction(platform, format string) string {
+	switch platform {
+	case "X":
+		if format == "article" {
+			return "把 X 线程压缩到平台硬性限制内：每条不超过 130 个汉字（建议 100-130 字），保留原有 1/ 2/ 编号；合并重复或次要的条目，保留核心事实、数字和原作者署名，删掉铺垫与空话。"
+		}
+		return "把 X 单帖压缩到平台硬性限制内：正文严格不超过 140 个汉字（建议 120-140 字），保留最核心的事实、数字和原作者署名，删掉次要细节、重复表达和空话；标题也保持简短有力。"
+	case "小红书":
+		return "把这篇小红书笔记压缩到平台硬性限制内：标题不超过 20 个汉字，正文严格不超过 900 个汉字（建议 600-800 字），保留痛点开头、编号干货、克制 emoji、互动结尾和 3-5 个 #标签。"
+	case "公众号":
+		return "把这篇公众号文章压缩到约 1200 字（严格不超过 1400 字）：保留清晰的导语、## 小标题结构和核心案例/方法，删掉重复论述、冗长铺垫和次要例子。"
+	default:
+		return "把稿件压缩到目标平台的字数限制内：保留核心事实、数字、关键观点和原作者署名，删掉重复表达、铺垫和空话。"
+	}
 }
 
 // RewriteWorkspaceDraft rewrites an existing draft according to a preset or
@@ -654,9 +747,9 @@ func (e *AIEngine) RewriteWorkspaceDraft(ctx context.Context, w curation.Workspa
 	}
 	b.WriteString("\n【当前草稿】\n标题：" + title + "\n\n正文：\n" + truncateRunes(draft, 12000) + "\n")
 	if len(current.Evidence) > 0 {
-		b.WriteString("\n【参考来源（仅用于自然署名和附链接）】\n")
-		for _, ev := range current.Evidence {
-			fmt.Fprintf(&b, "- %s (%s) %s\n", ev.Title, ev.Source, ev.URL)
+		b.WriteString("\n【参考来源（仅用于自然署名、附链接和逐句来源标注）】\n")
+		for i, ev := range current.Evidence {
+			fmt.Fprintf(&b, "%d. %s (%s) %s\n", i+1, ev.Title, ev.Source, ev.URL)
 		}
 	}
 	b.WriteString(`
@@ -665,7 +758,12 @@ func (e *AIEngine) RewriteWorkspaceDraft(ctx context.Context, w curation.Workspa
 - "title"：改写后的最佳发布标题
 - "title_options"：3 个候选发布标题数组
 - "draft"：改写后的完整正文（绝对不要包含“素材指出”“证据说明”“未独立核验”等内部话语，也不要编造原文没有的新事实）
-- "checks"：需要作者核对的注意事项数组（没有则返回 []）`)
+- "checks"：需要作者核对的注意事项数组（没有则返回 []）
+- "sentence_refs"：逐句来源数组（3-10 条），挑出改写后正文里陈述具体事实/数字/结论的关键句：
+  - "text"：必须是改写后 draft 中实际出现的原句或完整子句（不要改写，不要加引号）；
+  - "citations"：支撑这句话的参考来源编号整数数组（从 1 开始，对应上面的参考来源列表；没有可填空数组 []）；
+  - "unverified"：若该句没有来源直接支撑，属于推断、预测或需核实，设为 true；
+  - "note"：简短说明待核实原因或推断依据（unverified=false 时可为空字符串）。`)
 
 	cfg := e.Settings()
 	raw, model, err := e.generateReaderTaskWithSystem(ctx, cfg.InterpretationProfileID, cfg.InterpretationModel, writerSystemPrompt, b.String(), "workspace_rewrite", rewriteSchema)
@@ -673,10 +771,11 @@ func (e *AIEngine) RewriteWorkspaceDraft(ctx context.Context, w curation.Workspa
 		return empty, fmt.Errorf("改写失败，请检查 AI 模型配置和连接")
 	}
 	var p struct {
-		Title        string   `json:"title"`
-		TitleOptions []string `json:"title_options"`
-		Draft        string   `json:"draft"`
-		Checks       []string `json:"checks"`
+		Title        string           `json:"title"`
+		TitleOptions []string         `json:"title_options"`
+		Draft        string           `json:"draft"`
+		Checks       []string         `json:"checks"`
+		SentenceRefs []rawSentenceRef `json:"sentence_refs"`
 	}
 	if json.Unmarshal([]byte(trimToJSON(raw)), &p) != nil || strings.TrimSpace(p.Title) == "" || strings.TrimSpace(p.Draft) == "" {
 		return empty, fmt.Errorf("AI 返回的改写结果不完整，请重试")
@@ -689,5 +788,6 @@ func (e *AIEngine) RewriteWorkspaceDraft(ctx context.Context, w curation.Workspa
 	out.Format = format
 	out.Model = model
 	out.Checks = dedupeStrings(p.Checks, 6)
+	out.SentenceRefs = resolveSentenceRefs(p.SentenceRefs, out.Draft, current.Evidence)
 	return out, nil
 }

@@ -25,6 +25,26 @@ func TestPrepareReaderBodyWrapsTranslatableBlocks(t *testing.T) {
 	}
 }
 
+func TestBuildReaderRewritesMirroredImages(t *testing.T) {
+	a := fixtureApp()
+	imgURL := "http://sns-webpic-qc.xhscdn.com/old/1.webp"
+	it := Item{
+		ID: 77, Title: "多图笔记", URL: "https://www.xiaohongshu.com/explore/abc",
+		Metadata: `{"platform":"xiaohongshu","images":["` + imgURL + `"],"local_images":{"` + imgURL + `":"/api/media/xiaohongshu/abc/0"}}`,
+	}
+	doc := a.buildReaderHTML(it, ItemDetail{
+		Item:        it,
+		HTMLContent: `<p>正文</p><p><img src="` + imgURL + `" alt=""></p>`,
+	}, nil)
+	want := `src="http://127.0.0.1:1/api/media/xiaohongshu/abc/0"`
+	if !strings.Contains(doc, want) {
+		t.Fatalf("reader HTML does not point at mirrored image %q: %s", want, doc)
+	}
+	if strings.Contains(doc, `src="`+imgURL+`"`) {
+		t.Fatalf("reader HTML still references expired remote image: %s", doc)
+	}
+}
+
 func TestPrepareReaderBodySkipsCodeAndMedia(t *testing.T) {
 	_, blocks := prepareReaderBody(`<pre>code here</pre><p>Read me</p><img src="x.png" alt="pic">`, nil, "")
 	if len(blocks) != 1 || blocks[0] != "Read me" {

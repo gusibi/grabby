@@ -173,3 +173,41 @@ func TestDifferentVersionsStaySeparate(t *testing.T) {
 		t.Fatalf("different versions merged: %+v", got)
 	}
 }
+
+func TestManualTopicOverridesSplitAndMerge(t *testing.T) {
+	now := time.Now()
+	old := now.Add(-100 * time.Hour)
+	base := func(id int64, key string, at time.Time) item.ScrapedItemWithAI {
+		return item.ScrapedItemWithAI{
+			ScrapedItem: item.ScrapedItem{ID: id, Title: "AI Claude Agent SDK launch notes", URL: "https://example.com/" + string(rune('a'+id)), PublishedAt: &at, FetchedAt: at},
+			EventKey:    key,
+		}
+	}
+	// Manual merge overrides the automatic time window.
+	merged := ClusterItems([]item.ScrapedItemWithAI{base(1, "manual:merge:1", old), base(2, "manual:merge:1", now)})
+	if len(merged) != 1 || len(merged[0].Related) != 1 {
+		t.Fatalf("manual merge should group regardless of age, got %+v", merged)
+	}
+	// A manually split item stays alone even when the title still matches its old siblings.
+	split := ClusterItems([]item.ScrapedItemWithAI{base(1, "manual:split:1", now), base(2, "", now)})
+	if len(split) != 2 {
+		t.Fatalf("manual split should keep matching titles apart, got %+v", split)
+	}
+}
+
+func TestConservativeTitleMatchStricter(t *testing.T) {
+	same := "OpenAI launches GPT-5.2 with better coding"
+	broken := []string{
+		"OpenAI GPT-5.2 is coming next month",
+		"OpenAI GPT-5.2 pricing changes for enterprise",
+		"OpenAI GPT-5.2 review from developers",
+	}
+	for _, title := range broken {
+		if ConservativeTitleMatch(same, title) {
+			t.Errorf("unrelated story merged by ConservativeTitleMatch: %q", title)
+		}
+	}
+	if !ConservativeTitleMatch(same, "OpenAI launches GPT-5.2 with better coding benchmarks") {
+		t.Errorf("expected near-identical headlines to match")
+	}
+}

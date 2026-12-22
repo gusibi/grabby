@@ -40,6 +40,7 @@ type App struct {
 	pluginManager   *plugin.Manager
 	scheduler       *scheduler.Scheduler
 	staticFS        embed.FS
+	mediaDir        string
 }
 
 func NewApp(settings *config.Settings, logger *zap.Logger, staticFS embed.FS) (*App, error) {
@@ -93,6 +94,8 @@ func NewApp(settings *config.Settings, logger *zap.Logger, staticFS embed.FS) (*
 	catalogService := catalog.NewService(db, logger)
 	taskQueue := scraping.NewTaskQueue(wsManager, db, logger, 1, aiEngine)
 	scraper := scraping.NewScraper(db, wsManager, taskQueue, logger, aiEngine)
+	mediaDir := filepath.Join(filepath.Dir(dbPath), "media")
+	scraper.SetMediaDir(mediaDir)
 	pluginsDir := filepath.Join(filepath.Dir(dbPath), "plugins")
 	pluginManager := plugin.NewManager(pluginsDir, plugin.HostDeps{
 		Store:    db,
@@ -123,6 +126,7 @@ func NewApp(settings *config.Settings, logger *zap.Logger, staticFS embed.FS) (*
 		pluginManager:   pluginManager,
 		scheduler:       schedulerInstance,
 		staticFS:        staticFS,
+		mediaDir:        mediaDir,
 	}, nil
 }
 
@@ -168,6 +172,7 @@ func (a *App) Run(ctx context.Context) error {
 		PluginManager:   a.pluginManager,
 		Scheduler:       a.scheduler,
 		StaticFS:        a.staticFS,
+		MediaDir:        a.mediaDir,
 	})
 
 	addr := fmt.Sprintf("%s:%d", a.settings.Host, a.settings.Port)

@@ -44,6 +44,40 @@ func (a *App) loadSelectionAudit(wsID int64) {
 	}()
 }
 
+func (a *App) setAuditOverride(itemID int64, action string) {
+	d := &a.desk
+	if d.active.ID == 0 || itemID <= 0 || d.auditSaving {
+		return
+	}
+	d.auditSaving = true
+	wsID := d.active.ID
+	seq := d.seq
+	path := fmt.Sprintf("/api/workspaces/%d/items/override", wsID)
+	payload := map[string]any{"item_id": itemID, "action": action}
+	go func() {
+		err := a.client.post(path, payload, nil)
+		a.post(func() {
+			if d.seq != seq {
+				return
+			}
+			d.auditSaving = false
+			if err != nil {
+				a.notifyErr(err.Error())
+				return
+			}
+			switch action {
+			case "include":
+				a.notify(tr("Restored to the candidate pool"))
+			case "mute":
+				a.notify(tr("Muted · future fetches will skip this item"))
+			default:
+				a.notify(tr("Manual override cleared"))
+			}
+			a.openDesk(wsID, false)
+		})
+	}()
+}
+
 func auditFetchStatusLabel(st string) string {
 	switch st {
 	case "stored":
@@ -196,8 +230,14 @@ func (a *App) deskAuditPage() {
 								badgeText = tr("Ignored")
 								badgeColor = textSoft()
 							}
+							if it.Override == "mute" {
+								badgeText = tr("Muted")
+							}
 							ui.Text(badgeText).Style(s.FontSize(11), s.FontWeight(650), s.TextColor(badgeColor), s.Padding(2, 7), s.Radius(6), s.Background(badgeColor.Alpha(0.12)))
 
+							if it.Override == "include" {
+								softChip(tr("Restored by you"))
+							}
 							if it.FromLatestRun {
 								if fl := auditFetchStatusLabel(it.FetchStatus); fl != "" {
 									softChip(fl)
@@ -241,6 +281,24 @@ func (a *App) deskAuditPage() {
 							}
 						} else if it.Reason != "" {
 							ui.Text(it.Reason).Style(s.FontSize(12), s.TextColor(reasonColor), s.MaxLines(3))
+						}
+						if it.ItemID > 0 {
+							deskRow(func() {
+								switch it.Override {
+								case "include":
+									quietButton(tr("Undo restore")).Disabled(d.auditSaving || d.busy).Style(s.FontSize(11), s.Padding(2, 6), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(tr("Remove the manual restore so normal rules apply again.")).OnClick(a.action(func() { a.setAuditOverride(it.ItemID, "clear") }))
+									quietButton(tr("Mute")).Disabled(d.auditSaving || d.busy).Style(s.FontSize(11), s.Padding(2, 6), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(tr("Ignore this item in this workspace and in future fetches.")).OnClick(a.action(func() { a.setAuditOverride(it.ItemID, "mute") }))
+								case "mute":
+									quietButton(tr("Unmute")).Disabled(d.auditSaving || d.busy).Style(s.FontSize(11), s.Padding(2, 6), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(tr("Allow this item to be considered again.")).OnClick(a.action(func() { a.setAuditOverride(it.ItemID, "clear") }))
+								default:
+									if it.Status != "selected" {
+										quietButton(tr("Restore to candidates")).Disabled(d.auditSaving || d.busy).Style(s.FontSize(11), s.Padding(2, 6), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(tr("Exclude from keyword/time limits and keep this item in the workspace candidate pool, including future refreshes.")).OnClick(a.action(func() { a.setAuditOverride(it.ItemID, "include") }))
+									}
+									if it.Status != "ignored" {
+										quietButton(tr("Mute")).Disabled(d.auditSaving || d.busy).Style(s.FontSize(11), s.Padding(2, 6), s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(tr("Ignore this item in this workspace and in future fetches.")).OnClick(a.action(func() { a.setAuditOverride(it.ItemID, "mute") }))
+									}
+								}
+							})
 						}
 					})
 				}

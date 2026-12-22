@@ -73,8 +73,8 @@ func (a *App) workspacePage() ui.Element {
 					} else {
 						quietButtonDisabled(tr("Fetch sources"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(collectTip).OnClick(a.action(a.collectDesk))
 					}
-					if d.count > 0 && d.clusteredCount < d.count/2 {
-						quietButtonDisabled(tr("AI cluster (%d/%d)", d.clusteredCount, d.count), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(12)).Tooltip(tr("Merge duplicate and cross-lingual coverage of the same story into one topic.")).OnClick(a.action(a.clusterDesk))
+					if d.count > 0 && d.clusteredCount < d.count {
+						quietButtonDisabled(tr("AI cluster (%d/%d)", d.clusteredCount, d.count), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(12)).Tooltip(tr("Merge duplicate and cross-lingual coverage of the same story into one topic. Runs in batches of up to 60 (~20-40s, one model call per batch); you can stop and continue later.")).OnClick(a.action(a.clusterDesk))
 					}
 					rerankTip := tr("Recalculate local topic clustering, scores, and growth from already-stored items without fetching from the network.")
 					iconTextButton(iconRefresh, tr("Re-rank")).Disabled(d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).Tooltip(rerankTip).OnClick(a.action(func() { a.openDesk(d.active.ID, true) }))
@@ -194,6 +194,7 @@ func (a *App) workspacePage() ui.Element {
 		// Stage 1: Discover headers (Today's picks / All topics)
 		if !d.active.Archived && d.err == "" && !d.history && (!narrow || !d.detail) {
 			a.workspaceAlertsBanner()
+			a.clusterStatusBanner()
 			if d.allTopics {
 				a.editorialHeader(narrow)
 			} else {
@@ -215,6 +216,10 @@ func (a *App) workspacePage() ui.Element {
 		visible := d.visible()
 		if !d.allTopics && !d.history {
 			visible = d.dailyPicks()
+		}
+		if !d.history && d.freshHome() && len(visible) > 0 {
+			a.firstRunHome(visible)
+			return
 		}
 		if d.selected >= len(visible) {
 			d.selected = 0
@@ -332,10 +337,44 @@ func (a *App) workspacePage() ui.Element {
 	})
 }
 
+func deriveWorkspaceName(goal string) string {
+	goal = strings.TrimSpace(goal)
+	if goal == "" {
+		return tr("My workspace")
+	}
+	runes := []rune(goal)
+	if len(runes) > 18 {
+		return string(runes[:18]) + "…"
+	}
+	return goal
+}
+
+func (a *App) startOnboardingWorkspace() {
+	d := &a.desk
+	if d.busy {
+		return
+	}
+	goal := strings.TrimSpace(d.onboardGoal)
+	if goal == "" {
+		a.notifyErr(tr("Tell us your domain first (e.g. AI tools and coding)."))
+		return
+	}
+	plat := orDefault(strings.TrimSpace(d.onboardPlatform), "X")
+	if plat != "X" && plat != "小红书" && plat != "公众号" {
+		plat = "X"
+	}
+	w := newEditorialDesk()
+	w.Name = deriveWorkspaceName(goal)
+	w.Goal = goal
+	w.Brief.Audience = strings.TrimSpace(d.onboardAudience)
+	w.Brief.Platform = plat
+	a.saveDesk(w)
+}
+
 func (a *App) deskWelcome() {
 	d := &a.desk
 	ui.ScrollView().Style(s.Grow(1)).Children(func() {
-		ui.Column().Style(s.Gap(16), s.Padding(12, 0, 24, 0), s.MaxWidth(760)).Children(func() {
+		ui.Column().Style(s.Gap(16), s.Padding(12, 0, 24, 0), s.MaxWidth(640)).Children(func() {
 			if d.err != "" {
 				cardSurface(12).Style(s.Padding(14), s.Gap(8)).Children(func() {
 					hint(d.err)
@@ -346,45 +385,49 @@ func (a *App) deskWelcome() {
 			}
 			cardSurface(16).Style(s.Padding(24), s.Gap(14)).Children(func() {
 				ui.Text(tr("Welcome to Creator Workspace")).Style(s.FontSize(20), s.FontWeight(700))
-				hint(tr("Discover high-potential topics early from your subscriptions, analyze angles with AI, draft content, and track performance after publishing."))
-
-				// 4-step workflow overview
-				ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
-					steps := []struct{ num, title, desc string }{
-						{"1", tr("Setup scope"), tr("Pick topics & data sources")},
-						{"2", tr("Discover"), tr("Spot rising trends early")},
-						{"3", tr("Create"), tr("Draft with your voice")},
-						{"4", tr("Review"), tr("Track post metrics")},
-					}
-					for _, st := range steps {
-						ui.Column().Style(s.Grow(1), s.MinWidth(140), s.Padding(10, 12), s.Radius(10), s.Background(bgSubtle()), s.Gap(4)).Children(func() {
-							ui.Text(st.num+". "+st.title).Style(s.FontSize(13), s.FontWeight(650))
-							metaLabel(st.desc)
-						})
-					}
+				hint(tr("Tell Grabby three things. We'll pick sensible defaults for sources, scoring, and today's picks — you can fine-tune everything later."))
+				ui.Field(tr("Your domain / niche"), func() {
+					textInput(&d.onboardGoal).Placeholder(tr("e.g. AI tools and developer productivity"))
 				})
-
-				ui.Divider()
-				ui.Text(tr("Quick start with a template")).Style(s.FontSize(13.5), s.FontWeight(650))
-				ui.Row().Style(s.Gap(8), s.Wrap(true)).Children(func() {
-					primaryButton(tr("AI tools & workflows"), false).OnClick(a.action(func() {
-						d.draft = newEditorialDesk()
-						a.applyAIToolsPreset()
-						d.editing = true
+				ui.Field(tr("Audience"), func() {
+					textInput(&d.onboardAudience).Placeholder(tr("e.g. Developers and indie makers"))
+				})
+				plat := orDefault(d.onboardPlatform, "X")
+				ui.Field(tr("Primary platform"), func() {
+					selectInput(&plat, []string{"X", "小红书", "公众号"}).Style(s.MaxWidth(200)).OnChange(a.action(func() {
+						d.onboardPlatform = plat
 					}))
-					quietButton(tr("Industry trends & deep dives")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() {
+				})
+				deskRow(func() {
+					primaryButton(tr("Start discovering"), d.busy).OnClick(a.action(a.startOnboardingWorkspace))
+					quietButton(tr("More settings")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() {
 						d.draft = newEditorialDesk()
-						a.applyIndustryPreset()
-						d.editing = true
-					}))
-					quietButton(tr("Start from scratch")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() {
-						d.draft = newEditorialDesk()
+						d.draft.Goal = strings.TrimSpace(d.onboardGoal)
+						d.draft.Brief.Audience = strings.TrimSpace(d.onboardAudience)
+						d.draft.Brief.Platform = orDefault(d.onboardPlatform, "X")
+						if d.draft.Goal != "" {
+							d.draft.Name = deriveWorkspaceName(d.draft.Goal)
+						}
 						d.scopeAdvanced = false
 						d.editing = true
 					}))
 				})
+				metaLabel(tr("Existing subscriptions are reused automatically. Add or adjust sources later in Setup."))
 			})
 		})
+	})
+}
+
+func (a *App) clusterStatusBanner() {
+	d := &a.desk
+	if d.active.Archived || d.setupTab != "" || d.count == 0 || d.clusteredCount >= d.count || d.clustering {
+		return
+	}
+	remaining := d.count - d.clusteredCount
+	ui.Row().Style(s.Padding(6, 10), s.Radius(8), s.Background(bgSubtle()), s.Align(s.Center), s.Gap(8), s.Wrap(true)).Children(func() {
+		ui.Text(tr("AI grouping: %d/%d items grouped · %d remaining — similar stories may look split", d.clusteredCount, d.count, remaining)).Style(s.FontSize(11.5), s.TextColor(textSoft()), s.Grow(1), s.MinWidth(0), s.MaxLines(2))
+		quietButtonDisabled(tr("Continue grouping"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11), s.Padding(2, 7)).Tooltip(tr("Batches of up to 60 items, about 20-40 seconds each, one model call per batch. You can stop and continue later.")).OnClick(a.action(a.clusterDesk))
+		quietButton(tr("Details")).Style(s.FontSize(11), s.Padding(2, 7)).OnClick(a.action(func() { d.navigate("ops") }))
 	})
 }
 
@@ -494,6 +537,13 @@ func (a *App) deskEditor() {
 				a.editorialPreset()
 				ui.Field(tr("Workspace name"), func() { textInput(&d.draft.Name).Placeholder(tr("e.g. Weekly creator picks")) })
 				ui.Field(tr("Audience and goal"), func() { textInput(&d.draft.Goal).Placeholder(tr("e.g. Practical tutorials for developers")) })
+				ui.Field(tr("Audience"), func() { textInput(&d.draft.Brief.Audience).Placeholder(tr("e.g. Developers and indie makers")) })
+				editorPlatform := orDefault(d.draft.Brief.Platform, "X")
+				ui.Field(tr("Primary platform"), func() {
+					selectInput(&editorPlatform, []string{"X", "小红书", "公众号"}).Style(s.MaxWidth(200)).OnChange(a.action(func() {
+						d.draft.Brief.Platform = editorPlatform
+					}))
+				})
 				a.editorialTargetsRow()
 			})
 

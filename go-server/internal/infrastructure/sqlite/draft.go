@@ -76,6 +76,12 @@ func (d *Database) EditDraft(workspace int64, e curation.DraftEdit) (curation.Re
 	if e.Checks != nil {
 		r.Checks = e.Checks
 	}
+	if e.SentenceRefs != nil {
+		r.SentenceRefs = e.SentenceRefs
+	} else {
+		// Manual edits keep only citations whose sentence is still present.
+		r.SentenceRefs = curation.FilterSentenceRefs(r.SentenceRefs, r.Draft)
+	}
 	r.Revision++
 	data, err := json.Marshal(r)
 	if err != nil {

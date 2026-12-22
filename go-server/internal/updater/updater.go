@@ -23,9 +23,10 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo"
 )
 
 const (
@@ -276,95 +277,23 @@ func (c *Client) getBytes(ctx context.Context, url string, limit int64) ([]byte,
 	return raw, nil
 }
 
-// CompareVersions compares two dotted versions, returning -1, 0 or 1. It
+// CompareVersions compares two release versions, returning -1, 0 or 1. It
 // understands a leading v, build metadata and semver-style prerelease tags;
 // terms it cannot parse compare as zero.
 func CompareVersions(a, b string) int {
-	ac, ap := parseVersion(a)
-	bc, bp := parseVersion(b)
-	for i := 0; i < len(ac) || i < len(bc); i++ {
-		var av, bv int
-		if i < len(ac) {
-			av = ac[i]
-		}
-		if i < len(bc) {
-			bv = bc[i]
-		}
-		if av != bv {
-			if av < bv {
-				return -1
-			}
-			return 1
-		}
-	}
-	// A release sorts after any prerelease of the same core.
-	switch {
-	case ap == "" && bp == "":
-		return 0
-	case ap == "":
-		return 1
-	case bp == "":
-		return -1
-	}
-	return comparePrerelease(ap, bp)
+	return mygo.CompareUpdateVersions(normalizeVersion(a), normalizeVersion(b))
 }
 
-func parseVersion(v string) (core []int, prerelease string) {
+// normalizeVersion maps a development build or another non-release string to
+// 0.0.0, the version they compare as; mygo compares such words as newer.
+func normalizeVersion(v string) string {
 	v = strings.TrimSpace(v)
 	v = strings.TrimPrefix(v, "v")
 	v = strings.TrimPrefix(v, "V")
-	if i := strings.IndexByte(v, '+'); i >= 0 {
-		v = v[:i]
-	}
-	if i := strings.IndexByte(v, '-'); i >= 0 {
-		prerelease = v[i+1:]
-		v = v[:i]
-	}
 	if !releaseVersionPattern.MatchString(v) {
-		return nil, prerelease
+		return "0.0.0"
 	}
-	for _, part := range strings.Split(v, ".") {
-		n, _ := strconv.Atoi(part)
-		core = append(core, n)
-	}
-	return core, prerelease
-}
-
-func comparePrerelease(a, b string) int {
-	as := strings.Split(a, ".")
-	bs := strings.Split(b, ".")
-	for i := 0; i < len(as) && i < len(bs); i++ {
-		an, aerr := strconv.Atoi(as[i])
-		bn, berr := strconv.Atoi(bs[i])
-		switch {
-		case aerr == nil && berr == nil:
-			if an != bn {
-				if an < bn {
-					return -1
-				}
-				return 1
-			}
-		case aerr == nil:
-			// Numeric identifiers sort before alphanumeric ones.
-			return -1
-		case berr == nil:
-			return 1
-		default:
-			if as[i] != bs[i] {
-				if as[i] < bs[i] {
-					return -1
-				}
-				return 1
-			}
-		}
-	}
-	switch {
-	case len(as) < len(bs):
-		return -1
-	case len(as) > len(bs):
-		return 1
-	}
-	return 0
+	return v
 }
 
 // parseChecksums reads sha256sum output ("<hash>  ./<file>") into a map keyed

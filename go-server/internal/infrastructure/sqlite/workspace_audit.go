@@ -92,6 +92,7 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 		selectedIDs[it.ID] = true
 	}
 	states, _ := d.WorkspaceStates(id)
+	overrides, _ := d.WorkspaceItemOverrides(id)
 
 	candidates := make([]*auditCandidate, 0, 128)
 	byItemID := map[int64]*auditCandidate{}
@@ -331,6 +332,8 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 		"over_candidate_limit",
 		"unmatched",
 		"ignored",
+		"muted",
+		"manual_restore",
 		"selected",
 	}
 	reasonLabels := map[string]string{
@@ -344,12 +347,14 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 		"over_candidate_limit":    "超出候选上限",
 		"unmatched":               "未满足筛选规则",
 		"ignored":                 "已手动忽略",
+		"muted":                   "已标记不再推荐",
+		"manual_restore":          "手动恢复到候选池",
 		"selected":                "已入选",
 	}
 	counts := map[string]int{}
 
 	for _, c := range candidates {
-		res := evaluateAuditCandidate(c, now, brief, feed, feedFilter, includeTerms, excludeTerms, selectedIDs, states, len(selectedItems))
+		res := evaluateAuditCandidate(c, now, brief, feed, feedFilter, includeTerms, excludeTerms, selectedIDs, states, overrides, len(selectedItems))
 		audit.Items = append(audit.Items, res)
 		counts[res.ReasonCode]++
 		switch res.Status {
@@ -419,6 +424,7 @@ func evaluateAuditCandidate(
 	includeTerms, excludeTerms []string,
 	selectedIDs map[int64]bool,
 	states map[int64]string,
+	overrides map[int64]string,
 	selectedTotal int,
 ) curation.SelectionAuditItem {
 	out := curation.SelectionAuditItem{
@@ -433,12 +439,26 @@ func evaluateAuditCandidate(
 		FetchedAt:     c.fetchedAt,
 		FetchStatus:   c.fetchStatus,
 		FromLatestRun: c.fromLatestRun,
+		Override:      overrides[c.itemID],
 	}
 	if out.SourceName == "" {
 		out.SourceName = c.sourceID
 	}
 	if out.Title == "" {
 		out.Title = out.URL
+	}
+
+	switch overrides[c.itemID] {
+	case "mute":
+		out.Status = "excluded"
+		out.ReasonCode = "muted"
+		out.Reason = "已标记为不再推荐（静音），后续抓取也不会进入候选池，可随时取消"
+		return out
+	case "include":
+		out.Status = "selected"
+		out.ReasonCode = "manual_restore"
+		out.Reason = "你已手动恢复到候选池，后续刷新会继续保留"
+		return out
 	}
 
 	if c.itemID > 0 && selectedIDs[c.itemID] {

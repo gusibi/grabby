@@ -111,19 +111,20 @@ func BuildDailyPicks(
 		usedTopicIDs[topicID] = true
 
 		picks = append(picks, curation.DailyPick{
-			TopicID:         topicID,
-			MatchBasis:      basis,
-			Rank:            pos + 1,
-			Score:           g.Score,
-			Title:           g.Title,
-			Reason:          summarizePickReason(g),
-			Sources:         g.Sources,
-			ItemIDs:         slices.Clone(g.IDs),
-			EventKey:        eventKey,
-			ParentKey:       parentKey,
-			Evidence:        ev,
-			BaselineMetrics: baseline,
-			Status:          in.Status,
+			TopicID:            topicID,
+			MatchBasis:         basis,
+			Rank:               pos + 1,
+			Score:              g.Score,
+			Title:              g.Title,
+			Reason:             summarizePickReason(g),
+			Sources:            g.Sources,
+			IndependentSources: g.IndependentSources,
+			ItemIDs:            slices.Clone(g.IDs),
+			EventKey:           eventKey,
+			ParentKey:          parentKey,
+			Evidence:           ev,
+			BaselineMetrics:    baseline,
+			Status:             in.Status,
 		})
 	}
 	return picks

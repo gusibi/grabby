@@ -17,7 +17,7 @@ func TestCapabilityGate(t *testing.T) {
 		e := echo.New()
 		e.Use(capabilityGate(s))
 		ok := func(c echo.Context) error { return c.String(http.StatusOK, "ok") }
-		for _, path := range []string{"/mcp", "/mcp/sse", "/api/extract", "/open/api/items", "/api/browsers/register", "/ws_browser"} {
+		for _, path := range []string{"/mcp", "/mcp/sse", "/api/extract", "/open/api/items", "/api/browsers/register", "/ws_browser", "/api/workspaces/1/drafts/2/cards", "/api/workspaces/1/edit"} {
 			e.Any(path, ok)
 		}
 		return e
@@ -72,6 +72,33 @@ func TestCapabilityGate(t *testing.T) {
 		}
 		if got := request(e, "/mcp/sse", ""); got != http.StatusOK {
 			t.Fatalf("mcp/sse = %d, want 200", got)
+		}
+	})
+
+	t.Run("desktop loopback card studio document", func(t *testing.T) {
+		s := &config.Settings{DesktopMode: true}
+		s.SetServeAPI(false)
+		s.SetInternalToken("ui-token")
+		e := newServer(s)
+
+		local := func(path, internalToken string) int {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.RemoteAddr = "127.0.0.1:45678"
+			if internalToken != "" {
+				req.Header.Set(config.InternalTokenHeader, internalToken)
+			}
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			return rec.Code
+		}
+		if got := local("/api/workspaces/1/drafts/2/cards", ""); got != http.StatusOK {
+			t.Fatalf("card studio document without header = %d, want 200", got)
+		}
+		if got := local("/api/workspaces/1/edit", ""); got != http.StatusNotFound {
+			t.Fatalf("other API without header = %d, want 404", got)
+		}
+		if got := local("/api/workspaces/1/edit", "ui-token"); got != http.StatusOK {
+			t.Fatalf("other API with internal header = %d, want 200", got)
 		}
 	})
 

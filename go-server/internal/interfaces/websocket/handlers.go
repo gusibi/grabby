@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/http"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -189,7 +188,7 @@ func HandleWebSocketCommand(wm *browserws.WebSocketManager, settings *config.Set
 			}
 			logger.Info("Forwarding command to browser", zap.String("command", cmd.Command), zap.String("url", cmd.URL), zap.String("browser", cmd.Browser))
 
-			ctx, cancel := context.WithTimeout(context.Background(), time.Duration(settings.WebsocketTimeout*float64(time.Second)))
+			ctx, cancel := context.WithTimeout(context.Background(), settings.WebsocketTimeoutDuration())
 			resp, err := wm.SendMessage(ctx, &cmd, browserConnID)
 			cancel()
 

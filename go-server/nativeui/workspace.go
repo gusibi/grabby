@@ -46,6 +46,11 @@ type workspaceState struct {
 	auditLoading                       bool
 	auditErr                           string
 	auditFilter                        string
+	auditSaving                        bool
+	mergeTargetID                      int64
+	onboardGoal                        string
+	onboardAudience                    string
+	onboardPlatform                    string
 	previewKey, previewText, quickCost string
 	previewTimer                       *time.Timer
 	readyID                            int64
@@ -91,26 +96,26 @@ type workspaceState struct {
 }
 
 type deskTopic struct {
-	awaitingSample                   bool
-	firstPublished                   time.Time
-	estimated, accelerating          bool
-	platforms, risingPlatforms       []string
-	sourceScore, crossScore          int
-	growth                           []curation.Growth
-	momentum                         int
-	engagement                       int
-	velocity                         int
-	boost                            int
-	items                            []Item
-	sources, score, quality, recency int
-	rawQuality                       int
-	primaryPlatform                  string
-	noise                            bool
-	starred                          bool
-	latest                           time.Time
-	status                           string
-	comparison                       *curation.TopicSample
-	rank                             int
+	awaitingSample                                       bool
+	firstPublished                                       time.Time
+	estimated, accelerating                              bool
+	platforms, risingPlatforms                           []string
+	sourceScore, crossScore                              int
+	growth                                               []curation.Growth
+	momentum                                             int
+	engagement                                           int
+	velocity                                             int
+	boost                                                int
+	items                                                []Item
+	sources, independentSources, score, quality, recency int
+	rawQuality                                           int
+	primaryPlatform                                      string
+	noise                                                bool
+	starred                                              bool
+	latest                                               time.Time
+	status                                               string
+	comparison                                           *curation.TopicSample
+	rank                                                 int
 }
 
 func deskTopics(items []Item, groups []curation.TopicSample) []deskTopic {
@@ -120,7 +125,7 @@ func deskTopics(items []Item, groups []curation.TopicSample) []deskTopic {
 	}
 	var topics []deskTopic
 	for _, g := range groups {
-		t := deskTopic{awaitingSample: g.AwaitingSample, firstPublished: g.FirstPublished, estimated: g.Estimated, accelerating: g.Accelerating, platforms: g.Platforms, risingPlatforms: g.RisingPlatforms, sourceScore: g.SourceScore, crossScore: g.CrossScore, growth: g.Growth, momentum: g.Momentum, engagement: g.Engagement, velocity: g.Velocity, boost: g.Boost, rank: g.Rank, latest: g.Latest, quality: g.Quality, rawQuality: g.RawQuality, primaryPlatform: g.PrimaryPlatform, noise: g.Noise, recency: g.Recency, sources: g.Sources, score: g.Score}
+		t := deskTopic{awaitingSample: g.AwaitingSample, firstPublished: g.FirstPublished, estimated: g.Estimated, accelerating: g.Accelerating, platforms: g.Platforms, risingPlatforms: g.RisingPlatforms, sourceScore: g.SourceScore, crossScore: g.CrossScore, growth: g.Growth, momentum: g.Momentum, engagement: g.Engagement, velocity: g.Velocity, boost: g.Boost, rank: g.Rank, latest: g.Latest, quality: g.Quality, rawQuality: g.RawQuality, primaryPlatform: g.PrimaryPlatform, noise: g.Noise, recency: g.Recency, sources: g.Sources, independentSources: g.IndependentSources, score: g.Score}
 		for _, id := range g.IDs {
 			if it, ok := byID[id]; ok {
 				t.items = append(t.items, it)
@@ -132,6 +137,26 @@ func deskTopics(items []Item, groups []curation.TopicSample) []deskTopic {
 		}
 	}
 	return topics
+}
+
+func (t deskTopic) independent() int {
+	if t.independentSources > 0 {
+		return t.independentSources
+	}
+	return t.sources
+}
+
+func (s *workspaceState) hasDrafts() bool {
+	for _, r := range s.results {
+		if r.IsDraft() && !r.Trashed {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *workspaceState) freshHome() bool {
+	return !s.allTopics && !s.history && !s.active.Archived && !s.hasDrafts() && strings.TrimSpace(s.active.Brief.Platform) != ""
 }
 
 func (s *workspaceState) visible() []int {
@@ -277,7 +302,11 @@ func (a *App) openDesk(id int64, refresh bool) {
 					next.pages = s.pages
 					next.restorePage(s.currentTab())
 				}
-				next.target = s.target
+				if s.active.ID == next.active.ID {
+					next.target = s.target
+				} else {
+					next.target = next.active.Brief.Platform
+				}
 				next.tone = s.tone
 				next.templateID = s.templateID
 				next.cardMode = s.cardMode
@@ -359,7 +388,7 @@ func (a *App) writeDesk(t deskTopic, format string) {
 			}
 		}
 	}
-	g := curation.Generation{Platform: orDefault(d.target, "X"), Tone: d.tone, TemplateID: d.templateID, WorkspaceID: d.active.ID, Format: format, ItemIDs: ids[:min(8, len(ids))]}
+	g := curation.Generation{Platform: orDefault(orDefault(d.target, d.active.Brief.Platform), "X"), Tone: d.tone, TemplateID: d.templateID, WorkspaceID: d.active.ID, Format: format, ItemIDs: ids[:min(8, len(ids))]}
 	if p := d.pitch(t); p != nil {
 		g.Angle = p.Title + " · " + p.Hook
 	}
@@ -510,7 +539,7 @@ func (a *App) rewriteDeskDraft(draftID int64, instruction, targetPlatform, targe
 				st.failed = false
 				st.conflict = false
 				st.err = ""
-				if targetPlatform == "" && instruction != "humanize" && instruction != "hook" && instruction != "shorter" {
+				if targetPlatform == "" && instruction != "humanize" && instruction != "hook" && instruction != "shorter" && instruction != "fit" {
 					st.rewrite = ""
 				}
 			}
@@ -713,6 +742,45 @@ func (a *App) collectDesk() {
 	}()
 }
 
+type clusterBoardPayload struct {
+	Benchmarks       []Item
+	Items            []Item
+	Runs             []curation.Snapshot
+	States           map[int64]string
+	Sources          []curation.WorkspaceSourceStatus
+	SuggestedSources []curation.WorkspaceSourceStatus
+	Creators         []curation.CreatorSummary `json:"creators"`
+	ClusteredCount   int                       `json:"clustered_count"`
+}
+
+type clusterResponse struct {
+	Clustered      int                 `json:"clustered"`
+	Remaining      int                 `json:"remaining"`
+	Total          int                 `json:"total"`
+	ClusteredTotal int                 `json:"clustered_total"`
+	Topics         int                 `json:"topics"`
+	Board          clusterBoardPayload `json:"board"`
+}
+
+func (d *workspaceState) applyClusterBoard(b clusterBoardPayload) int {
+	before := len(d.topics)
+	d.benchmarks = b.Benchmarks
+	d.sources = b.Sources
+	d.suggestedSources = b.SuggestedSources
+	d.creators = b.Creators
+	d.clusteredCount = b.ClusteredCount
+	d.runs = b.Runs
+	d.updated = time.Now()
+	d.count = len(b.Items)
+	if len(d.runs) > 0 {
+		d.topics = deskTopics(b.Items, d.runs[0].Groups)
+	} else {
+		d.topics = nil
+	}
+	d.applySamples(b.States)
+	return before
+}
+
 func (a *App) clusterDesk() {
 	d := &a.desk
 	if d.taskBusy() || d.active.ID == 0 || d.active.Archived {
@@ -722,22 +790,45 @@ func (a *App) clusterDesk() {
 	d.statusNote = tr("Clustering topics with AI…")
 	id := d.active.ID
 	seq := d.seq
+	beforeTopics := len(d.topics)
 	a.startDeskActivityPoll(id, seq)
 	go func() {
-		var resp struct {
-			Clustered int `json:"clustered"`
-			Board     struct {
-				Benchmarks       []Item
-				Items            []Item
-				Runs             []curation.Snapshot
-				States           map[int64]string
-				Sources          []curation.WorkspaceSourceStatus
-				SuggestedSources []curation.WorkspaceSourceStatus
-				Creators         []curation.CreatorSummary `json:"creators"`
-				ClusteredCount   int                       `json:"clustered_count"`
-			} `json:"board"`
+		totalClustered := 0
+		applied := false
+		var last clusterResponse
+		for batch := 0; batch < 60; batch++ {
+			var resp clusterResponse
+			err := a.client.postLong(fmt.Sprintf("/api/workspaces/%d/cluster", id), nil, &resp)
+			if err != nil {
+				errCopy := err
+				a.post(func() {
+					if d.seq != seq {
+						return
+					}
+					d.clustering = false
+					d.statusNote = ""
+					a.refreshDeskActivity(id, seq)
+					a.notifyErr(errCopy.Error())
+				})
+				return
+			}
+			last = resp
+			applied = true
+			totalClustered += resp.Clustered
+			batchResp := resp
+			a.post(func() {
+				if d.seq != seq {
+					return
+				}
+				d.applyClusterBoard(batchResp.Board)
+				if batchResp.Remaining > 0 {
+					d.statusNote = tr("Clustering with AI: %d/%d grouped · %d remaining (up to 60 per batch, ~20-40s, 1 model call per batch)…", batchResp.ClusteredTotal, batchResp.Total, batchResp.Remaining)
+				}
+			})
+			if resp.Remaining <= 0 || resp.Clustered == 0 {
+				break
+			}
 		}
-		err := a.client.postLong(fmt.Sprintf("/api/workspaces/%d/cluster", id), nil, &resp)
 		a.post(func() {
 			if d.seq != seq {
 				return
@@ -745,27 +836,20 @@ func (a *App) clusterDesk() {
 			d.clustering = false
 			d.statusNote = ""
 			a.refreshDeskActivity(id, seq)
-			if err != nil {
-				a.notifyErr(err.Error())
+			if !applied {
 				return
 			}
-			before := len(d.topics)
-			d.benchmarks = resp.Board.Benchmarks
-			d.sources = resp.Board.Sources
-			d.suggestedSources = resp.Board.SuggestedSources
-			d.creators = resp.Board.Creators
-			d.clusteredCount = resp.Board.ClusteredCount
-			d.runs = resp.Board.Runs
-			d.updated = time.Now()
-			d.count = len(resp.Board.Items)
-			if len(d.runs) > 0 {
-				d.topics = deskTopics(resp.Board.Items, d.runs[0].Groups)
-			}
-			d.applySamples(resp.Board.States)
-			if resp.Clustered == 0 {
-				a.notify(tr("All current items are already semantically clustered."))
+			d.applyClusterBoard(last.Board)
+			if totalClustered == 0 {
+				if last.Remaining > 0 {
+					a.notify(tr("AI returned no new groups · %d items still ungrouped. Retry later.", last.Remaining))
+				} else {
+					a.notify(tr("All current items are already semantically clustered."))
+				}
+			} else if last.Remaining > 0 {
+				a.notify(tr("Clustered %d new items · topics %d → %d · %d still ungrouped", totalClustered, beforeTopics, len(d.topics), last.Remaining))
 			} else {
-				a.notify(tr("Clustered %d new items · topics %d → %d", resp.Clustered, before, len(d.topics)))
+				a.notify(tr("Clustered %d new items · topics %d → %d", totalClustered, beforeTopics, len(d.topics)))
 			}
 		})
 	}()

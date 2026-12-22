@@ -97,7 +97,7 @@ func (a *App) pluginsSettingsTab() {
 				ui.Text(tr("Plugins folder")).Style(s.FontSize(12), s.TextColor(textSoft()))
 				ui.Text(a.pluginsDir).Style(s.FontSize(11.5), s.Font("monospace"), s.TextColor(textFaint()), s.Grow(1), s.MaxLines(1))
 				quietButton(tr("Open folder")).Style(s.FontSize(11)).OnClick(a.action(func() {
-					_ = openExternal(a.pluginsDir)
+					_ = openPath(a.pluginsDir)
 				}))
 			})
 		}

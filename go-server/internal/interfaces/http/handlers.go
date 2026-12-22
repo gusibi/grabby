@@ -47,6 +47,7 @@ func RegisterHandlers(openAPI, api *echo.Group, deps Dependencies) {
 	api.GET("/logs", h.listLogs)
 	api.GET("/logs/:id", h.getLogDetail)
 	openAPI.GET("/stats", h.stats)
+	api.GET("/media/*", h.getMedia)
 }
 
 func (h *contentHandlers) health(c echo.Context) error {

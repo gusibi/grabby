@@ -28,6 +28,7 @@ import (
 	"go-server/internal/domain/item"
 	"go-server/internal/domain/source"
 	"go-server/internal/infrastructure/browserws"
+	"go-server/internal/infrastructure/media"
 	"go-server/internal/infrastructure/sqlite"
 	"go-server/internal/ingestion"
 )
@@ -91,6 +92,7 @@ type Scraper struct {
 	logger      *zap.Logger
 	aiEngine    *appai.AIEngine
 	transcriber *transcribe.Transcriber
+	mediaStore  *media.Store
 	youtube     *YouTubeAdapter
 	podcast     *PodcastAdapter
 	twitter     *TwitterAdapter
@@ -178,6 +180,25 @@ func (s *Scraper) ValidateSourceConfig(sourceType, configJSON string) error {
 // Transcriber returns the shared audio/video transcriber instance.
 func (s *Scraper) Transcriber() *transcribe.Transcriber {
 	return s.transcriber
+}
+
+// SetMediaDir configures where scraped images are mirrored on disk. An empty
+// directory disables media mirroring (used by tests and headless setups that
+// do not need the reader media route).
+func (s *Scraper) SetMediaDir(dir string) {
+	if strings.TrimSpace(dir) == "" {
+		s.mediaStore = nil
+		return
+	}
+	s.mediaStore = media.NewStore(dir)
+}
+
+// MediaStore returns the shared local media store, or nil when not configured.
+func (s *Scraper) MediaStore() *media.Store {
+	if s == nil {
+		return nil
+	}
+	return s.mediaStore
 }
 
 // ScrapeSource triggers a manual scrape (the default entry point retained for

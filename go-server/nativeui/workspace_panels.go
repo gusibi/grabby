@@ -61,7 +61,7 @@ func (d *workspaceState) trend(t deskTopic) string {
 	return prefix + tr("Items %+d · Sources %+d", len(t.items)-len(t.comparison.IDs), t.sources-t.comparison.Sources)
 }
 func (d *workspaceState) topicMeta(t deskTopic) string {
-	meta := tr("%d sources · %d items · %d pts", t.sources, len(t.items), t.score) + "   " + timeAgo(t.latest)
+	meta := tr("%d sources (%d independent) · %d items · %d pts", t.sources, t.independent(), len(t.items), t.score) + "   " + timeAgo(t.latest)
 	if t.status != "" {
 		meta += "   " + stageLabels()[stageIndex(t.status)]
 	}

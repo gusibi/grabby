@@ -228,6 +228,9 @@ type App struct {
 	// langPref is the interface language preference; "auto" follows the
 	// system. uiLanguage in i18n.go resolves it for the frame.
 	langPref Language
+	// wsTimeoutSeconds is the live browser WebSocket timeout (5-300s, default 30s).
+	wsTimeoutSeconds int
+	wsTimeoutInput   string
 	// consentAsk is shown when the user enables AI without having agreed to
 	// send content to their model provider yet.
 	consentAsk bool
@@ -257,6 +260,11 @@ type App struct {
 	readerWV   *mygo.WebView
 	readerDocs *readerServer
 	appIcon    ui.ImageSource
+
+	// Card studio is rendered as a full-window in-app view while open, with
+	// its WebView kept alive hidden between openings.
+	cardStudio   CardStudio
+	cardStudioWV *mygo.WebView
 
 	// Reader enhancement results are cached per item in memory so switching
 	// back to an article does not spend tokens again.
@@ -413,6 +421,8 @@ func (a *App) SetIconPNG(data []byte) {
 // It runs on the UI thread, after NewWindow returned.
 func (a *App) Start(win *mygo.Window) {
 	a.win = win
+	a.cardStudio = CardStudio{}
+	a.cardStudioWV = nil
 	defer a.invalidateView()
 	win.OnShow(func() {
 		a.browserRefresh.invalidate()
@@ -428,6 +438,8 @@ func (a *App) Start(win *mygo.Window) {
 	a.onboardingDone = cfg.OnboardingDone
 	a.aiConsent = cfg.AIConsent
 	a.langPref = normalizeLanguage(cfg.Language)
+	a.wsTimeoutSeconds = cfg.WebsocketTimeout()
+	a.wsTimeoutInput = fmt.Sprintf("%d", a.wsTimeoutSeconds)
 	a.applyLanguage()
 	// Keep MyGO's own menus and controls on the same language the interface
 	// files choose, even when the choice came from desktop-settings.json rather
@@ -476,6 +488,22 @@ func (a *App) View() {
 		a.uiContext = nil
 	})
 	a.bindShortcuts()
+	ui.DynamicOn(a.shellKey, func(key shellViewKey) {
+		if key.studio {
+			a.cardStudioPage(key.title)
+			return
+		}
+		a.shell()
+	})
+	ui.Dynamic(func() {
+		a.viewRevision.Get()
+		a.applyLanguage()
+		a.dialogs()
+	})
+}
+
+// shell draws the normal sidebar, header and page.
+func (a *App) shell() {
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
 		ui.Dynamic(func() {
 			a.viewRevision.Get()
@@ -495,11 +523,6 @@ func (a *App) View() {
 			})
 			a.pageArea()
 		})
-	})
-	ui.Dynamic(func() {
-		a.viewRevision.Get()
-		a.applyLanguage()
-		a.dialogs()
 	})
 }
 
@@ -903,6 +926,9 @@ func (a *App) navigateFromSidebar(view string) {
 }
 
 func (a *App) navigate(view string) {
+	if a.cardStudio.Open {
+		a.closeCardStudio()
+	}
 	switch view {
 	case "news", "ai", "apihub":
 		a.showSidebarTools = true
@@ -950,7 +976,9 @@ func (a *App) header() {
 	if a.view == "subscriptions" {
 		titles[a.view] = a.subscriptionTitle()
 	}
-	ui.Row().Style(s.Height(60), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.Align(s.Stretch), s.BorderWidth(0, 0, 1, 0)).Children(func() {
+	// The whole header strip moves the window, like the sidebar's top strip;
+	// buttons in headerActions still take their own clicks.
+	ui.Row().Style(s.Height(60), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.Align(s.Stretch), s.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
 		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Children(func() {
 			ui.Row().Style(s.Width(a.pageWidth), s.Padding(0, 30), s.Align(s.Center)).Children(func() {
 				ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {

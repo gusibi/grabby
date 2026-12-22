@@ -709,12 +709,16 @@ func TestWorkspaceOnboardingAndChecklist(t *testing.T) {
 			f.Close()
 		}
 	}
-	if err := tt.Click("AI 工具与实战工作流"); err != nil {
+	a.desk.onboardGoal = "AI 工具与实战工作流"
+	a.desk.onboardAudience = "开发者"
+	a.desk.onboardPlatform = "小红书"
+	tt.Frame()
+	if err := tt.Click("更多设置"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !a.desk.editing || a.desk.draft.Name == "" {
-		t.Fatal("template did not open prefilled editor")
+	if !a.desk.editing || a.desk.draft.Name == "" || a.desk.draft.Brief.Platform != "小红书" {
+		t.Fatal("onboarding did not open prefilled editor")
 	}
 
 	// Empty workspace checklist when workspace exists with 0 topics

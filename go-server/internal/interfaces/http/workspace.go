@@ -446,8 +446,19 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 			afterTopics = len(board.Runs[0].Groups)
 		}
 		summary := fmt.Sprintf("AI 归类完成：新缓存 %d 条（总缓存 %d/%d）· 话题 %d → %d", clustered, board.ClusteredCount, len(board.Items), beforeTopics, afterTopics)
+		remaining := len(board.Items) - board.ClusteredCount
+		if remaining > 0 {
+			summary += fmt.Sprintf(" · 还有 %d 条待归类", remaining)
+		}
 		tracker.Finish(id, taskID, summary, "")
-		return c.JSON(200, map[string]any{"clustered": clustered, "board": board})
+		return c.JSON(200, map[string]any{
+			"clustered":       clustered,
+			"remaining":       remaining,
+			"total":           len(board.Items),
+			"clustered_total": board.ClusteredCount,
+			"topics":          afterTopics,
+			"board":           board,
+		})
 	})
 	api.POST("/workspaces/:id/state", func(c echo.Context) error {
 		id, err := paramInt64(c)
@@ -506,6 +517,76 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 			return detailErr(c, 400, "无法读取入选说明，请确认工作台可用")
 		}
 		return c.JSON(200, audit)
+	})
+	api.POST("/workspaces/:id/items/override", func(c echo.Context) error {
+		id, err := paramInt64(c)
+		if err != nil {
+			return err
+		}
+		var req struct {
+			ItemID int64  `json:"item_id"`
+			Action string `json:"action"`
+		}
+		if c.Bind(&req) != nil || req.ItemID <= 0 {
+			return detailErr(c, 400, "无效的素材操作")
+		}
+		switch req.Action {
+		case "", "clear", "include", "mute":
+		default:
+			return detailErr(c, 400, "无效的素材操作")
+		}
+		action := req.Action
+		if action == "clear" {
+			action = ""
+		}
+		if err := d.DB.SetWorkspaceItemOverride(id, req.ItemID, action); err != nil {
+			return detailErr(c, 409, "保存失败，素材可能已被清理")
+		}
+		return c.NoContent(204)
+	})
+	api.POST("/workspaces/:id/topics/group", func(c echo.Context) error {
+		id, err := paramInt64(c)
+		if err != nil {
+			return err
+		}
+		var req struct {
+			Action  string  `json:"action"`
+			ItemIDs []int64 `json:"item_ids"`
+		}
+		if c.Bind(&req) != nil || len(req.ItemIDs) == 0 || len(req.ItemIDs) > 200 {
+			return detailErr(c, 400, "无效的话题操作")
+		}
+		var groupKey string
+		switch req.Action {
+		case "split":
+			if len(req.ItemIDs) != 1 {
+				return detailErr(c, 400, "拆出话题只能选择一条素材")
+			}
+			groupKey = fmt.Sprintf("manual:split:%d", req.ItemIDs[0])
+		case "merge":
+			if len(req.ItemIDs) < 2 {
+				return detailErr(c, 400, "合并话题至少需要两条素材")
+			}
+			minID := req.ItemIDs[0]
+			for _, iid := range req.ItemIDs[1:] {
+				if iid < minID {
+					minID = iid
+				}
+			}
+			groupKey = fmt.Sprintf("manual:merge:%d", minID)
+		case "reset":
+			groupKey = ""
+		default:
+			return detailErr(c, 400, "无效的话题操作")
+		}
+		if err := d.DB.SetWorkspaceTopicGroup(id, req.ItemIDs, groupKey); err != nil {
+			return detailErr(c, 409, "保存失败，素材可能已被清理")
+		}
+		board, err := workspace.Run(d.DB, id, "view", time.Now())
+		if err != nil {
+			return detailErr(c, 400, "刷新工作台失败")
+		}
+		return c.JSON(200, board)
 	})
 	api.GET("/workspaces/:id/results", func(c echo.Context) error {
 		id, err := strconv.ParseInt(c.Param("id"), 10, 64)
@@ -651,6 +732,10 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 		if titleOpts == nil {
 			titleOpts = []string{}
 		}
+		sentenceRefs := rewritten.SentenceRefs
+		if sentenceRefs == nil {
+			sentenceRefs = []curation.SentenceRef{}
+		}
 		saved, err := d.DB.EditDraft(wsID, curation.DraftEdit{
 			ID:           current.ID,
 			Revision:     current.Revision,
@@ -661,6 +746,7 @@ func registerWorkspaces(api *echo.Group, d Dependencies) {
 			Format:       rewritten.Format,
 			TitleOptions: titleOpts,
 			Checks:       checks,
+			SentenceRefs: sentenceRefs,
 		})
 		if err != nil {
 			tracker.Finish(wsID, taskID, "", err.Error())

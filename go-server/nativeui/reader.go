@@ -562,6 +562,7 @@ func (a *App) buildReaderPageAt(it Item, detail ItemDetail, an *Analysis, transl
 			body = plainTextHTML(it.Summary)
 		}
 	}
+	body = rewriteLocalMediaImages(body, localMediaURLs(it.Metadata), a.mediaBaseURL())
 	var translations []string
 	if translation != nil {
 		translations = translation.Translations
@@ -590,6 +591,77 @@ func modeOrDefault(mode string) string {
 		return mode
 	}
 	return "off"
+}
+
+// localMediaURLs returns the scraped-URL -> local-server-path mapping stored by
+// providers that mirror images (currently Xiaohongshu).
+func localMediaURLs(metadata string) map[string]string {
+	if strings.TrimSpace(metadata) == "" {
+		return nil
+	}
+	var meta struct {
+		LocalImages map[string]string `json:"local_images"`
+	}
+	if err := json.Unmarshal([]byte(metadata), &meta); err != nil || len(meta.LocalImages) == 0 {
+		return nil
+	}
+	return meta.LocalImages
+}
+
+func (a *App) mediaBaseURL() string {
+	if a == nil || a.client == nil {
+		return ""
+	}
+	return strings.TrimRight(a.client.base, "/")
+}
+
+// rewriteLocalMediaImages swaps remote <img src> URLs for the local media
+// route so expired signed CDN URLs and cleartext remote images still render in
+// the reader WebView.
+func rewriteLocalMediaImages(bodyHTML string, local map[string]string, base string) string {
+	if strings.TrimSpace(bodyHTML) == "" || len(local) == 0 {
+		return bodyHTML
+	}
+	ctx := &nethtml.Node{Type: nethtml.ElementNode, Data: "div", DataAtom: atom.Div}
+	nodes, err := nethtml.ParseFragment(strings.NewReader(bodyHTML), ctx)
+	if err != nil || len(nodes) == 0 {
+		return bodyHTML
+	}
+	changed := false
+	var walk func(*nethtml.Node)
+	walk = func(n *nethtml.Node) {
+		if n.Type == nethtml.ElementNode && n.Data == "img" {
+			for i := range n.Attr {
+				if n.Attr[i].Key != "src" {
+					continue
+				}
+				if path, ok := local[strings.TrimSpace(n.Attr[i].Val)]; ok && strings.TrimSpace(path) != "" {
+					if base != "" && strings.HasPrefix(path, "/") {
+						path = base + path
+					}
+					if n.Attr[i].Val != path {
+						n.Attr[i].Val = path
+						changed = true
+					}
+				}
+				break
+			}
+		}
+		for child := n.FirstChild; child != nil; child = child.NextSibling {
+			walk(child)
+		}
+	}
+	for _, n := range nodes {
+		walk(n)
+	}
+	if !changed {
+		return bodyHTML
+	}
+	var b strings.Builder
+	for _, n := range nodes {
+		_ = nethtml.Render(&b, n)
+	}
+	return b.String()
 }
 
 // plainTextHTML keeps the paragraph structure of plain-text items instead of

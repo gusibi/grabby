@@ -105,3 +105,6 @@ go-server/rsrc_windows_*.syso
 
 # Locally generated podcast audio files
 go-server/podcasts/
+
+# Locally mirrored media cache (downloaded images)
+go-server/media/

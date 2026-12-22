@@ -102,6 +102,9 @@ func main() {
 	desktopCfg := config.LoadDesktopSettings()
 	_ = os.Setenv("GRABBY_ADMIN_KEY", "")
 	_ = os.Setenv("GRABBY_API_TOKEN", desktopCfg.APIToken)
+	// Likewise own WEBSOCKET_TIMEOUT so a stale value in .env (e.g. 5.0)
+	// cannot override the in-app default (30s) or user-configured timeout.
+	_ = os.Setenv("WEBSOCKET_TIMEOUT", fmt.Sprintf("%d", desktopCfg.WebsocketTimeout()))
 
 	// Loopback by default. The in-app setting (or GRABBY_DESKTOP_HOST) can
 	// expose the API to the LAN, but only together with a token: /ws_command
@@ -177,7 +180,6 @@ func main() {
 	}
 
 	var mainWindow *mygo.Window
-	var quitting bool
 	var nativeApp *nativeui.App
 
 	openMainWindow := func() {
@@ -208,7 +210,7 @@ func main() {
 		win := mygo.NewWindow(opts)
 		nativeApp.Start(win)
 		win.OnClose(func(e *mygo.CloseEvent) {
-			if quitting {
+			if e.Quitting {
 				mainWindow = nil
 				return
 			}
@@ -220,7 +222,6 @@ func main() {
 		mainWindow = win
 	}
 
-	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) { quitting = true })
 	// Registering this listener stops MyGO from quitting when the last window
 	// closes; the tray is the way out.
 	mygo.App.OnWindowAllClosed(func() {})

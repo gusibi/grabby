@@ -4,11 +4,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"go-server/internal/config"
 )
 
 // settingsTabs splits the settings page into the kinds of setting it holds.
@@ -186,6 +190,7 @@ func (a *App) settingsView() ui.Element {
 							a.changeLanguage(langs[idx].id)
 						}))
 					})
+					a.browserTimeoutSection()
 					a.settingsSection(tr("Service status"), tr("HTTP, WebSocket and MCP start with the app. Closing the window keeps it in the tray; quit from the tray to stop the server."), func() {
 						status := tr("Running")
 						if a.health.Status != "" && a.health.Status != "ok" {
@@ -211,6 +216,61 @@ func (a *App) settingsView() ui.Element {
 			})
 		})
 	})
+}
+
+// browserTimeoutSection draws the default browser-extension WebSocket timeout
+// setting (5–300s, default 30s). Changes apply immediately without restarting.
+func (a *App) browserTimeoutSection() {
+	if a.wsTimeoutSeconds <= 0 {
+		a.wsTimeoutSeconds = config.DefaultWebsocketTimeoutSeconds
+	}
+	if a.wsTimeoutInput == "" {
+		a.wsTimeoutInput = fmt.Sprintf("%d", a.wsTimeoutSeconds)
+	}
+	presets := []int{15, 30, 60, 120}
+	a.settingsSection(
+		tr("Default request timeout"),
+		tr("Maximum time to wait for the browser extension to respond (used by MCP and WebSocket captures). Applies immediately without restarting."),
+		func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				for _, sec := range presets {
+					sec := sec
+					label := fmt.Sprintf("%ds", sec)
+					if a.wsTimeoutSeconds == sec {
+						primaryButton(label, false).Style(s.FontSize(12)).OnClick(a.action(func() {
+							a.saveWebsocketTimeout(sec)
+						}))
+					} else {
+						quietButton(label).Style(s.FontSize(12)).OnClick(a.action(func() {
+							a.saveWebsocketTimeout(sec)
+						}))
+					}
+				}
+				textInput(&a.wsTimeoutInput).Placeholder("30").Style(s.Width(72), s.Font("monospace"))
+				ui.Text(tr("seconds")).Style(s.FontSize(12), s.TextColor(textSoft()))
+				quietButton(tr("Save")).Style(s.FontSize(12)).OnClick(a.action(func() {
+					parsed, err := strconv.Atoi(strings.TrimSpace(a.wsTimeoutInput))
+					if err != nil {
+						a.notifyErr(tr("Enter a whole number between 5 and 300 seconds."))
+						return
+					}
+					a.saveWebsocketTimeout(parsed)
+				}))
+			})
+			hint(tr("Range: 5–300 seconds (default 30s). Overrides WEBSOCKET_TIMEOUT in .env for the desktop app."))
+		},
+	)
+}
+
+func (a *App) saveWebsocketTimeout(seconds int) {
+	clamped := config.ClampWebsocketTimeoutSeconds(seconds)
+	a.wsTimeoutSeconds = clamped
+	a.wsTimeoutInput = fmt.Sprintf("%d", clamped)
+	a.saveDesktopPrefs(func(cfg *config.DesktopSettings) {
+		cfg.WebsocketTimeoutSeconds = clamped
+	})
+	config.GetSettings().SetWebsocketTimeoutSeconds(clamped)
+	a.notify(fmt.Sprintf(tr("Default timeout updated to %d seconds."), clamped))
 }
 
 // asrSection draws the speech-to-text card: mode, endpoint, and the local

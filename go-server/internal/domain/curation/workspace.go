@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode"
 
 	"go-server/internal/domain/item"
 )
@@ -37,6 +38,48 @@ type Pitch struct {
 	Citation                    int
 	ItemID                      int64
 }
+type SentenceRef struct {
+	Text       string     `json:"text"`
+	Citations  []int      `json:"citations,omitempty"`
+	Evidence   []Evidence `json:"evidence,omitempty"`
+	Unverified bool       `json:"unverified,omitempty"`
+	Note       string     `json:"note,omitempty"`
+}
+
+func normalizeSentenceKey(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// FilterSentenceRefs keeps only references whose sentence still appears in the
+// edited draft, so manual edits do not leave stale per-sentence citations.
+func FilterSentenceRefs(refs []SentenceRef, draft string) []SentenceRef {
+	if len(refs) == 0 {
+		return nil
+	}
+	haystack := normalizeSentenceKey(draft)
+	if haystack == "" {
+		return nil
+	}
+	out := make([]SentenceRef, 0, len(refs))
+	for _, ref := range refs {
+		key := normalizeSentenceKey(ref.Text)
+		if key == "" || !strings.Contains(haystack, key) {
+			continue
+		}
+		out = append(out, ref)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
 type Observation struct {
 	At      time.Time
 	Metrics Metrics
@@ -54,9 +97,10 @@ type DraftEdit struct {
 	Feedback           *Metrics
 	ID, Revision       int64
 	Title, Draft, Link string
-	Platform, Format   string   `json:",omitempty"`
-	TitleOptions       []string `json:",omitempty"`
-	Checks             []string `json:",omitempty"`
+	Platform, Format   string        `json:",omitempty"`
+	TitleOptions       []string      `json:",omitempty"`
+	Checks             []string      `json:",omitempty"`
+	SentenceRefs       []SentenceRef `json:",omitempty"`
 }
 
 type RewriteRequest struct {
@@ -90,6 +134,7 @@ type Result struct {
 	Title, Reason, Draft, Format, Model, Goal string
 	Question, Feed                            string
 	Evidence                                  []Evidence
+	SentenceRefs                              []SentenceRef `json:",omitempty"`
 	Created                                   time.Time
 }
 
@@ -126,6 +171,7 @@ type TopicSample struct {
 	Boost                         int
 	IDs                           []int64
 	Sources                       int
+	IndependentSources            int
 	Rank, Score, Quality, Recency int
 	RawQuality                    int    `json:",omitempty"`
 	PrimaryPlatform               string `json:",omitempty"`
@@ -143,7 +189,9 @@ type WorkspaceSourceStatus struct {
 	Direct        bool       `json:"direct"`
 	RecentItems   int        `json:"recent_items"`
 	LastFetchedAt *time.Time `json:"last_fetched_at,omitempty"`
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 	LastError     string     `json:"last_error,omitempty"`
+	ErrorKind     string     `json:"error_kind,omitempty"`
 }
 
 type CollectSourceResult struct {
@@ -247,6 +295,7 @@ type Brief struct {
 	Samples []string
 	item.EditorialFilter
 	Accounts, Audience, Style, Avoid string
+	Platform                         string `json:",omitempty"`
 	Posts, Articles, Videos          int
 	Weights                          *ScoreWeights `json:",omitempty"`
 }

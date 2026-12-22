@@ -47,6 +47,9 @@ func (a *App) bindTriageShortcuts() {
 }
 
 func (a *App) shortcutGo(view string) {
+	if a.cardStudio.Open {
+		return
+	}
 	if a.win == nil {
 		a.navigateFromSidebar(view)
 		return
@@ -66,6 +69,10 @@ func (a *App) shortcutRefresh() {
 		return
 	}
 	a.post(func() {
+		if a.cardStudio.Open {
+			a.reloadCardStudio()
+			return
+		}
 		switch a.view {
 		case "workspace":
 			if !a.desk.busy && !a.desk.editing {
@@ -85,6 +92,8 @@ func (a *App) shortcutEscape() {
 	}
 	a.post(func() {
 		switch {
+		case a.cardStudio.Open:
+			a.closeCardStudio()
 		case a.chat.Open:
 			a.chat.Open = false
 			a.chat.Draft = ""
@@ -129,7 +138,7 @@ func (a *App) selectedTriageIndex(items []Item) int {
 }
 
 func (a *App) canTriage() bool {
-	if a.reader.Open || a.chat.Open || a.sourceDialogOpen || a.saveFeedDialogOpen {
+	if a.cardStudio.Open || a.reader.Open || a.chat.Open || a.sourceDialogOpen || a.saveFeedDialogOpen {
 		return false
 	}
 	return a.view == "today" || a.view == "library" || a.view == "subscriptions" || a.view == "readlater"

@@ -162,9 +162,226 @@ func Likes(ctx context.Context, wm Sender, logger *zap.Logger, opts Options) ([]
 }
 
 // LikesDetailed is Likes plus response diagnostics.
+//
+// As of X's Relay/TanStack Start migration, https://x.com/i/history/likes
+// embeds the first page of liked tweets (cursor=null, ~20 items) inside the
+// SSR HTML response (in a serialized JSON string containing
+// "favorites_by_time_timeline_v2") without firing a fetch/XHR for page 1.
+// Subsequent pages are fetched via GraphQL operation "likesQuery" (lowercase),
+// whereas the legacy page used "Likes". We therefore fetch the SSR HTML first
+// via fetchInPage to avoid missing the newest likes, then intercept
+// "Likes"/"likesQuery" for remaining pages when more than the first page is
+// requested (or when SSR returns no embedded timeline).
 func LikesDetailed(ctx context.Context, wm Sender, logger *zap.Logger, opts Options) (FetchResult, error) {
 	const pageURL = "https://x.com/i/history/likes"
-	return runIntercept(ctx, wm, logger, opts.Browser, pageURL, []string{"Likes"}, opts.scrollRounds(8), opts.limit(60))
+	limit := opts.limit(60)
+	opNames := []string{"Likes", "likesQuery"}
+
+	if _, err := wm.ResolveBrowserConnID(opts.Browser); err != nil {
+		return FetchResult{}, fmt.Errorf("browser not available: %w", err)
+	}
+
+	ssrTweets, ssrStats, ssrErr := fetchEmbeddedLikes(ctx, wm, logger, opts.Browser, pageURL, limit)
+	if ssrErr != nil && logger != nil {
+		logger.Warn("twitter likes SSR fetch failed; falling back to intercept",
+			zap.String("url", pageURL),
+			zap.Error(ssrErr),
+		)
+	}
+	if len(ssrTweets) >= limit {
+		ssrStats.Tweets = len(ssrTweets)
+		return FetchResult{Tweets: ssrTweets[:limit], Stats: ssrStats}, nil
+	}
+
+	scrollRounds := opts.scrollRounds(8)
+	if opts.ScrollRounds <= 0 && len(ssrTweets) > 0 {
+		remaining := limit - len(ssrTweets)
+		rounds := (remaining+19)/20 + 1
+		if rounds < 2 {
+			rounds = 2
+		}
+		if rounds > 8 {
+			rounds = 8
+		}
+		scrollRounds = rounds
+	}
+
+	res, err := runIntercept(ctx, wm, logger, opts.Browser, pageURL, opNames, scrollRounds, limit)
+	if err != nil {
+		if len(ssrTweets) > 0 {
+			if logger != nil {
+				logger.Warn("twitter likes intercept failed after SSR capture; returning SSR tweets",
+					zap.Int("ssr_tweets", len(ssrTweets)),
+					zap.Error(err),
+				)
+			}
+			ssrStats.Tweets = len(ssrTweets)
+			return FetchResult{Tweets: ssrTweets, Stats: ssrStats}, nil
+		}
+		return FetchResult{}, err
+	}
+	if len(ssrTweets) == 0 {
+		return res, nil
+	}
+
+	merged := make([]Tweet, 0, limit)
+	seen := make(map[string]struct{}, len(ssrTweets)+len(res.Tweets))
+	stats := FetchStats{
+		Captures:        ssrStats.Captures + res.Stats.Captures,
+		MatchedOps:      ssrStats.MatchedOps + res.Stats.MatchedOps,
+		TruncatedBodies: ssrStats.TruncatedBodies + res.Stats.TruncatedBodies,
+		ParseErrors:     ssrStats.ParseErrors + res.Stats.ParseErrors,
+		RawTweets:       ssrStats.RawTweets + res.Stats.RawTweets,
+		SkippedNoID:     ssrStats.SkippedNoID + res.Stats.SkippedNoID,
+		DuplicateTweets: ssrStats.DuplicateTweets + res.Stats.DuplicateTweets,
+	}
+	for _, t := range ssrTweets {
+		if len(merged) >= limit {
+			break
+		}
+		seen[t.ID] = struct{}{}
+		merged = append(merged, t)
+	}
+	for _, t := range res.Tweets {
+		if len(merged) >= limit {
+			break
+		}
+		if _, dup := seen[t.ID]; dup {
+			stats.DuplicateTweets++
+			continue
+		}
+		seen[t.ID] = struct{}{}
+		merged = append(merged, t)
+	}
+	stats.Tweets = len(merged)
+	return FetchResult{Tweets: merged, Stats: stats}, nil
+}
+
+const likesSSRMarker = "favorites_by_time_timeline_v2"
+
+func fetchEmbeddedLikes(ctx context.Context, wm Sender, logger *zap.Logger, browser, pageURL string, limit int) ([]Tweet, FetchStats, error) {
+	connID, err := wm.ResolveBrowserConnID(browser)
+	if err != nil {
+		return nil, FetchStats{}, fmt.Errorf("browser not available: %w", err)
+	}
+	req := &capture.BrowserRequest{
+		Source:   "mcp_client",
+		Action:   "mcp_request",
+		Command:  "fetchInPage",
+		URL:      pageURL,
+		CloseTab: true,
+		Params: map[string]any{
+			"requestUrl":  pageURL,
+			"method":      "GET",
+			"credentials": "include",
+		},
+	}
+	resp, err := wm.SendMessage(ctx, req, connID)
+	if err != nil {
+		return nil, FetchStats{}, fmt.Errorf("fetchInPage failed: %w", err)
+	}
+	if !resp.Success && resp.Error != "" {
+		return nil, FetchStats{}, fmt.Errorf("fetchInPage error: %s", resp.Error)
+	}
+	if resp.Result.Text == "" {
+		return nil, FetchStats{}, nil
+	}
+
+	payloads := extractEmbeddedTimelineJSON(resp.Result.Text, likesSSRMarker)
+	if len(payloads) == 0 {
+		return nil, FetchStats{}, nil
+	}
+
+	var stats FetchStats
+	stats.Captures = len(payloads)
+	tweets := make([]Tweet, 0, limit)
+	seen := make(map[string]struct{})
+	for _, body := range payloads {
+		stats.MatchedOps++
+		parsed, ok := parseTweets(body)
+		if !ok {
+			stats.ParseErrors++
+			continue
+		}
+		stats.RawTweets += len(parsed)
+		for _, t := range parsed {
+			if t.ID == "" {
+				stats.SkippedNoID++
+				continue
+			}
+			if _, dup := seen[t.ID]; dup {
+				stats.DuplicateTweets++
+				continue
+			}
+			seen[t.ID] = struct{}{}
+			tweets = append(tweets, t)
+			if len(tweets) >= limit {
+				break
+			}
+		}
+		if len(tweets) >= limit {
+			break
+		}
+	}
+	stats.Tweets = len(tweets)
+	if logger != nil {
+		logger.Info("twitter likes SSR parsed",
+			zap.String("url", pageURL),
+			zap.Int("payloads", len(payloads)),
+			zap.Int("tweets", len(tweets)),
+		)
+	}
+	return tweets, stats, nil
+}
+
+// extractEmbeddedTimelineJSON locates GraphQL JSON payloads embedded inside an
+// SSR HTML document (either as a JSON-escaped JS string literal like
+// "{\"data\":{...\"<marker>\":...}}" or as a raw JSON object).
+func extractEmbeddedTimelineJSON(html, marker string) []string {
+	var out []string
+	seen := make(map[string]struct{})
+	searchFrom := 0
+	for searchFrom < len(html) {
+		rel := strings.Index(html[searchFrom:], marker)
+		if rel < 0 {
+			break
+		}
+		idx := searchFrom + rel
+		searchFrom = idx + len(marker)
+
+		// Case 1: JSON-escaped JS string literal (e.g. value:"{\"data\":{...}}")
+		if escStart := strings.LastIndex(html[:idx], `{\"data\":`); escStart > 0 && html[escStart-1] == '"' {
+			dec := json.NewDecoder(strings.NewReader(html[escStart-1:]))
+			var decoded string
+			if err := dec.Decode(&decoded); err == nil && strings.Contains(decoded, marker) {
+				if _, dup := seen[decoded]; !dup {
+					seen[decoded] = struct{}{}
+					out = append(out, decoded)
+				}
+				if end := escStart - 1 + int(dec.InputOffset()); end > searchFrom {
+					searchFrom = end
+				}
+				continue
+			}
+		}
+
+		// Case 2: Raw JSON object (e.g. {"data":{...}})
+		if rawStart := strings.LastIndex(html[:idx], `{"data":`); rawStart >= 0 {
+			dec := json.NewDecoder(strings.NewReader(html[rawStart:]))
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err == nil && strings.Contains(string(raw), marker) {
+				s := string(raw)
+				if _, dup := seen[s]; !dup {
+					seen[s] = struct{}{}
+					out = append(out, s)
+				}
+				if end := rawStart + int(dec.InputOffset()); end > searchFrom {
+					searchFrom = end
+				}
+			}
+		}
+	}
+	return out
 }
 
 // runIntercept sends one intercept command, filters captures by operation name,

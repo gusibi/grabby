@@ -83,6 +83,14 @@ func (a *App) workspaceAlertsBanner() {
 			if len(d.freshness.FailedSources) > 2 {
 				names += tr(" +%d more", len(d.freshness.FailedSources)-2)
 			}
+			if len(d.freshness.FailedSources) == 1 {
+				for _, src := range d.sources {
+					if src.Name == d.freshness.FailedSources[0] && src.ErrorKind != "" {
+						names += " (" + sourceErrorShort(src.ErrorKind) + ")"
+						break
+					}
+				}
+			}
 			msgs = append(msgs, tr("Failed: %s", names))
 		}
 		if dailyOff {
@@ -408,23 +416,54 @@ func (a *App) retryFailedSources() {
 		a.collectDesk()
 		return
 	}
+	a.collectDeskSources(failedIDs, tr("Retrying %d failed sources…", len(failedIDs)), "")
+}
+
+func (a *App) retryDeskSource(sourceID, name string) {
+	if sourceID == "" {
+		return
+	}
+	a.collectDeskSources([]string{sourceID}, tr("Fetching %s…", name), name)
+}
+
+func (a *App) collectDeskSources(ids []string, note, singleName string) {
+	d := &a.desk
+	if d.taskBusy() || d.active.ID == 0 || len(ids) == 0 {
+		return
+	}
 	d.collecting = true
-	d.statusNote = tr("Retrying %d failed sources…", len(failedIDs))
+	d.statusNote = note
 	seq := d.seq
 	wsID := d.active.ID
 	a.startDeskActivityPoll(wsID, seq)
 	go func() {
 		var resp curation.WorkspaceCollectResponse
-		err := a.client.postLong(fmt.Sprintf("/api/workspaces/%d/collect", wsID), map[string]any{"source_ids": failedIDs}, &resp)
+		err := a.client.postLong(fmt.Sprintf("/api/workspaces/%d/collect", wsID), map[string]any{"source_ids": ids}, &resp)
 		a.post(func() {
 			if d.seq != seq {
 				return
 			}
 			d.collecting = false
 			d.statusNote = ""
+			a.refreshDeskActivity(wsID, seq)
 			if err != nil {
 				a.notifyErr(err.Error())
 				return
+			}
+			if singleName != "" && len(resp.Results) == 1 {
+				res := resp.Results[0]
+				if res.Error != "" || res.Status == "error" {
+					msg := res.Error
+					if msg == "" {
+						msg = res.Summary
+					}
+					if msg == "" {
+						msg = tr("fetch failed")
+					}
+					a.notifyErr(tr("%s failed: %s", singleName, msg))
+				} else {
+					a.notify(tr("%s fetched · +%d new · %d updated", singleName, res.Added, res.Updated))
+				}
 			}
 			a.openDesk(wsID, false)
 		})

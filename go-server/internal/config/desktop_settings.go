@@ -7,6 +7,29 @@ import (
 	"sync"
 )
 
+const (
+	// DefaultWebsocketTimeoutSeconds is the desktop app's default timeout for
+	// waiting on browser-extension WebSocket responses (e.g. MCP intercept/extract).
+	DefaultWebsocketTimeoutSeconds = 30
+	MinWebsocketTimeoutSeconds     = 5
+	MaxWebsocketTimeoutSeconds     = 300
+)
+
+// ClampWebsocketTimeoutSeconds constrains a user-provided timeout to [5, 300].
+// Non-positive values map to DefaultWebsocketTimeoutSeconds.
+func ClampWebsocketTimeoutSeconds(seconds int) int {
+	if seconds <= 0 {
+		return DefaultWebsocketTimeoutSeconds
+	}
+	if seconds < MinWebsocketTimeoutSeconds {
+		return MinWebsocketTimeoutSeconds
+	}
+	if seconds > MaxWebsocketTimeoutSeconds {
+		return MaxWebsocketTimeoutSeconds
+	}
+	return seconds
+}
+
 // DesktopSettings holds preferences owned by the desktop app rather than the
 // shared .env file. It lives in the per-user data directory, next to grabby.db,
 // so the desktop build can default to "no token" without changing how the
@@ -31,6 +54,14 @@ type DesktopSettings struct {
 	// files keep working.
 	APIEnabled *bool `json:"api_enabled,omitempty"`
 	MCPEnabled *bool `json:"mcp_enabled,omitempty"`
+	// WebsocketTimeoutSeconds sets the default timeout (in seconds) for waiting
+	// on browser-extension responses. Omitted or <= 0 defaults to 30 seconds.
+	WebsocketTimeoutSeconds int `json:"websocket_timeout_seconds,omitempty"`
+}
+
+// WebsocketTimeout returns the effective browser WebSocket timeout in seconds.
+func (s DesktopSettings) WebsocketTimeout() int {
+	return ClampWebsocketTimeoutSeconds(s.WebsocketTimeoutSeconds)
 }
 
 // ServeAPI reports whether the HTTP API service is enabled in the desktop app.

@@ -44,4 +44,5 @@ type SelectionAuditItem struct {
 	Reason        string     `json:"reason"`
 	Reasons       []string   `json:"reasons,omitempty"`
 	FromLatestRun bool       `json:"from_latest_run,omitempty"`
+	Override      string     `json:"override,omitempty"`
 }

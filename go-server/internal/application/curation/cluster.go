@@ -20,7 +20,7 @@ type StoryCluster struct {
 const (
 	clusterWindow         = 36 * time.Hour
 	semanticClusterWindow = 72 * time.Hour
-	jaccardThreshold      = 0.48
+	jaccardThreshold      = 0.56
 	containmentThreshold  = 0.75
 )
 
@@ -113,9 +113,17 @@ func normalizeEventKey(raw string) string {
 }
 
 func sameStory(a, b clusterSig) bool {
+	if strings.HasPrefix(a.eventKey, "manual:split:") || strings.HasPrefix(b.eventKey, "manual:split:") {
+		// A manually split item stays on its own even if its title matches
+		// the original topic.
+		return a.eventKey != "" && a.eventKey == b.eventKey
+	}
 	if a.eventKey != "" && b.eventKey != "" {
-		if a.eventKey == b.eventKey && withinWindow(a.ts, b.ts, semanticClusterWindow) {
-			return true
+		if a.eventKey == b.eventKey {
+			// Manual merges intentionally group items regardless of age.
+			if strings.HasPrefix(a.eventKey, "manual:merge:") || withinWindow(a.ts, b.ts, semanticClusterWindow) {
+				return true
+			}
 		}
 		if a.canonicalURL == "" || a.canonicalURL != b.canonicalURL {
 			return false
@@ -323,9 +331,13 @@ func ConservativeTitleMatch(titleA, titleB string) bool {
 			inter++
 		}
 	}
-	if inter < 3 {
-		return false
-	}
 	union := len(ta) + len(tb) - inter
-	return float64(inter)/float64(union) >= 0.45
+	jaccard := float64(inter) / float64(union)
+	// A shared version token is strong evidence of the same specific launch.
+	if sharesVersionToken(ta, tb) {
+		return inter >= 3 && jaccard >= 0.45
+	}
+	// Without a version/entity anchor, require broader overlap so two
+	// similarly-worded headlines about different stories stay separate.
+	return inter >= 4 && jaccard >= 0.55
 }

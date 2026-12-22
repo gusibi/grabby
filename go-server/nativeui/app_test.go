@@ -1035,3 +1035,29 @@ func TestLibraryFiltersBySubscriptionSource(t *testing.T) {
 		t.Fatalf("source ids = %v, want all first then the selected source", ids)
 	}
 }
+
+// The header strip of the content area drags the window, like the sidebar's
+// top strip, while its buttons keep their own clicks.
+func TestHeaderDragsWindow(t *testing.T) {
+	a := fixtureApp()
+	a.view, a.reader.Open = "today", false
+	tester := ui.NewTester(a.View, 1280, 840)
+	tester.Frame()
+
+	// A press on the header's title area (right of the sidebar) moves the window.
+	tester.ClickAt(ui.Point{X: sidebarWidth + 60, Y: 30})
+	if tester.WindowDrags() != 1 {
+		t.Fatalf("header press dragged the window %d times, want 1", tester.WindowDrags())
+	}
+
+	// The layout switch in the header still takes clicks instead of dragging.
+	if err := tester.Click("列表"); err != nil {
+		t.Fatalf("click 列表: %v", err)
+	}
+	if a.layout != 1 {
+		t.Fatal("header layout button did not fire")
+	}
+	if tester.WindowDrags() != 1 {
+		t.Fatalf("header button drag triggered a window drag (total %d)", tester.WindowDrags())
+	}
+}

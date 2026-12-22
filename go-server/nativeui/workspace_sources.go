@@ -16,6 +16,56 @@ func isPluginSourceType(t string) bool {
 	return t != "" && t != "rss" && t != "web_scrape" && t != "api"
 }
 
+func sourceErrorLabel(kind string) string {
+	switch kind {
+	case "auth":
+		return tr("Sign-in or API key expired — reconnect this source")
+	case "permission":
+		return tr("Access denied — check this source's permissions")
+	case "not_found":
+		return tr("Address not found (404) — check the source URL")
+	case "rate_limit":
+		return tr("Rate limited (429) — wait a few minutes and retry")
+	case "timeout":
+		return tr("Request timed out — the source is slow or unreachable")
+	case "network":
+		return tr("Network or DNS problem — check your connection")
+	case "parse":
+		return tr("Response could not be parsed — the source format may have changed")
+	case "source_down":
+		return tr("Source server is temporarily down (5xx) — retry later")
+	case "http":
+		return tr("Source returned an HTTP error — retry or check its URL")
+	default:
+		return tr("Fetch failed — retry or check source settings")
+	}
+}
+
+func sourceErrorShort(kind string) string {
+	switch kind {
+	case "auth":
+		return tr("sign-in expired")
+	case "permission":
+		return tr("access denied")
+	case "not_found":
+		return tr("URL not found")
+	case "rate_limit":
+		return tr("rate limited")
+	case "timeout":
+		return tr("timed out")
+	case "network":
+		return tr("network error")
+	case "parse":
+		return tr("parse error")
+	case "source_down":
+		return tr("source down")
+	case "http":
+		return tr("HTTP error")
+	default:
+		return tr("fetch failed")
+	}
+}
+
 func (d *workspaceState) pluginSuggestedSources() []curation.WorkspaceSourceStatus {
 	var out []curation.WorkspaceSourceStatus
 	for _, st := range d.suggestedSources {
@@ -120,13 +170,13 @@ func (a *App) deskSourcesPage() {
 					return less
 				})
 				cols := []ui.TableColumn{
-					{ID: "name", Title: tr("Source"), Sortable: true, MinWidth: 160},
-					{ID: "type", Title: tr("Type"), Width: 90, Sortable: true},
-					{ID: "recent", Title: tr("7d items"), Width: 90, Align: s.End, Sortable: true},
-					{ID: "fetched", Title: tr("Last fetched"), Width: 110, Sortable: true},
-					{ID: "action", Title: "", Width: 80, Align: s.End, Fixed: true},
+					{ID: "name", Title: tr("Source"), Sortable: true, MinWidth: 140},
+					{ID: "type", Title: tr("Type"), Width: 76, Sortable: true},
+					{ID: "recent", Title: tr("7d items"), Width: 72, Align: s.End, Sortable: true},
+					{ID: "fetched", Title: tr("Status & last success"), Width: 220, Sortable: true},
+					{ID: "action", Title: "", Width: 136, Align: s.End, Fixed: true},
 				}
-				tableH := float32(min(len(rows), 10)*36 + 38)
+				tableH := float32(min(len(rows), 10)*46 + 38)
 				ui.Table(rows, func(st curation.WorkspaceSourceStatus) string { return st.ID }, cols, func(st curation.WorkspaceSourceStatus, col int) {
 					switch col {
 					case 0:
@@ -142,26 +192,49 @@ func (a *App) deskSourcesPage() {
 						ui.Text(fmt.Sprint(st.RecentItems)).Style(s.FontSize(12.5), s.TextColor(textSoft()))
 					case 3:
 						if st.LastError != "" {
-							ui.Text(truncate(st.LastError, 20)).Style(s.FontSize(11), s.TextColor(s.Palette.Danger), s.MaxLines(1))
+							ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
+								ui.Text(sourceErrorLabel(st.ErrorKind)).Tooltip(st.LastError).Style(s.FontSize(11), s.FontWeight(550), s.TextColor(s.Palette.Danger), s.MaxLines(1), s.Grow(1), s.MinWidth(0))
+								if st.LastSuccessAt != nil && !st.LastSuccessAt.IsZero() {
+									metaLabel(tr("Last success %s", timeAgo(*st.LastSuccessAt)))
+								} else {
+									metaLabel(tr("No successful fetch yet"))
+								}
+							})
 						} else if st.LastFetchedAt != nil && !st.LastFetchedAt.IsZero() {
-							metaLabel(timeAgo(*st.LastFetchedAt))
+							ui.Column().Style(s.Gap(1), s.MinWidth(0)).Children(func() {
+								metaLabel(tr("OK · %s", timeAgo(*st.LastFetchedAt)))
+								if st.LastSuccessAt != nil && !st.LastSuccessAt.IsZero() && st.LastSuccessAt.Before(*st.LastFetchedAt) {
+									metaLabel(tr("Last success %s", timeAgo(*st.LastSuccessAt)))
+								}
+							})
 						} else {
 							metaLabel(tr("Never fetched"))
 						}
 					case 4:
-						if st.Direct {
-							quietButton(tr("Remove")).Style(s.FontSize(11.5)).OnClick(a.action(func() {
-								w := d.active
-								w.Brief.Groups = append([]string(nil), w.Brief.Groups...)
-								w.Brief.SourceIDs = slices.Clone(w.Brief.SourceIDs)
-								if idx := slices.Index(w.Brief.SourceIDs, st.ID); idx >= 0 {
-									w.Brief.SourceIDs = slices.Delete(w.Brief.SourceIDs, idx, idx+1)
-									a.saveDesk(w)
+						ui.Row().Style(s.Gap(4), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+							if st.Enabled {
+								label := tr("Fetch")
+								if st.LastError != "" {
+									label = tr("Retry")
 								}
-							}))
-						}
+								quietButtonDisabled(label, d.taskBusy()).Style(s.FontSize(11), s.Padding(2, 6)).OnClick(a.action(func() {
+									a.retryDeskSource(st.ID, st.Name)
+								}))
+							}
+							if st.Direct {
+								quietButton(tr("Remove")).Style(s.FontSize(11), s.Padding(2, 6)).OnClick(a.action(func() {
+									w := d.active
+									w.Brief.Groups = append([]string(nil), w.Brief.Groups...)
+									w.Brief.SourceIDs = slices.Clone(w.Brief.SourceIDs)
+									if idx := slices.Index(w.Brief.SourceIDs, st.ID); idx >= 0 {
+										w.Brief.SourceIDs = slices.Delete(w.Brief.SourceIDs, idx, idx+1)
+										a.saveDesk(w)
+									}
+								}))
+							}
+						})
 					}
-				}).Sort(d.sourceSort).RowHeight(36).Style(s.Height(tableH))
+				}).Sort(d.sourceSort).RowHeight(46).Style(s.Height(tableH))
 			})
 		})
 	})
@@ -176,7 +249,11 @@ func (a *App) deskOpsPage() {
 				deskRow(func() {
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
 						deskTitle(tr("Topic pipeline & maintenance"))
-						metaLabel(tr("Semantic cache: %d / %d items", d.clusteredCount, d.count))
+						meta := tr("Semantic cache: %d / %d items", d.clusteredCount, d.count)
+						if d.count > d.clusteredCount {
+							meta += " · " + tr("%d ungrouped · 1 model call per batch of 60 (~20-40s)", d.count-d.clusteredCount)
+						}
+						metaLabel(meta)
 					})
 				})
 				deskRow(func() {
@@ -191,7 +268,7 @@ func (a *App) deskOpsPage() {
 					quietButtonDisabled(clusterLabel, d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(a.clusterDesk))
 					iconTextButton(iconRefresh, tr("Refresh ranking")).Disabled(d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() { a.openDesk(d.active.ID, true) }))
 				})
-				hint(tr("AI cluster merges similar stories across different platforms. Refresh ranking recalculates local topic scores without calling AI."))
+				hint(tr("AI cluster merges similar stories across different platforms in batches of up to 60 (about 20-40 seconds per batch, one model call each). You can stop and continue later; Refresh ranking recalculates local scores without calling AI."))
 			})
 
 			// Execution Logs Card

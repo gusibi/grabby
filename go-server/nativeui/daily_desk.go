@@ -122,13 +122,15 @@ func (d *workspaceState) dailyReason(t deskTopic) string {
 		status = tr("To write")
 	}
 	evidence := tr("Single source · verify")
-	if t.sourceScore > 5 {
-		evidence = tr("%d sources · cross-check", t.sources)
+	if ind := t.independent(); ind > 1 {
+		evidence = tr("%d independent sources · cross-check", ind)
+	} else if t.sources > 1 {
+		evidence = tr("%d sources · likely one origin · verify", t.sources)
 	}
 	if len(t.risingPlatforms) > 1 {
-		evidence = tr("%d platforms growing", len(t.risingPlatforms))
+		evidence = tr("%d platforms growing", len(t.risingPlatforms)) + " · " + evidence
 	} else if len(t.platforms) > 1 {
-		evidence = tr("%d platforms mentioned", len(t.platforms))
+		evidence = tr("%d platforms mentioned", len(t.platforms)) + " · " + evidence
 	}
 	return strings.Join([]string{reason, status, evidence}, " · ")
 }
@@ -184,6 +186,81 @@ func (a *App) unmatchedBenchmarks() {
 		metaLabel(tr("No matching author in this selection · %s", strings.Join(missing, ", ")))
 	}
 }
+func (a *App) firstRunHome(visible []int) {
+	d := &a.desk
+	ui.ScrollView().Style(s.Grow(1)).Children(func() {
+		ui.Column().Style(s.Gap(12), s.Padding(0, 0, 24, 0), s.MaxWidth(880)).Children(func() {
+			cardSurface(14).Style(s.Padding(16, 18), s.Gap(8)).Children(func() {
+				deskRow(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+						deskTitle(tr("Your top topics worth doing today"))
+						meta := d.scopeText()
+						if p := d.active.Brief.Platform; p != "" {
+							meta = tr("Default platform: %s", p) + " · " + meta
+						}
+						metaLabel(meta)
+					})
+					quietButton(tr("Browse all topics")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() { d.navigate("topics") }))
+					quietButton(tr("Adjust scope")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() {
+						d.prepareDraftConfig()
+						d.navigate("config")
+					}))
+				})
+				hint(tr("Each card shows why it is worth doing and its source evidence. Pick one and write, or browse all topics."))
+			})
+			for rank, idx := range visible[:min(3, len(visible))] {
+				rank := rank
+				t := d.topics[idx]
+				firstID := t.items[0].ID
+				cardSurface(12).Style(s.Padding(14, 16), s.Gap(8)).Children(func() {
+					deskRow(func() {
+						ui.Text(fmt.Sprintf("#%d", rank+1)).Style(s.FontSize(18), s.FontWeight(700), s.TextColor(orange()))
+						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
+							ui.Text(orDefault(t.items[0].Title, t.items[0].URL)).Style(s.FontSize(15), s.FontWeight(650), s.MaxLines(2))
+							ui.Text(d.dailyReason(t)).Style(s.FontSize(11.5), s.TextColor(textSoft()), s.MaxLines(2))
+						})
+						metaLabel(tr("%d pts · %d sources (%d independent)", t.score, t.sources, t.independent()))
+					})
+					ui.Text(d.why(t)).Style(s.FontSize(12.5), s.LineHeight(1.45), s.MaxLines(7))
+					ui.Column().Style(s.Gap(2)).Children(func() {
+						metaLabel(tr("Evidence"))
+						for _, it := range t.items[:min(2, len(t.items))] {
+							a.deskReference(it)
+						}
+						if len(t.items) > 2 {
+							metaLabel(tr("+%d more sources", len(t.items)-2))
+						}
+					})
+					deskRow(func() {
+						plat := orDefault(orDefault(d.target, d.active.Brief.Platform), "X")
+						format := "post"
+						if plat == "公众号" {
+							format = "article"
+						}
+						primaryButton(tr("Write this with AI"), d.taskBusy()).OnClick(a.action(func() { a.writeDesk(t, format) }))
+						quietButton(tr("Open topic details")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(func() {
+							d.navigate("topics")
+							for i, index := range d.visible() {
+								if len(d.topics[index].items) > 0 && d.topics[index].items[0].ID == firstID {
+									d.selected = i
+									break
+								}
+							}
+							d.detail = true
+						}))
+					})
+				})
+			}
+			if len(visible) < 3 {
+				hint(tr("Fewer than 3 picks right now. Collect more sources or widen the time window in Adjust scope."))
+			}
+			deskRow(func() {
+				quietButton(tr("Collect from sources")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.action(a.collectDesk))
+			})
+		})
+	})
+}
+
 func (d *workspaceState) resultList() []int {
 	var out []int
 	for i, r := range d.results {
@@ -296,9 +373,19 @@ func (a *App) flushDraft(id int64, st *draftSave) {
 					v.Revision = saved.Revision
 					v.Link = saved.Link
 					v.PublishedAt = saved.PublishedAt
+					if v.Draft == saved.Draft {
+						v.SentenceRefs = saved.SentenceRefs
+					}
 					if publish && d.history && d.output == i {
 						d.published = v.Link != ""
 						d.archiveView = false
+					}
+				}
+				if publish {
+					if saved.Link != "" && edit.Feedback == nil {
+						a.notify(tr("Publication saved · moved to Review"))
+					} else if saved.Link == "" && edit.Feedback == nil {
+						a.notify(tr("Link cleared · moved back to drafts"))
 					}
 				}
 				if st.pending {
@@ -344,13 +431,22 @@ func (a *App) draftEditor(r *curation.Result) {
 		if r.Format == "post" {
 			countText += " · " + tr("X limit 140")
 			overLimit = bodyRunes > 140
+		} else if r.Format == "article" {
+			countText += " · " + tr("X thread ≤130 per card")
+			for _, card := range curation.SplitDraftCards(r.Title, r.Draft, r.Platform, r.Format) {
+				if len([]rune(strings.TrimSpace(card.Body))) > 130 {
+					overLimit = true
+				}
+			}
 		}
 	case "小红书":
 		countText += " · " + tr("RedNote title ≤20 / body ≤900")
 		overLimit = titleRunes > 20 || bodyRunes > 900
 	case "公众号":
 		countText += " · " + tr("WeChat target ~1200")
+		overLimit = bodyRunes > 1400
 	}
+	issues := curation.CheckDraftQuality(r.Title, r.Draft, r.Platform, r.Format)
 	deskRow(func() {
 		if overLimit {
 			ui.Text(countText).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.FontWeight(600), s.Grow(1))
@@ -380,6 +476,11 @@ func (a *App) draftEditor(r *curation.Result) {
 		} else {
 			metaLabel(tr("Saved locally"))
 		}
+		if overLimit {
+			quietButtonDisabled(tr("Fit platform limit"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(orange().Alpha(0.6)), s.FontSize(11.5), s.Padding(3, 8)).Tooltip(tr("Ask AI to compress the title and body to fit the platform's hard limits while keeping key facts.")).OnClick(a.action(func() {
+				a.rewriteDeskDraft(r.ID, "fit", "", "")
+			}))
+		}
 	})
 	if st.failed && st.err != "" {
 		ui.Text(tr("Save failed (local text preserved — copy, export, or save as copy): %s", st.err)).Style(s.FontSize(11.5), s.TextColor(s.Palette.Danger))
@@ -407,9 +508,54 @@ func (a *App) draftEditor(r *curation.Result) {
 		})
 	}
 
-	if issues := curation.CheckDraftQuality(r.Title, r.Draft, r.Platform, r.Format); len(issues) > 0 {
+	if len(issues) > 0 {
 		ui.Row().Style(s.Wrap(true), s.Gap(6), s.Padding(6, 10), s.Radius(8), s.Background(warm()), s.Align(s.Center)).Children(func() {
 			ui.Text("⚠ "+strings.Join(issues, " · ")).Style(s.FontSize(11.5), s.TextColor(orange()), s.Grow(1), s.MinWidth(0))
+		})
+	}
+	if len(r.SentenceRefs) > 0 {
+		unverified := 0
+		for _, ref := range r.SentenceRefs {
+			if ref.Unverified {
+				unverified++
+			}
+		}
+		ui.Column().Style(s.Padding(10, 12), s.Radius(10), s.Background(bgSubtle()), s.Gap(6)).Children(func() {
+			deskRow(func() {
+				ui.Text(tr("Sentence-level sources")).Style(s.FontSize(12.5), s.FontWeight(650), s.Grow(1))
+				metaLabel(tr("%d sentences traced", len(r.SentenceRefs)))
+				if unverified > 0 {
+					ui.Text(tr("%d need verification", unverified)).Style(s.FontSize(11.5), s.FontWeight(600), s.TextColor(orange()))
+				}
+			})
+			for _, ref := range r.SentenceRefs {
+				ref := ref
+				ui.Column().Style(s.Padding(7, 9), s.Radius(8), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Gap(4)).Children(func() {
+					ui.Text(ref.Text).Style(s.FontSize(12.5), s.LineHeight(1.45))
+					ui.Row().Style(s.Wrap(true), s.Gap(6), s.Align(s.Center)).Children(func() {
+						if ref.Unverified {
+							ui.Text(tr("Needs verification")).Style(s.FontSize(11), s.FontWeight(650), s.TextColor(orange()), s.Padding(1, 6), s.Radius(5), s.Background(warm()))
+						}
+						for _, ev := range ref.Evidence {
+							ev := ev
+							label := orDefault(ev.Source, ev.Title)
+							if label == "" {
+								label = ev.URL
+							}
+							quietButton(truncate(label, 20)).Tooltip(ev.Title+" · "+ev.URL).Style(s.FontSize(11), s.Padding(1, 6)).OnClick(a.action(func() {
+								if ev.URL != "" {
+									if err := openExternal(ev.URL); err != nil {
+										a.notifyErr(err.Error())
+									}
+								}
+							}))
+						}
+						if ref.Note != "" {
+							ui.Text(ref.Note).Style(s.FontSize(11), s.TextColor(textSoft()), s.MaxLines(2), s.Grow(1), s.MinWidth(0))
+						}
+					})
+				})
+			}
 		})
 	}
 
@@ -426,15 +572,12 @@ func (a *App) draftEditor(r *curation.Result) {
 			d.cardMode = true
 		}))
 		ui.Spacer().Style(s.Grow(1))
-		quietButton(tr("Card studio / PNG")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11.5)).Tooltip(tr("Open the local card studio in your browser to customize theme and export Retina PNG slides.")).OnClick(a.action(func() {
+		quietButton(tr("Card studio / PNG")).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11.5)).Tooltip(tr("Open the card studio inside the app to customize theme and export Retina PNG slides.")).OnClick(a.action(func() {
 			if st.pending || st.saving {
 				a.notifyErr(tr("Wait for drafts to save."))
 				return
 			}
-			url := fmt.Sprintf("%s/api/workspaces/%d/drafts/%d/cards", a.client.base, d.active.ID, r.ID)
-			if err := openExternal(url); err != nil {
-				a.notifyErr(err.Error())
-			}
+			a.openCardStudio(d.active.ID, r.ID, r.Title)
 		}))
 	})
 
@@ -599,5 +742,22 @@ func (a *App) draftEditor(r *curation.Result) {
 				a.queueDraft(r.ID, true)
 			}))
 		})
+		if r.PublishedAt != nil {
+			if len(r.Records) == 0 {
+				hint(tr("Link saved. Come back after 24 hours to record views/likes and review performance in Review."))
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					quietButton(tr("Clear link (move back to drafts)")).Style(s.FontSize(11), s.Padding(2, 6)).Tooltip(tr("Remove the published link if you pasted the wrong URL or published elsewhere.")).OnClick(a.action(func() {
+						if st.pending || st.saving {
+							return
+						}
+						st.link = ""
+						st.publish = true
+						a.queueDraft(r.ID, true)
+					}))
+				})
+			} else {
+				hint(tr("Metrics recorded for this link. Update totals anytime; review the trend in Review."))
+			}
+		}
 	})
 }

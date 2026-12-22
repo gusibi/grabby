@@ -305,14 +305,27 @@ func noteFromDetail(nc map[string]any, noteURL string) *Note {
 			n.AuthorID = asString(u["user_id"])
 		}
 	}
-	if imgs, ok := nc["imageList"].([]any); ok {
-		for _, im := range imgs {
-			if m, ok := im.(map[string]any); ok {
-				if u := asString(m["urlDefault"]); u != "" {
-					n.Images = append(n.Images, u)
-				}
-			}
+	imageList := nc["imageList"]
+	if imageList == nil {
+		imageList = nc["image_list"]
+	}
+	seenImages := make(map[string]struct{})
+	for _, im := range asSlice(imageList) {
+		imageURL := ""
+		switch v := im.(type) {
+		case string:
+			imageURL = strings.TrimSpace(v)
+		case map[string]any:
+			imageURL = firstString(v["urlDefault"], v["url_default"], v["url"], v["urlPre"], v["url_pre"])
 		}
+		if imageURL == "" {
+			continue
+		}
+		if _, dup := seenImages[imageURL]; dup {
+			continue
+		}
+		seenImages[imageURL] = struct{}{}
+		n.Images = append(n.Images, imageURL)
 	}
 	return n
 }

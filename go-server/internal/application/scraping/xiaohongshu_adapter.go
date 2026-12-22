@@ -2,26 +2,32 @@ package scraping
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"go-server/internal/application/xiaohongshu"
 	"go-server/internal/domain/item"
 	"go-server/internal/domain/source"
+	"go-server/internal/infrastructure/media"
 	"go-server/internal/ingestion"
 
 	"go.uber.org/zap"
 )
 
 const (
-	defaultXHSLimit             = 20
-	defaultXHSScrollRounds      = 4
-	defaultXHSFetchTimeout      = 300 * time.Second
-	defaultXHSNoteDetailTimeout = 60 * time.Second
-	defaultXHSDetailPause       = 800 * time.Millisecond
+	defaultXHSLimit                = 20
+	defaultXHSScrollRounds         = 4
+	defaultXHSFetchTimeout         = 300 * time.Second
+	defaultXHSNoteDetailTimeout    = 60 * time.Second
+	defaultXHSDetailPause          = 800 * time.Millisecond
+	defaultXHSMaxExistingRefreshes = 8
+	defaultXHSImageDownloadWorkers = 4
 )
 
 // XiaohongshuConfig controls a Xiaohongshu subscription source (stored in source.Config JSON).
@@ -171,6 +177,7 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 	items := make([]item.ScrapedItem, 0, len(notes))
 	reports := make([]ingestion.ItemReport, 0, len(notes))
 	seen := make(map[string]struct{}, len(notes))
+	mediaEnabled := p.canCacheImages()
 
 	detailFetches, refreshes := 0, 0
 	for _, n := range notes {
@@ -217,12 +224,63 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 				existingDetail := strings.Contains(existing.Metadata, `"detail_fetched":true`)
 				needsTime := n.PublishTime == 0 && !strings.Contains(existing.Metadata, `"publish_time"`)
 				needsCounterRefresh := n.CommentCount == "" || n.CollectedCount == ""
+				needsMedia := false
+				if mediaEnabled {
+					existingImages := xiaohongshuMetadataImages(existing.Metadata)
+					existingLocal, hasLocalImages := xiaohongshuMediaMetadata(existing.Metadata)
+					if !hasLocalImages {
+						if len(existingImages) == 0 {
+							if existingDetail {
+								// Text-only note (or legacy row with no images): record the
+								// check so later runs do not reopen the note forever.
+								patched := withXiaohongshuLocalImages(existing.Metadata, map[string]string{})
+								if err := p.scraper.db.UpdateScrapedItemContent(existing.ID, existing.Content, patched); err == nil {
+									existing.Metadata = patched
+									existingLocal = map[string]string{}
+									hasLocalImages = true
+								}
+							} else {
+								needsMedia = true
+							}
+						} else {
+							// Fresh signed URLs can still be mirrored without reopening the note.
+							// When they have expired, fall through to a detail refresh below.
+							local := p.cacheXiaohongshuImages(fetchCtx, n.ID, rawURL, existingImages)
+							if len(local) == len(uniqueXiaohongshuImages(existingImages)) {
+								patched := withXiaohongshuLocalImages(existing.Metadata, local)
+								if err := p.scraper.db.UpdateScrapedItemContent(existing.ID, existing.Content, patched); err == nil {
+									existing.Metadata = patched
+									existingLocal = local
+									hasLocalImages = true
+								} else {
+									needsMedia = true
+								}
+							} else {
+								needsMedia = true
+							}
+						}
+					} else if len(existingImages) > 0 && !p.localImagesUsable(existingImages, existingLocal) {
+						// Files missing from the media dir (e.g. restored DB): try the
+						// stored URLs again without opening the note page.
+						local := p.cacheXiaohongshuImages(fetchCtx, n.ID, rawURL, existingImages)
+						if len(local) > 0 {
+							merged := mergeLocalImageMaps(existingLocal, local)
+							patched := withXiaohongshuLocalImages(existing.Metadata, merged)
+							if err := p.scraper.db.UpdateScrapedItemContent(existing.ID, existing.Content, patched); err == nil {
+								existing.Metadata = patched
+								existingLocal = merged
+							}
+						}
+					}
+				}
 				// Existing rows stored from a search card only (detail fetch failed or
 				// timed out on an earlier run) must be re-fetched and rewritten so the
 				// full note body, images, comments, and publish time eventually land.
-				needsDetail := !existingDetail || needsTime || needsCounterRefresh
+				// Rows without mirrored images are also reopened when their stored CDN
+				// URLs have expired.
+				needsDetail := !existingDetail || needsTime || needsCounterRefresh || needsMedia
 				detailOK := false
-				if refreshes < 3 && needsDetail && cfg.shouldFetchFullContent() && p.fetchNoteFn != nil && fetchCtx.Err() == nil {
+				if refreshes < defaultXHSMaxExistingRefreshes && needsDetail && cfg.shouldFetchFullContent() && p.fetchNoteFn != nil && fetchCtx.Err() == nil {
 					if detailFetches > 0 && p.detailPause > 0 {
 						select {
 						case <-time.After(p.detailPause):
@@ -244,11 +302,15 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 						detailOK = true
 					}
 				}
-				if detailOK && !existingDetail {
+				if detailOK && (!existingDetail || needsMedia) {
 					// Repair legacy/partial rows: persist the enriched content & metadata
 					// while preserving user state (read/starred) via UpdateScrapedItemFromScrape.
 					if t := notePublishedAt(n); t != nil {
 						_ = p.scraper.db.PatchItemPublishedAt(existing.ID, *t)
+					}
+					localImages := p.cacheXiaohongshuImages(fetchCtx, n.ID, rawURL, n.Images)
+					if mediaEnabled && localImages == nil {
+						localImages = map[string]string{}
 					}
 					finalTitle := strings.TrimSpace(n.Title)
 					if finalTitle == "" {
@@ -256,7 +318,7 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 					}
 					body := buildXiaohongshuMarkdown(n, finalTitle)
 					summary := buildXiaohongshuSummary(n, finalTitle)
-					meta := buildXiaohongshuMetadata(n, true)
+					meta := buildXiaohongshuMetadata(n, true, localImages)
 					if err := p.scraper.db.UpdateScrapedItemFromScrape(existing.ID, finalTitle, summary, body, category, meta, notePublishedAt(n)); err != nil {
 						return nil, err
 					}
@@ -342,9 +404,17 @@ func (p *XiaohongshuProvider) Fetch(ctx context.Context, req ingestion.FetchRequ
 			}
 		}
 
+		var localImages map[string]string
+		if mediaEnabled {
+			localImages = p.cacheXiaohongshuImages(fetchCtx, n.ID, rawURL, n.Images)
+			if localImages == nil {
+				localImages = map[string]string{}
+			}
+		}
+
 		body := buildXiaohongshuMarkdown(n, title)
 		summary := buildXiaohongshuSummary(n, title)
-		meta := buildXiaohongshuMetadata(n, detailFetched)
+		meta := buildXiaohongshuMetadata(n, detailFetched, localImages)
 
 		origin := src.Name
 		if strings.TrimSpace(n.Author) != "" {
@@ -488,7 +558,230 @@ func buildXiaohongshuSummary(n xiaohongshu.Note, title string) string {
 	return summary
 }
 
-func buildXiaohongshuMetadata(n xiaohongshu.Note, detailFetched bool) string {
+func (p *XiaohongshuProvider) mediaStore() *media.Store {
+	if p == nil || p.scraper == nil {
+		return nil
+	}
+	return p.scraper.MediaStore()
+}
+
+func (p *XiaohongshuProvider) canCacheImages() bool {
+	store := p.mediaStore()
+	return store != nil && store.Enabled()
+}
+
+// cacheXiaohongshuImages mirrors a note's images into the local media store
+// and returns a map from the original CDN URL to the local /api/media path.
+// It returns nil when media mirroring is disabled; an empty non-nil map means
+// mirroring ran but the note had no images (or every download failed).
+func (p *XiaohongshuProvider) cacheXiaohongshuImages(ctx context.Context, noteID, noteURL string, images []string) map[string]string {
+	store := p.mediaStore()
+	if store == nil || !store.Enabled() {
+		return nil
+	}
+	local := make(map[string]string)
+	unique := uniqueXiaohongshuImages(images)
+	if len(unique) == 0 || ctx.Err() != nil {
+		return local
+	}
+
+	id := safeMediaSegment(noteID)
+	if id == "" {
+		if raw := strings.TrimSpace(noteURL); raw != "" {
+			sum := sha1.Sum([]byte(raw))
+			id = hex.EncodeToString(sum[:8])
+		} else {
+			id = "note"
+		}
+	}
+	referer := strings.TrimSpace(noteURL)
+	if referer == "" {
+		referer = "https://www.xiaohongshu.com/"
+	}
+
+	type imageTask struct {
+		index int
+		url   string
+	}
+	tasks := make([]imageTask, 0, len(unique))
+	seen := make(map[string]struct{}, len(unique))
+	for _, raw := range images {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if _, dup := seen[raw]; dup {
+			continue
+		}
+		seen[raw] = struct{}{}
+		tasks = append(tasks, imageTask{index: len(tasks), url: raw})
+	}
+	if len(tasks) == 0 {
+		return local
+	}
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	sem := make(chan struct{}, defaultXHSImageDownloadWorkers)
+	for _, task := range tasks {
+		task := task
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			rel := fmt.Sprintf("xiaohongshu/%s/%d", id, task.index)
+			err := store.Fetch(ctx, rel, task.url, map[string]string{"Referer": referer})
+			if err != nil {
+				if p.scraper != nil && p.scraper.logger != nil {
+					p.scraper.logger.Debug("xiaohongshu image mirror failed",
+						zap.String("note_id", noteID),
+						zap.String("url", task.url),
+						zap.Error(err))
+				}
+				return
+			}
+			mu.Lock()
+			local[task.url] = media.URLPath(rel)
+			mu.Unlock()
+		}()
+	}
+	wg.Wait()
+	return local
+}
+
+func uniqueXiaohongshuImages(images []string) []string {
+	seen := make(map[string]struct{}, len(images))
+	out := make([]string, 0, len(images))
+	for _, raw := range images {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		if _, dup := seen[raw]; dup {
+			continue
+		}
+		seen[raw] = struct{}{}
+		out = append(out, raw)
+	}
+	return out
+}
+
+func safeMediaSegment(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+		if b.Len() >= 80 {
+			break
+		}
+	}
+	out := strings.Trim(b.String(), ".")
+	if out == "" || out == "." || out == ".." {
+		return ""
+	}
+	return out
+}
+
+// xiaohongshuMediaMetadata returns the stored original->local image map and
+// whether the metadata carries the local_images field at all.
+func xiaohongshuMediaMetadata(metadata string) (map[string]string, bool) {
+	if strings.TrimSpace(metadata) == "" {
+		return nil, false
+	}
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(metadata), &raw); err != nil {
+		return nil, false
+	}
+	value, ok := raw["local_images"]
+	if !ok {
+		return nil, false
+	}
+	out := make(map[string]string)
+	if m, ok := value.(map[string]any); ok {
+		for k, v := range m {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				out[k] = s
+			}
+		}
+	}
+	return out, true
+}
+
+func xiaohongshuMetadataImages(metadata string) []string {
+	if strings.TrimSpace(metadata) == "" {
+		return nil
+	}
+	var raw struct {
+		Images []string `json:"images"`
+	}
+	if err := json.Unmarshal([]byte(metadata), &raw); err != nil {
+		return nil
+	}
+	return uniqueXiaohongshuImages(raw.Images)
+}
+
+func withXiaohongshuLocalImages(metadata string, local map[string]string) string {
+	var raw map[string]any
+	if err := json.Unmarshal([]byte(metadata), &raw); err != nil || raw == nil {
+		raw = map[string]any{}
+	}
+	if local == nil {
+		local = map[string]string{}
+	}
+	raw["local_images"] = local
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return metadata
+	}
+	return string(encoded)
+}
+
+func mergeLocalImageMaps(base, extra map[string]string) map[string]string {
+	merged := make(map[string]string, len(base)+len(extra))
+	for k, v := range base {
+		merged[k] = v
+	}
+	for k, v := range extra {
+		merged[k] = v
+	}
+	return merged
+}
+
+func (p *XiaohongshuProvider) localImagesUsable(images []string, local map[string]string) bool {
+	store := p.mediaStore()
+	if store == nil || !store.Enabled() {
+		return true
+	}
+	for _, raw := range uniqueXiaohongshuImages(images) {
+		path, ok := local[raw]
+		if !ok || strings.TrimSpace(path) == "" {
+			return false
+		}
+		rel := strings.TrimPrefix(path, media.MediaRoutePrefix)
+		if rel == path {
+			rel = strings.TrimPrefix(path, "/")
+		}
+		if !store.Exists(rel) {
+			return false
+		}
+	}
+	return true
+}
+
+func buildXiaohongshuMetadata(n xiaohongshu.Note, detailFetched bool, localImages map[string]string) string {
 	metaMap := map[string]any{
 		"platform":        "xiaohongshu",
 		"note_id":         n.ID,
@@ -504,6 +797,9 @@ func buildXiaohongshuMetadata(n xiaohongshu.Note, detailFetched bool) string {
 	}
 	if len(n.Images) > 0 {
 		metaMap["images"] = n.Images
+	}
+	if localImages != nil {
+		metaMap["local_images"] = localImages
 	}
 	if len(n.Comments) > 0 {
 		metaMap["comments_captured"] = len(n.Comments)

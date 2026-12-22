@@ -13,6 +13,7 @@ import (
 	"go-server/internal/infrastructure/browserregistry"
 	"go-server/internal/infrastructure/browserws"
 	"go-server/internal/infrastructure/catalog"
+	"go-server/internal/infrastructure/media"
 	"go-server/internal/infrastructure/sqlite"
 	mcpiface "go-server/internal/interfaces/mcp"
 	wsiface "go-server/internal/interfaces/websocket"
@@ -39,6 +40,7 @@ type Dependencies struct {
 	PluginManager   *plugin.Manager
 	Scheduler       *scheduler.Scheduler
 	StaticFS        embed.FS
+	MediaDir        string
 }
 
 // NewRouter creates and returns a fully-configured Echo router.
@@ -114,6 +116,19 @@ func capabilityGate(settings *config.Settings) echo.MiddlewareFunc {
 					"error":   "MCP server is disabled",
 				})
 			}
+			// The reader WebView fetches mirrored images as plain <img>
+			// requests and cannot attach the desktop internal token. Loopback
+			// callers in desktop mode are already trusted by the auth layer.
+			if strings.HasPrefix(path, media.MediaRoutePrefix) && newAdminAuth(settings).desktopLocal(c.Request()) {
+				return next(c)
+			}
+			// The card studio WebView navigates to its document before any
+			// preload script can attach the internal token; its later fetch
+			// calls carry the token themselves. Trust the initial GET from the
+			// local desktop viewer just like media above.
+			if c.Request().Method == http.MethodGet && workspaceCardsPagePath(path) && newAdminAuth(settings).desktopLocal(c.Request()) {
+				return next(c)
+			}
 			if settings == nil || settings.ServeAPI() {
 				return next(c)
 			}
@@ -129,4 +144,16 @@ func capabilityGate(settings *config.Settings) echo.MiddlewareFunc {
 			})
 		}
 	}
+}
+
+// workspaceCardsPagePath matches the card studio GET document route:
+// /api/workspaces/<id>/drafts/<draftId>/cards.
+func workspaceCardsPagePath(path string) bool {
+	const prefix = "/api/workspaces/"
+	if !strings.HasPrefix(path, prefix) || !strings.HasSuffix(path, "/cards") {
+		return false
+	}
+	rest := strings.TrimSuffix(strings.TrimPrefix(path, prefix), "/cards")
+	parts := strings.Split(rest, "/")
+	return len(parts) == 3 && parts[0] != "" && parts[1] == "drafts" && parts[2] != ""
 }

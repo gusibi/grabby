@@ -345,6 +345,7 @@ func baseRank(items []sqlite.ScrapedItemWithAI, now time.Time, brief curation.Br
 			}
 		}
 		g.Noise = allNoise
+		g.IndependentSources = len(independent)
 		g.Sources = max(len(sources), len(independent))
 		g.Estimated = g.FirstPublished.IsZero()
 		if g.Estimated {

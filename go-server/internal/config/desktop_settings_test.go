@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestDesktopSettingsCapabilityDefaults(t *testing.T) {
 	var zero DesktopSettings
@@ -31,5 +34,40 @@ func TestSettingsCapabilityDefaultsAndUpdates(t *testing.T) {
 	zero.SetInternalToken("abc")
 	if !zero.ValidInternalToken("abc") || zero.ValidInternalToken("abd") {
 		t.Fatal("internal token validation mismatch")
+	}
+}
+
+func TestWebsocketTimeoutDefaultsClampingAndRoundTrip(t *testing.T) {
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", t.TempDir())
+
+	loaded := LoadDesktopSettings()
+	if got := loaded.WebsocketTimeout(); got != DefaultWebsocketTimeoutSeconds {
+		t.Fatalf("expected default %d, got %d", DefaultWebsocketTimeoutSeconds, got)
+	}
+	if got := ClampWebsocketTimeoutSeconds(1); got != MinWebsocketTimeoutSeconds {
+		t.Fatalf("expected min clamp %d, got %d", MinWebsocketTimeoutSeconds, got)
+	}
+	if got := ClampWebsocketTimeoutSeconds(999); got != MaxWebsocketTimeoutSeconds {
+		t.Fatalf("expected max clamp %d, got %d", MaxWebsocketTimeoutSeconds, got)
+	}
+
+	if _, err := UpdateDesktopSettings(func(s *DesktopSettings) error {
+		s.WebsocketTimeoutSeconds = 90
+		return nil
+	}); err != nil {
+		t.Fatalf("UpdateDesktopSettings failed: %v", err)
+	}
+	reloaded := LoadDesktopSettings()
+	if got := reloaded.WebsocketTimeout(); got != 90 {
+		t.Fatalf("expected persisted 90, got %d", got)
+	}
+
+	var runtimeSettings Settings
+	if got := runtimeSettings.WebsocketTimeoutDuration(); got != 30*time.Second {
+		t.Fatalf("expected zero runtime timeout 30s, got %v", got)
+	}
+	runtimeSettings.SetWebsocketTimeoutSeconds(120)
+	if got := runtimeSettings.WebsocketTimeoutDuration(); got != 120*time.Second {
+		t.Fatalf("expected updated runtime timeout 120s, got %v", got)
 	}
 }

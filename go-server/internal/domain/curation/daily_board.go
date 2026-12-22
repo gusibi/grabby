@@ -28,21 +28,22 @@ type DailyBoard struct {
 }
 
 type DailyPick struct {
-	TopicID         string             `json:"topic_id"`
-	MatchBasis      string             `json:"match_basis,omitempty"` // new | item_id | canonical_url | event_key | title_similarity
-	Rank            int                `json:"rank"`
-	Score           int                `json:"score"`
-	Title           string             `json:"title"`
-	Reason          string             `json:"reason,omitempty"`
-	Sources         int                `json:"sources"`
-	ItemIDs         []int64            `json:"item_ids"`
-	EventKey        string             `json:"event_key,omitempty"`
-	ParentKey       string             `json:"parent_key,omitempty"`
-	Evidence        []Evidence         `json:"evidence,omitempty"`
-	BaselineMetrics map[int64]Metrics  `json:"baseline_metrics,omitempty"`
-	Status          string             `json:"status,omitempty"`  // "" | adopted | done | ignored | drafted
-	Verdict         string             `json:"verdict,omitempty"` // "" | worth | irrelevant
-	FollowUp        *DailyPickFollowUp `json:"follow_up,omitempty"`
+	TopicID            string             `json:"topic_id"`
+	MatchBasis         string             `json:"match_basis,omitempty"` // new | item_id | canonical_url | event_key | title_similarity
+	Rank               int                `json:"rank"`
+	Score              int                `json:"score"`
+	Title              string             `json:"title"`
+	Reason             string             `json:"reason,omitempty"`
+	Sources            int                `json:"sources"`
+	IndependentSources int                `json:"independent_sources,omitempty"`
+	ItemIDs            []int64            `json:"item_ids"`
+	EventKey           string             `json:"event_key,omitempty"`
+	ParentKey          string             `json:"parent_key,omitempty"`
+	Evidence           []Evidence         `json:"evidence,omitempty"`
+	BaselineMetrics    map[int64]Metrics  `json:"baseline_metrics,omitempty"`
+	Status             string             `json:"status,omitempty"`  // "" | adopted | done | ignored | drafted
+	Verdict            string             `json:"verdict,omitempty"` // "" | worth | irrelevant
+	FollowUp           *DailyPickFollowUp `json:"follow_up,omitempty"`
 }
 
 type CounterFollowUp struct {

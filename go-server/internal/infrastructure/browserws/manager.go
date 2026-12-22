@@ -232,7 +232,7 @@ func (wm *WebSocketManager) SendMessage(ctx context.Context, req *capture.Browse
 	}
 
 	// Wait for response with context timeout.
-	timeout := time.Duration(config.GetSettings().WebsocketTimeout * float64(time.Second))
+	timeout := config.GetSettings().WebsocketTimeoutDuration()
 	if deadline, ok := ctx.Deadline(); ok {
 		timeout = time.Until(deadline)
 	}

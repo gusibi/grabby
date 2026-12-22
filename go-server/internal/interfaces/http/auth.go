@@ -271,22 +271,23 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 		envForcedExternal := envHost != "" && !isLoopbackBind(envHost)
 		activeExternal := !isLoopbackBind(host)
 		return map[string]any{
-			"success":             true,
-			"desktop_mode":        true,
-			"auto_start":          true,
-			"data_dir":            config.DesktopDataDir(),
-			"host":                host,
-			"port":                deps.Settings.Port,
-			"active_external":     activeExternal,
-			"env_forced_external": envForcedExternal,
-			"external_enabled":    cfg.ExternalEnabled || activeExternal,
-			"token_enabled":       token != "",
-			"api_token":           token,
-			"auth_required":       auth.enabled(),
-			"port_shifted":        os.Getenv("GRABBY_DESKTOP_PORT_SHIFTED") == "1",
-			"restart_required":    cfg.ExternalEnabled != activeExternal,
-			"api_enabled":         cfg.ServeAPI(),
-			"mcp_enabled":         cfg.ServeMCP(),
+			"success":                   true,
+			"desktop_mode":              true,
+			"auto_start":                true,
+			"data_dir":                  config.DesktopDataDir(),
+			"host":                      host,
+			"port":                      deps.Settings.Port,
+			"active_external":           activeExternal,
+			"env_forced_external":       envForcedExternal,
+			"external_enabled":          cfg.ExternalEnabled || activeExternal,
+			"token_enabled":             token != "",
+			"api_token":                 token,
+			"auth_required":             auth.enabled(),
+			"port_shifted":              os.Getenv("GRABBY_DESKTOP_PORT_SHIFTED") == "1",
+			"restart_required":          cfg.ExternalEnabled != activeExternal,
+			"api_enabled":               cfg.ServeAPI(),
+			"mcp_enabled":               cfg.ServeMCP(),
+			"websocket_timeout_seconds": cfg.WebsocketTimeout(),
 		}
 	}
 
@@ -296,10 +297,11 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 
 	group.POST("/desktop/settings", func(c echo.Context) error {
 		var req struct {
-			ExternalEnabled *bool   `json:"external_enabled"`
-			APIToken        *string `json:"api_token"`
-			APIEnabled      *bool   `json:"api_enabled"`
-			MCPEnabled      *bool   `json:"mcp_enabled"`
+			ExternalEnabled         *bool   `json:"external_enabled"`
+			APIToken                *string `json:"api_token"`
+			APIEnabled              *bool   `json:"api_enabled"`
+			MCPEnabled              *bool   `json:"mcp_enabled"`
+			WebsocketTimeoutSeconds *int    `json:"websocket_timeout_seconds"`
 		}
 		if err := c.Bind(&req); err != nil {
 			return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": "invalid request body"})
@@ -321,6 +323,9 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			if req.MCPEnabled != nil {
 				v := *req.MCPEnabled
 				cfg.MCPEnabled = &v
+			}
+			if req.WebsocketTimeoutSeconds != nil {
+				cfg.WebsocketTimeoutSeconds = config.ClampWebsocketTimeoutSeconds(*req.WebsocketTimeoutSeconds)
 			}
 			if cfg.ExternalEnabled && cfg.APIToken == "" {
 				return missingToken
@@ -348,6 +353,7 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 		auth.updateCredentials("", cfg.APIToken)
 		deps.Settings.SetServeAPI(cfg.ServeAPI())
 		deps.Settings.SetServeMCP(cfg.ServeMCP())
+		deps.Settings.SetWebsocketTimeoutSeconds(cfg.WebsocketTimeout())
 		return c.JSON(http.StatusOK, snapshot())
 	})
 }
