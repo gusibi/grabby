@@ -309,11 +309,11 @@ func (a *App) deskOpsPage() {
 						}
 						deskRow(func() {
 							ui.Text(r.At.Local().Format("2006-01-02 15:04:05")+" · "+label).Style(s.FontSize(13), s.FontWeight(650), s.Grow(1))
-							metaLabel(tr("%d items · %d topics", r.Count, len(r.Groups)))
+							metaLabel(tr("%d items · %d topics", r.Count, r.TopicTotal()))
 						})
 						if i+1 < len(d.runs) {
 							old := d.runs[i+1]
-							metaLabel(tr("Items %+d · Topics %+d", r.Count-old.Count, len(r.Groups)-len(old.Groups)))
+							metaLabel(tr("Items %+d · Topics %+d", r.Count-old.Count, r.TopicTotal()-old.TopicTotal()))
 						}
 						var titles []string
 						for _, g := range r.Groups[:min(3, len(r.Groups))] {

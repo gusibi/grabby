@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -13,6 +15,12 @@ const (
 	DefaultWebsocketTimeoutSeconds = 30
 	MinWebsocketTimeoutSeconds     = 5
 	MaxWebsocketTimeoutSeconds     = 300
+
+	// DefaultRetentionDays is how long collected items and operational history
+	// are kept before the daily cleanup removes them.
+	DefaultRetentionDays = 30
+	MinRetentionDays     = 1
+	MaxRetentionDays     = 3650
 )
 
 // ClampWebsocketTimeoutSeconds constrains a user-provided timeout to [5, 300].
@@ -28,6 +36,36 @@ func ClampWebsocketTimeoutSeconds(seconds int) int {
 		return MaxWebsocketTimeoutSeconds
 	}
 	return seconds
+}
+
+// ClampRetentionDays constrains a user-provided retention window to
+// [MinRetentionDays, MaxRetentionDays]. Non-positive values map to the default.
+func ClampRetentionDays(days int) int {
+	if days <= 0 {
+		return DefaultRetentionDays
+	}
+	if days < MinRetentionDays {
+		return MinRetentionDays
+	}
+	if days > MaxRetentionDays {
+		return MaxRetentionDays
+	}
+	return days
+}
+
+// RetentionDays returns the effective retention window in days. An explicit
+// desktop setting wins (matching the UI); DATA_RETENTION_DAYS is the fallback
+// for headless installs without desktop-settings.json.
+func RetentionDays() int {
+	if s := LoadDesktopSettings(); s.RetentionDays > 0 {
+		return ClampRetentionDays(s.RetentionDays)
+	}
+	if raw := strings.TrimSpace(os.Getenv("DATA_RETENTION_DAYS")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			return ClampRetentionDays(n)
+		}
+	}
+	return DefaultRetentionDays
 }
 
 // DesktopSettings holds preferences owned by the desktop app rather than the
@@ -57,11 +95,19 @@ type DesktopSettings struct {
 	// WebsocketTimeoutSeconds sets the default timeout (in seconds) for waiting
 	// on browser-extension responses. Omitted or <= 0 defaults to 30 seconds.
 	WebsocketTimeoutSeconds int `json:"websocket_timeout_seconds,omitempty"`
+	// RetentionDays is how many days of collected items and operational history
+	// to keep. Omitted or <= 0 defaults to DefaultRetentionDays.
+	RetentionDays int `json:"retention_days,omitempty"`
 }
 
 // WebsocketTimeout returns the effective browser WebSocket timeout in seconds.
 func (s DesktopSettings) WebsocketTimeout() int {
 	return ClampWebsocketTimeoutSeconds(s.WebsocketTimeoutSeconds)
+}
+
+// RetentionDaysValue returns the effective retention window in days.
+func (s DesktopSettings) RetentionDaysValue() int {
+	return ClampRetentionDays(s.RetentionDays)
 }
 
 // ServeAPI reports whether the HTTP API service is enabled in the desktop app.

@@ -178,7 +178,7 @@ func (a *App) dailyRail() {
 				for _, r := range a.dailyList {
 					report := r
 					selected := report.ReportDate == a.dailyDate && report.ReportType == a.dailyType
-					row := ui.ButtonBase().Style(style.Padding(7, 9), style.Radius(8), style.NoShrink(true), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true})).Label(report.ReportDate + " " + reportTypeLabel(report.ReportType))
+					row := ui.ButtonBase().Style(style.Padding(7, 9), style.Radius(8), style.NoShrink(true), style.Cursor(style.CursorPointer), ui.Animate(navTransition())).Label(report.ReportDate + " " + reportTypeLabel(report.ReportType))
 
 					row.Style(style.Hover(style.Background(navActive())))
 					if selected {
@@ -461,7 +461,7 @@ func (a *App) dailyHistory() {
 				ui.Divider()
 			}
 			report := r
-			row := ui.Row().Style(style.Padding(11, 16), style.Gap(12), style.Align(style.Center), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true})).Children(func() {
+			row := ui.Row().Style(style.Padding(11, 16), style.Gap(12), style.Align(style.Center), style.Cursor(style.CursorPointer), ui.Animate(navTransition())).Children(func() {
 				ui.Text(report.ReportDate).Style(style.FontSize(11), style.Font("monospace"), style.TextColor(textSoft()), style.Width(84))
 				softChip(reportTypeLabel(report.ReportType))
 				ui.Text(orDefault(report.Title, "Grabby "+reportTypeLabel(report.ReportType))).Style(style.FontSize(12.5), style.Grow(1), style.MaxLines(1))

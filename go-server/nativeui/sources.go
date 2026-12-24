@@ -948,8 +948,9 @@ func (a *App) sourceDialog() {
 	f := a.sourceEditing
 	editing := a.sourceIsEdit
 	wasOpen := a.sourceDialogOpen
-	ui.Dialog(a.dialogOpen(&a.sourceDialogOpen), func(panel ui.Element) {
-		panel.Style(style.Width(func() float32 { return min(640, c.Size().Get().Width-32) }), style.MaxWidth(640))
+	ui.DialogBase(a.dialogOpen(&a.sourceDialogOpen), func(backdrop, panel ui.Element) {
+		dialogBackdrop(backdrop)
+		dialogChrome(panel, style.Width(func() float32 { return min(640, c.Size().Get().Width-32) }), style.MaxWidth(640))
 		ui.Column().Style(style.MinWidth(0), style.Padding(6), style.Gap(12)).Children(func() {
 			ui.Text(map[bool]string{true: tr("Edit source"), false: tr("Add source")}[editing]).Style(style.FontSize(20), style.FontWeight(700), style.LetterSpacing(-0.3))
 			if desc := a.providerByType(f.Type); desc != nil && !desc.URLRequired {
@@ -1371,16 +1372,18 @@ func (a *App) sourceLogsDialog() {
 	}
 	c := ui.Current()
 	t := c.Theme()
-	ui.Dialog(a.dialogOpen(&a.sourceLogOpen), func(panel ui.Element) {
+	ui.DialogBase(a.dialogOpen(&a.sourceLogOpen), func(backdrop, panel ui.Element) {
 		title := tr("Fetch log · %s", a.sourceLogTitle)
 		if a.sourceLogDetail != nil {
 			title = tr("Fetch details #%d", a.sourceLogDetail.Log.ID)
 		}
-		panel.Label(title).Style(
+		dialogBackdrop(backdrop)
+		panel.Label(title)
+		dialogChrome(panel,
 			style.Width(func() float32 { return c.Size().Get().Width - 32 }),
 			style.Height(func() float32 { return c.Size().Get().Height - 48 }),
 			style.MinWidth(0), style.MaxWidth(780), style.MaxHeight(620),
-			style.Align(style.Stretch), style.Gap(12), style.Overflow(style.Clip),
+			style.Align(style.Stretch), style.Overflow(style.Clip),
 		)
 		if a.sourceLogDetail == nil {
 			a.sourceLogList(t, title)

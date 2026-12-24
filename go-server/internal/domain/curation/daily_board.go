@@ -341,7 +341,8 @@ func ComputePersistentTopics(boards []DailyBoard, livePicks []DailyPick, today s
 		}
 		traj := []DayRank{{Day: today, Rank: cur.Rank, Provisional: provisional}}
 		// Walk backward day by day; any missing day or absence breaks the streak.
-		for offset := 1; offset < DefaultDailyBoardRetain; offset++ {
+		// byDay already contains only boards inside the retention window.
+		for offset := 1; offset <= len(byDay); offset++ {
 			prevDay := todayTime.AddDate(0, 0, -offset).Format("2006-01-02")
 			prevBoard, ok := byDay[prevDay]
 			if !ok {

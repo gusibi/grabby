@@ -68,6 +68,7 @@ func (d *workspaceState) filterTopics(change func()) {
 		current = list[d.selected]
 	}
 	change()
+	d.visibleLimit = 0
 	d.selected = max(0, slices.Index(d.topicList(), current))
 }
 

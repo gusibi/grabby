@@ -16,9 +16,9 @@ func newEditorialDesk() curation.Workspace {
 func (t deskTopic) growing() bool {
 	return t.comparison != nil && (len(t.items) > len(t.comparison.IDs) || t.sources > t.comparison.Sources)
 }
-func (t deskTopic) onPlatform(platform string) bool {
+func (d *workspaceState) onPlatform(t deskTopic, platform string) bool {
 	for _, it := range t.items {
-		if curation.ReadMetrics(it.Metadata, it.URL).Platform == platform {
+		if d.readMetrics(it).Platform == platform {
 			return true
 		}
 	}
@@ -93,7 +93,7 @@ func (d *workspaceState) candidates() []int64 {
 	for _, index := range order {
 		t := d.topics[index]
 		known, fresh := d.coverage(t)
-		if t.status == "done" || t.status == "ignored" || known && fresh == 0 || d.platform != "" && !t.onPlatform(d.platform) {
+		if t.status == "done" || t.status == "ignored" || known && fresh == 0 || d.platform != "" && !d.onPlatform(t, d.platform) {
 			continue
 		}
 		if fresh == 0 {

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -140,7 +139,7 @@ func (a *App) groupCard(name string, list []Source) {
 	for _, s := range list {
 		names = append(names, s.Name)
 	}
-	card := ui.ButtonBase().Style(style.Padding(0), style.Height(118), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(14), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
+	card := ui.ButtonBase().Style(style.Padding(0), style.Height(118), style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(14), style.Cursor(style.CursorPointer), ui.Animate(microTransition()))
 	if !t.Dark {
 		card = card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -8, Color: style.Hex("#000000").Alpha(0.09)}))
 	}

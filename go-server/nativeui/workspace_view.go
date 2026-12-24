@@ -12,8 +12,36 @@ import (
 	"go-server/internal/domain/curation"
 )
 
+// deskVisiblePage is how many topic cards "All topics" renders before the
+// Load more button. Building 480 cards on each render was a main freeze cause.
+const deskVisiblePage = 40
+
 func deskTitle(label string) { ui.Text(label).Style(s.FontSize(16), s.FontWeight(650), s.MaxLines(3)) }
 func deskRow(fn func())      { ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(fn) }
+
+// deskBusyBanner renders the running-task strip. It lives in its own Dynamic
+// subscribed to activityRevision so 1s progress polls update only this row.
+func (a *App) deskBusyBanner() {
+	d := &a.desk
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(6, 10), s.Radius(8), s.Background(warm())).Children(func() {
+		ui.Spinner()
+		note := d.statusNote
+		if d.activity.Active != nil && d.activity.Active.Running {
+			act := d.activity.Active
+			note = orDefault(act.Step, act.Title)
+			if act.ElapsedSec > 0 {
+				note += fmt.Sprintf(" · %ds", act.ElapsedSec)
+			}
+		}
+		if note == "" {
+			note = tr("Refreshing workspace…")
+		}
+		ui.Text(note).Style(s.FontSize(12), s.TextColor(orange()), s.FontWeight(600), s.Grow(1), s.MaxLines(1))
+		if d.currentTab() != "ops" {
+			quietButton(tr("View details")).Style(s.FontSize(11)).OnClick(a.action(func() { d.navigate("ops") }))
+		}
+	})
+}
 
 func (a *App) workspacePage() ui.Element {
 	d := &a.desk
@@ -129,23 +157,12 @@ func (a *App) workspacePage() ui.Element {
 			}
 		}
 		if d.busy || d.collecting || d.clustering || d.generating || d.statusNote != "" || (d.activity.Active != nil && d.activity.Active.Running) {
-			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(6, 10), s.Radius(8), s.Background(warm())).Children(func() {
-				ui.Spinner()
-				note := d.statusNote
-				if d.activity.Active != nil && d.activity.Active.Running {
-					act := d.activity.Active
-					note = orDefault(act.Step, act.Title)
-					if act.ElapsedSec > 0 {
-						note += fmt.Sprintf(" · %ds", act.ElapsedSec)
-					}
+			ui.Dynamic(func() {
+				a.viewRevision.Get()
+				if a.activityRevision != nil {
+					a.activityRevision.Get()
 				}
-				if note == "" {
-					note = tr("Refreshing workspace…")
-				}
-				ui.Text(note).Style(s.FontSize(12), s.TextColor(orange()), s.FontWeight(600), s.Grow(1), s.MaxLines(1))
-				if d.currentTab() != "ops" {
-					quietButton(tr("View details")).Style(s.FontSize(11)).OnClick(a.action(func() { d.navigate("ops") }))
-				}
+				a.deskBusyBanner()
 			})
 		} else if d.collectSummary != "" {
 			ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Padding(5, 10), s.Radius(8), s.Background(bgSubtle())).Children(func() {
@@ -158,9 +175,7 @@ func (a *App) workspacePage() ui.Element {
 		if d.err != "" {
 			hint(d.err)
 		}
-		if d.addingSource {
-			a.quickAddSourceModal()
-		}
+		a.quickAddSourceModal()
 
 		// Stage 4: Setup views
 		switch d.setupTab {
@@ -309,9 +324,27 @@ func (a *App) workspacePage() ui.Element {
 								}
 								return
 							}
-							for i, index := range visible {
+							shown := visible
+							if d.allTopics {
+								limit := d.visibleLimit
+								if limit <= 0 {
+									limit = deskVisiblePage
+								}
+								if len(shown) > limit {
+									shown = shown[:limit]
+								}
+							}
+							for i, index := range shown {
 								t := d.topics[index]
 								a.editorialEntry(i, t)
+							}
+							if d.allTopics && len(visible) > len(shown) {
+								next := len(shown) + deskVisiblePage
+								deskRow(func() {
+									quietButton(fmt.Sprintf("%s (%d)", tr("Load more"), len(visible)-len(shown))).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border)).OnClick(a.pageAction(func() {
+										d.visibleLimit = next
+									}))
+								})
 							}
 						})
 					})

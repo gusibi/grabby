@@ -12,60 +12,68 @@ import BaseLayout from '../layouts/BaseLayout.astro';
     }
   </style>
 
-  <main class="pt-32 pb-24">
-    <div class="max-w-5xl mx-auto px-6 sm:px-8">
+  <main class="pt-28 sm:pt-36 pb-24">
+    <div class="max-w-5xl mx-auto px-5 sm:px-8">
       <!-- Hero -->
       <section class="fade-in mb-20">
-        <div class="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-[0.14em] text-accent mb-5 px-3 py-1.5 bg-accent/10 rounded-full border border-accent/20">
-          <span class="w-1.5 h-1.5 rounded-full bg-accent"></span>
-          <span data-zh>Creator Workspace · 创作工作台</span>
-          <span data-en>Creator Workspace</span>
-        </div>
-
-        <h1 class="font-mono font-bold text-3xl sm:text-5xl leading-[1.15] tracking-tight mb-6">
-          <span data-zh>每天 10 分钟，提前发现<br class="hidden sm:inline" />下一个可能爆火的选题。</span>
-          <span data-en>Spend 10 minutes a day<br class="hidden sm:inline" />spotting the next breakout topic.</span>
+        <h1 class="font-semibold text-[clamp(2.3rem,5vw,3.7rem)] leading-[1.06] tracking-[-0.04em] text-ink dark:text-[#f5f5f7] mb-6">
+          <span data-zh>每天 10 分钟，<br class="sm:hidden" />提前发现<br class="hidden sm:inline" />下一个<br class="sm:hidden" />可能爆火的选题。</span>
+          <span data-en class="block text-balance">Spend 10 minutes a day<br class="hidden sm:inline" />spotting the next breakout topic.</span>
         </h1>
 
-        <p class="text-lg text-mute dark:text-[#999] max-w-2xl leading-relaxed mb-8">
+        <p class="text-[16px] sm:text-[17px] text-mute dark:text-[#a1a1a6] max-w-2xl leading-[1.75] mb-10">
           <span data-zh>
-            把小红书、X (Twitter)、Reddit、YouTube 和 RSS 汇入同一个本地工作台：用确定性算法（0 Token）实时聚合热点、计算增速与跨平台共振，再用 AI 按需生成切入角度与初稿，并在发布后持续追踪表现。
+            把小红书、X (Twitter)、Reddit、YouTube 和 RSS 汇入同一个本地工作台：用确定性算法（0 Token）实时聚合热点、计算增速与跨平台共振，按可配置权重排序；再用 AI 按需生成切入角度、带逐句来源的初稿与平台适配版本，并在发布后持续追踪表现，留下每天可回看的推荐榜单。
           </span>
           <span data-en>
-            Unify Xiaohongshu, X (Twitter), Reddit, YouTube, and RSS into one local-first desk. Deterministic local scoring (zero tokens) surfaces rising topics and cross-platform signals; on-demand AI drafts in your voice; built-in review tracks post performance.
+            Unify Xiaohongshu, X (Twitter), Reddit, YouTube, and RSS into one local-first desk. Deterministic zero-token scoring clusters rising topics and cross-platform signals with configurable weights; on-demand AI writes angles and cited drafts, rewrites them per platform, and built-in review tracks performance — with a frozen daily board you can revisit anytime.
           </span>
         </p>
 
-        <!-- Anchor Pills -->
-        <div class="flex flex-wrap gap-3 mb-12 font-mono text-xs">
-          <a href="#architecture" class="px-4 py-2 rounded-lg bg-white dark:bg-[#161616] border border-bord dark:border-[#262626] hover:border-accent hover:text-accent transition-colors">
-            <span data-zh>01 工作原理与架构</span>
-            <span data-en>01 Architecture</span>
+        <!-- Anchor links -->
+        <nav class="flex flex-wrap gap-x-7 gap-y-3 mb-10 pb-5 border-b border-bord dark:border-[#3a3a3d] text-[14px] font-medium">
+          <a href="#architecture" class="text-mute dark:text-[#a1a1a6] hover:text-accent transition-colors">
+            <span data-zh>工作原理与架构</span>
+            <span data-en>Architecture</span>
           </a>
-          <a href="#scoring" class="px-4 py-2 rounded-lg bg-white dark:bg-[#161616] border border-bord dark:border-[#262626] hover:border-accent hover:text-accent transition-colors">
-            <span data-zh>02 本地评分与作者雷达</span>
-            <span data-en>02 Scoring & Radar</span>
+          <a href="#scoring" class="text-mute dark:text-[#a1a1a6] hover:text-accent transition-colors">
+            <span data-zh>本地评分与作者雷达</span>
+            <span data-en>Scoring &amp; Radar</span>
           </a>
-          <a href="#setup-playbook" class="px-4 py-2 rounded-lg bg-white dark:bg-[#161616] border border-bord dark:border-[#262626] hover:border-accent hover:text-accent transition-colors">
-            <span data-zh>03 四类信息源怎么配</span>
-            <span data-en>03 Source Playbook</span>
+          <a href="#setup-playbook" class="text-mute dark:text-[#a1a1a6] hover:text-accent transition-colors">
+            <span data-zh>四类信息源怎么配</span>
+            <span data-en>Source Playbook</span>
           </a>
-          <a href="#routine" class="px-4 py-2 rounded-lg bg-white dark:bg-[#161616] border border-bord dark:border-[#262626] hover:border-accent hover:text-accent transition-colors">
-            <span data-zh>04 每天 10 分钟实操</span>
-            <span data-en>04 Daily Routine</span>
+          <a href="#routine" class="text-mute dark:text-[#a1a1a6] hover:text-accent transition-colors">
+            <span data-zh>每天 10 分钟实操</span>
+            <span data-en>Daily Routine</span>
           </a>
-        </div>
+        </nav>
 
         <!-- Hero Screenshot -->
-        <figure class="rounded-2xl overflow-hidden border border-bord dark:border-[#262626] bg-white dark:bg-[#141414] shadow-xl shadow-black/5 dark:shadow-black/40">
+        <figure class="window-frame">
+          <div class="window-bar">
+            <div class="flex items-center gap-1.5" aria-hidden="true">
+              <span class="window-dot"></span>
+              <span class="window-dot"></span>
+              <span class="window-dot"></span>
+            </div>
+            <span class="mx-auto text-[12px] font-medium text-mute dark:text-[#a1a1a6]">
+              <span data-zh>Grabby · 工作台</span>
+              <span data-en>Grabby · Workspace</span>
+            </span>
+            <span class="w-[46px]" aria-hidden="true"></span>
+          </div>
           <img
             src="/workspace-discover.png"
+            data-src-zh="/workspace-discover.png"
+            data-src-en="/en/workspace-discover.png"
             alt="Grabby Creator Workspace — Discover Topics view"
-            class="w-full h-auto block"
+            class="w-full h-auto block bg-paper"
           />
-          <figcaption class="px-5 py-3 border-t border-bord dark:border-[#222] font-mono text-xs text-mute dark:text-[#888] flex items-center justify-between">
-            <span data-zh>桌面端 · 工作台 · 1. 发现选题（今日推荐 Top 5 + 推荐理由 + 切入角度 + 一键起草）</span>
-            <span data-en>Desktop App · Workspace · 1. Discover Topics (Today's Top 5, reasons, angles & one-click drafting)</span>
+          <figcaption class="px-5 py-3 border-t border-bord dark:border-[#3a3a3d] text-[13px] text-mute-dim flex items-center justify-between gap-4">
+            <span data-zh>桌面端 · 工作台 · 发现选题（今日推荐、选题理由、来源证据与一键起草）</span>
+            <span data-en>Desktop App · Workspace · Discover Topics (Today's picks, reasons, source evidence &amp; one-click drafting)</span>
           </figcaption>
         </figure>
       </section>
@@ -73,12 +81,11 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <!-- Section 1: Architecture Pipeline -->
       <section id="architecture" class="fade-in mb-24">
         <div class="mb-10">
-          <span class="inline-block font-mono text-xs uppercase tracking-[0.15em] text-accent mb-3">01 / Architecture</span>
-          <h2 class="font-mono font-semibold text-2xl sm:text-3xl mb-3">
+          <h2 class="section-heading mb-3">
             <span data-zh>工作原理：本地算法做筛选，AI 只在关键一步出手</span>
             <span data-en>How It Works: Deterministic Local Ranking + On-Demand AI</span>
           </h2>
-          <p class="text-mute dark:text-[#888] max-w-2xl">
+          <p class="text-mute dark:text-[#a1a1a6] max-w-2xl">
             <span data-zh>工作台不是把海量文章一股脑丢给大模型烧 Token，而是分为 4 层清晰流水线——本地确定性计算保证快与稳，AI 只在真正需要深度理解与创作时按需介入。</span>
             <span data-en>Instead of dumping every post into an LLM, Grabby splits the pipeline into 4 clear layers—fast local ranking with zero token cost, and targeted AI only when you ask for synthesis or drafting.</span>
           </p>
@@ -86,86 +93,86 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
           <!-- Stage 1 -->
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424] flex flex-col justify-between">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d] flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between mb-4">
-                <span class="font-mono text-xs font-semibold px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">LAYER 01 · AUTO</span>
-                <span class="font-mono text-xs text-mute dark:text-[#777]">0 Token</span>
+                <span class="text-[12px] font-semibold tracking-[0.02em] text-mute-dim">Layer 01 · 自动采集</span>
+                <span class="text-[12px] text-mute-dim">0 Token</span>
               </div>
-              <h3 class="font-mono font-semibold text-lg mb-2">
+              <h3 class="font-semibold text-lg mb-2">
                 <span data-zh>多平台采集与快照入库</span>
                 <span data-en>Multi-Platform Capture & Snapshots</span>
               </h3>
-              <p class="text-sm text-mute dark:text-[#888] leading-relaxed">
-                <span data-zh>通过本机浏览器扩展（保留真实登录态）与 RSS/插件定时采集小红书、X Timeline、Reddit、YouTube 和 RSS。新入库的小红书笔记自动补抓正文、全部配图与热门评论，并把阅读/点赞/收藏快照写入本地 SQLite。</span>
-                <span data-en>Scheduled browser extension captures (keeping real login sessions) plus RSS and JS plugins ingest Xiaohongshu, X Timeline, Reddit, YouTube, and feeds into local SQLite with metric history snapshots.</span>
+              <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed">
+                <span data-zh>通过本机浏览器扩展（保留真实登录态）与 RSS/插件定时采集小红书、X Timeline、Reddit、YouTube 和 RSS。新入库的小红书笔记自动补抓正文、全部配图与热门评论，配图可本地镜像并经受管媒体代理访问，原站链接过期或防盗链也不丢图；阅读/点赞/收藏快照写入本地 SQLite。</span>
+                <span data-en>Scheduled browser extension captures (keeping real login sessions) plus RSS and JS plugins ingest Xiaohongshu, X Timeline, Reddit, YouTube, and feeds into local SQLite with metric snapshots. New Xiaohongshu notes fetch full body, all images and top comments, and images can be mirrored locally behind a managed media proxy so expired or hotlink-protected CDN URLs never break.</span>
               </p>
             </div>
-            <div class="mt-5 pt-4 border-t border-bord/70 dark:border-[#222] font-mono text-xs text-mute dark:text-[#777]">
+            <div class="mt-5 pt-4 border-t border-bord/70 dark:border-[#3a3a3d] text-[12px] text-mute-dim">
               SQLite · scraped_items + item_observations
             </div>
           </div>
 
           <!-- Stage 2 -->
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424] flex flex-col justify-between">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d] flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between mb-4">
-                <span class="font-mono text-xs font-semibold px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">LAYER 02 · LOCAL</span>
-                <span class="font-mono text-xs text-mute dark:text-[#777]">0 Token</span>
+                <span class="text-[12px] font-semibold tracking-[0.02em] text-mute-dim">Layer 02 · 本地计算</span>
+                <span class="text-[12px] text-mute-dim">0 Token</span>
               </div>
-              <h3 class="font-mono font-semibold text-lg mb-2">
+              <h3 class="font-semibold text-lg mb-2">
                 <span data-zh>范围过滤、话题聚合与本地打分</span>
                 <span data-en>Scope Filtering, Clustering & Local Ranking</span>
               </h3>
-              <p class="text-sm text-mute dark:text-[#888] leading-relaxed">
-                <span data-zh>按工作台绑定的分组/订阅源、时间窗和关键词过滤素材，在本地合并同类事件并计算 7 维综合得分，同时按 (平台, 作者) 自动聚合近 30 天已抓用户，毫秒级生成「今日推荐」与「全部话题」榜单。</span>
-                <span data-en>Filters items by bound groups, sources, time window, and keywords; clusters related coverage locally; computes a 7-signal score and 30-day creator directory in milliseconds.</span>
+              <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed">
+                <span data-zh>按工作台绑定的分组/订阅源、时间窗和关键词过滤素材，在本地合并同类事件并计算综合得分（来源覆盖、质量、新鲜度、平台热度与传播速度、实测增速，另有对标加权与跨平台共振），同时按 (平台, 作者) 自动聚合近 30 天已抓用户，秒级生成「今日推荐」与「全部话题」榜单。评分维度权重可按工作台调节；每天定时冻结推荐榜，可回看昨天与历史，连续上榜未写的选题自动进入待办。</span>
+                <span data-en>Filters items by bound groups, sources, time window and keywords; clusters related coverage locally; computes a composite score (sources, quality, freshness, platform heat and spread velocity, measured growth, plus benchmark and cross-platform signals) with per-workspace weights, and builds a 30-day creator directory in milliseconds. Daily boards freeze automatically with history and turn unwritten repeat topics into a to-do.</span>
               </p>
             </div>
-            <div class="mt-5 pt-4 border-t border-bord/70 dark:border-[#222] font-mono text-xs text-mute dark:text-[#777]">
-              RankObserved · 1h/6h Growth · WorkspaceCreators
+            <div class="mt-5 pt-4 border-t border-bord/70 dark:border-[#3a3a3d] text-[12px] text-mute-dim">
+              RankObserved · 1h/6h Growth · DailyBoard · WorkspaceCreators
             </div>
           </div>
 
           <!-- Stage 3 -->
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424] flex flex-col justify-between">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d] flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between mb-4">
-                <span class="font-mono text-xs font-semibold px-2.5 py-1 rounded bg-accent/15 text-accent">LAYER 03 · ON-DEMAND AI</span>
-                <span class="font-mono text-xs text-mute dark:text-[#777]">Controlled AI</span>
+                <span class="text-[12px] font-semibold tracking-[0.02em] text-mute-dim">Layer 03 · 按需 AI</span>
+                <span class="text-[12px] text-mute-dim">Controlled AI</span>
               </div>
-              <h3 class="font-mono font-semibold text-lg mb-2">
+              <h3 class="font-semibold text-lg mb-2">
                 <span data-zh>AI 跨语言归类、出选题与一键成稿</span>
                 <span data-en>AI Cross-Language Clustering, Angles & Drafting</span>
               </h3>
-              <p class="text-sm text-mute dark:text-[#888] leading-relaxed">
-                <span data-zh>仅在你主动点击时调用模型：「AI 归类」合并中英文跨平台事件，「出选题」给出推荐理由与开头示例，「评论需求」提炼读者痛点，「写短帖 / 长文 / 脚本」融入你的观点笔记与样文生成初稿。</span>
-                <span data-en>AI runs only when you trigger it: cross-language clustering, tailored angle pitches, comment pain-point extraction, and drafting posts, articles, or video scripts in your voice.</span>
+              <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed">
+                <span data-zh>仅在你主动点击时调用模型：「AI 归类」合并中英文跨平台事件，「出选题」给出推荐理由与开头示例，「评论需求」提炼读者痛点，「写短帖 / 长文 / 脚本」融入你的观点笔记与样文生成初稿，并逐句标注来源、提示待核实内容。「AI 改写」可适配 X / 小红书 / 公众号并按平台字数限制压缩；还能从代表帖拆解可复用模板、用卡片画布导出高清 PNG 图文卡片。写作与保存失败可恢复，不会丢稿。</span>
+                <span data-en>AI runs only when you trigger it: cross-language clustering, reasoned angles, comment pain points, and drafts in your voice with sentence-level citations and verification flags. Platform-fit rewriting adapts drafts for X, Xiaohongshu or WeChat with limit compression; extract reusable templates from lead posts and turn drafts into retina PNG cards in the card studio. Failed writes and saves are recoverable.</span>
               </p>
             </div>
-            <div class="mt-5 pt-4 border-t border-bord/70 dark:border-[#222] font-mono text-xs text-mute dark:text-[#777]">
-              AI Cluster · Ideas · Comment Needs · RichText Editor
+            <div class="mt-5 pt-4 border-t border-bord/70 dark:border-[#3a3a3d] text-[12px] text-mute-dim">
+              AI Cluster · Ideas · Sentence Citations · Platform Rewrite · Templates · Card Studio
             </div>
           </div>
 
           <!-- Stage 4 -->
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424] flex flex-col justify-between">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d] flex flex-col justify-between">
             <div>
               <div class="flex items-center justify-between mb-4">
-                <span class="font-mono text-xs font-semibold px-2.5 py-1 rounded bg-amber-500/10 text-amber-600 dark:text-amber-400">LAYER 04 · FEEDBACK LOOP</span>
-                <span class="font-mono text-xs text-mute dark:text-[#777]">Closed Loop</span>
+                <span class="text-[12px] font-semibold tracking-[0.02em] text-mute-dim">Layer 04 · 反馈闭环</span>
+                <span class="text-[12px] text-mute-dim">Closed Loop</span>
               </div>
-              <h3 class="font-mono font-semibold text-lg mb-2">
+              <h3 class="font-semibold text-lg mb-2">
                 <span data-zh>发布追踪、数据复盘与对标对比</span>
                 <span data-en>Publish Tracking, Trend Charts & Benchmark Review</span>
               </h3>
-              <p class="text-sm text-mute dark:text-[#888] leading-relaxed">
-                <span data-zh>登记已发布链接后转入「发布复盘」，记录阅读、点赞、收藏、评论并自动绘制播放量趋势折线图；在「对标动态」对比对标博主近 7 天覆盖率，发现漏掉的好选题直接一键跟写。</span>
-                <span data-en>Log published links to track views, likes, saves, and replies with built-in area trend charts, and compare your 7-day coverage against benchmark creators with one-click follow-up drafting.</span>
+              <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed">
+                <span data-zh>登记已发布链接后转入「发布复盘」，记录阅读、点赞、收藏、评论并自动绘制播放量趋势折线图；发现页提供「今天 / 昨天 / 选择日期」，历史卡片旁展示后续证据（次日与第 3 天是否上榜、排名变化、新增独立来源与可比互动增量），并可标记「值得做 / 不相关」。在「对标动态」对比对标博主近 7 天覆盖率，漏掉的好选题直接一键跟写。</span>
+                <span data-en>Log published links to track views, likes, saves and replies with built-in area trend charts. Discover offers Today / Yesterday / Select date, and historical cards show follow-up evidence (next-day and day-3 rank, new sources, comparable metric deltas) with Worth covering / Irrelevant marks. Benchmark coverage compares your last 7 days against tracked creators with one-click follow-up drafting.</span>
               </p>
             </div>
-            <div class="mt-5 pt-4 border-t border-bord/70 dark:border-[#222] font-mono text-xs text-mute dark:text-[#777]">
-              4-Col KPI · Views Trend Chart · Benchmark Coverage
+            <div class="mt-5 pt-4 border-t border-bord/70 dark:border-[#3a3a3d] text-[12px] text-mute-dim">
+              4-Col KPI · Views Trend Chart · Follow-up Evidence · Benchmark Coverage
             </div>
           </div>
         </div>
@@ -174,77 +181,102 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <!-- Section 2: Scoring & Creator Radar -->
       <section id="scoring" class="fade-in mb-24">
         <div class="mb-10">
-          <span class="inline-block font-mono text-xs uppercase tracking-[0.15em] text-accent mb-3">02 / Ranking & Radar</span>
-          <h2 class="font-mono font-semibold text-2xl sm:text-3xl mb-3">
+          <h2 class="section-heading mb-3">
             <span data-zh>话题为什么排在第一？透明的本地评分公式</span>
             <span data-en>Why Is a Topic Ranked #1? Transparent Local Signals</span>
           </h2>
-          <p class="text-mute dark:text-[#888] max-w-2xl">
-            <span data-zh>每个推荐话题都会展示完整得分拆解，不再是黑盒推荐。</span>
-            <span data-en>Every recommended topic exposes its exact score breakdown—no black-box feeds.</span>
+          <p class="text-mute dark:text-[#a1a1a6] max-w-2xl">
+            <span data-zh>每个推荐话题都会展示完整得分拆解，不再是黑盒推荐。每个工作台还可以调节 5 个评分维度的权重（0–5），内置均衡、趋势优先、质量优先三套预设。</span>
+            <span data-en>Every recommended topic exposes its exact score breakdown — no black-box feeds. Each workspace can also tune five scoring weights (0–5) with Balanced, Follow trends and Prioritize quality presets.</span>
           </p>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
-          <div class="p-5 rounded-xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-1.5">SourceScore</div>
-            <div class="font-semibold mb-1"><span data-zh>独立来源覆盖</span><span data-en>Independent Sources</span></div>
-            <p class="text-xs text-mute dark:text-[#888] leading-relaxed">
-              <span data-zh>多个独立来源同时报道同一件事时提权，自动过滤单一渠道偶发噪音。</span>
-              <span data-en>Rewards stories covered by multiple independent sources while dampening single-source noise.</span>
+          <div class="p-5 rounded-[10px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">Sources · 来源覆盖</div>
+            <div class="font-semibold mb-1"><span data-zh>独立来源与跨平台</span><span data-en>Independent Sources &amp; Cross-Platform</span></div>
+            <p class="text-xs text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>独立来源越多得分越高：首个来源 4 分，每多一个独立来源/作者 +9，上限 40；跨平台共振再按平台数加分（最高 28）。权重 <code>Sources</code> 可调。</span>
+              <span data-en>Scores grow with independent sources: 4 for the first, +9 for each additional voice (max 40), plus a cross-platform bonus up to 28. Multiplied by the tunable <code>Sources</code> weight.</span>
             </p>
           </div>
-          <div class="p-5 rounded-xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-1.5">Quality (0–30)</div>
-            <div class="font-semibold mb-1"><span data-zh>内容质量分</span><span data-en>AI Quality Score</span></div>
-            <p class="text-xs text-mute dark:text-[#888] leading-relaxed">
-              <span data-zh>取话题内素材的最高 AI 质量评分 × 3，优先把干货和一手实测推到顶部。</span>
-              <span data-en>Highest AI quality score within the topic × 3, lifting primary research and deep dives.</span>
+          <div class="p-5 rounded-[10px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">Heat · 热度与传播</div>
+            <div class="font-semibold mb-1"><span data-zh>平台热度 + 传播速度</span><span data-en>Platform Heat + Spread Velocity</span></div>
+            <p class="text-xs text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>同平台互动指标（阅读、点赞、评论、收藏、转发，按平台加权）换算平台热度；传播速度按「计数 ÷ 发布后小时数」在同平台候选中排名（最高 30 分）。两者合计后乘以 <code>Heat</code> 权重。</span>
+              <span data-en>Platform heat converts views, likes, replies, saves and shares with platform-specific weights; spread velocity ranks counter-per-hour-since-publish inside the same platform cohort (max 30). Both are multiplied by the tunable <code>Heat</code> weight.</span>
             </p>
           </div>
-          <div class="p-5 rounded-xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-1.5">Recency</div>
+          <div class="p-5 rounded-[10px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">Growth · 实测增速</div>
+            <div class="font-semibold mb-1"><span data-zh>1h / 6h / 24h 增长动量</span><span data-en>1h / 6h / 24h Growth Momentum</span></div>
+            <p class="text-xs text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>对比约 1h / 6h / 24h 前快照的真实计数增量；同平台同窗口至少 5 条可比素材才按每小时增量排名，最高 50 分，优先 6 小时。权重 <code>Growth</code> 可调。</span>
+              <span data-en>Compares real counter deltas against ~1h / 6h / 24h snapshots; ranks by hourly growth once a cohort has at least 5 comparable items (max 50, 6h preferred). Multiplied by the tunable <code>Growth</code> weight.</span>
+            </p>
+          </div>
+          <div class="p-5 rounded-[10px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">Freshness · 新鲜度</div>
             <div class="font-semibold mb-1"><span data-zh>新鲜度衰减</span><span data-en>Freshness Decay</span></div>
-            <p class="text-xs text-mute dark:text-[#888] leading-relaxed">
-              <span data-zh>按最早发布时间动态衰减，帮助你抢在中文圈刷屏之前发现苗头。</span>
-              <span data-en>Decays from earliest publish time so emerging stories surface before they saturate.</span>
+            <p class="text-xs text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>按最早发布时间指数衰减，最高 36 分，每 12 小时减半，帮你抢在刷屏之前发现苗头。权重 <code>Freshness</code> 可调。</span>
+              <span data-en>Decays from the earliest publish time, up to 36 points and halving every 12 hours, so emerging stories surface before they saturate. Multiplied by the tunable <code>Freshness</code> weight.</span>
             </p>
           </div>
-          <div class="p-5 rounded-xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-1.5">Boost (+10)</div>
+          <div class="p-5 rounded-[10px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">Quality · AI 质量</div>
+            <div class="font-semibold mb-1"><span data-zh>质量分与低质降权</span><span data-en>AI Quality &amp; De-Noising</span></div>
+            <p class="text-xs text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>AI 质量评分映射为 0–24 分，并对低质内容的热度与增速打折，让一手干货不被标题党淹没。权重 <code>Quality</code> 可调。</span>
+              <span data-en>Maps AI quality scores onto 0–24 and discounts heat and growth for low-quality posts, so primary substance beats clickbait. Multiplied by the tunable <code>Quality</code> weight.</span>
+            </p>
+          </div>
+          <div class="p-5 rounded-[10px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">Boost + Cross · 加成</div>
             <div class="font-semibold mb-1"><span data-zh>对标账号加权</span><span data-en>Benchmark Boost</span></div>
-            <p class="text-xs text-mute dark:text-[#888] leading-relaxed">
-              <span data-zh>命中你追踪的对标博主/频道自动 +10 分，并在「对标动态」对比是否已写。</span>
-              <span data-en>Automatically adds +10 when a tracked benchmark creator posts, plus 7-day coverage tracking.</span>
-            </p>
-          </div>
-          <div class="p-5 rounded-xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-1.5">Momentum (1h / 6h)</div>
-            <div class="font-semibold mb-1"><span data-zh>热度增速动量</span><span data-en>Growth Velocity</span></div>
-            <p class="text-xs text-mute dark:text-[#888] leading-relaxed">
-              <span data-zh>对比 1 小时 / 6 小时历史快照的真实增量速率，识别「正在加速」的早期爆款。</span>
-              <span data-en>Compares 1h/6h metric snapshots against cohort percentiles to flag accelerating breakouts.</span>
-            </p>
-          </div>
-          <div class="p-5 rounded-xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-1.5">CrossScore</div>
-            <div class="font-semibold mb-1"><span data-zh>跨平台共振</span><span data-en>Cross-Platform Signal</span></div>
-            <p class="text-xs text-mute dark:text-[#888] leading-relaxed">
-              <span data-zh>当同一主题同时在 X、Reddit、YouTube 或小红书发酵时触发跨平台加分。</span>
-              <span data-en>Boosts topics gaining traction simultaneously across X, Reddit, YouTube, and Xiaohongshu.</span>
+            <p class="text-xs text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>命中你追踪的对标博主/频道固定 +12 分，并在「对标动态」对比近 7 天是否已写；跨平台共振加成最高 28 分，计入来源维度。</span>
+              <span data-en>Adds a fixed +12 when a tracked benchmark creator posts, with 7-day coverage in Benchmark Radar; cross-platform resonance adds up to 28 within the Sources dimension.</span>
             </p>
           </div>
         </div>
 
+        <!-- Configurable Weights Callout -->
+        <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d] mb-6">
+          <div class="text-[13px] font-semibold text-mute dark:text-[#a1a1a6] mb-1.5">
+            <span data-zh>可配置评分权重 · 0–5 倍</span>
+            <span data-en>Configurable Scoring Weights · 0–5×</span>
+          </div>
+          <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed mb-4">
+            <span data-zh>每个工作台可以单独调节 Heat / Growth / Quality / Freshness / Sources 五个维度的权重（0 忽略、1 默认、5 重点加权），或一键套用预设：</span>
+            <span data-en>Tune Heat / Growth / Quality / Freshness / Sources per workspace (0 ignores a dimension, 1 keeps the default, 5 heavily prioritizes it), or apply a preset:</span>
+          </p>
+          <div class="grid sm:grid-cols-3 gap-3 text-xs">
+            <div class="p-3 rounded-lg bg-surf-elevated dark:bg-[#333335] font-mono">
+              <div class="text-accent mb-1"><span data-zh>均衡（默认）</span><span data-en>Balanced (default)</span></div>
+              <div class="text-mute dark:text-[#a1a1a6]">Heat 1 · Growth 1 · Quality 1 · Freshness 1 · Sources 1</div>
+            </div>
+            <div class="p-3 rounded-lg bg-surf-elevated dark:bg-[#333335] font-mono">
+              <div class="text-accent mb-1"><span data-zh>趋势优先</span><span data-en>Follow trends</span></div>
+              <div class="text-mute dark:text-[#a1a1a6]">Heat 3 · Growth 3 · Quality 0.5 · Freshness 2 · Sources 1</div>
+            </div>
+            <div class="p-3 rounded-lg bg-surf-elevated dark:bg-[#333335] font-mono">
+              <div class="text-accent mb-1"><span data-zh>质量优先</span><span data-en>Prioritize quality</span></div>
+              <div class="text-mute dark:text-[#a1a1a6]">Heat 0.5 · Growth 0.5 · Quality 5 · Freshness 0.5 · Sources 1</div>
+            </div>
+          </div>
+        </div>
+
         <!-- Creator Radar Callout -->
-        <div class="p-6 rounded-2xl bg-accent/5 dark:bg-accent/10 border border-accent/20">
+        <div class="p-6 rounded-[12px] bg-accent/5 dark:bg-accent/10 border border-accent/20">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <div class="font-mono text-xs uppercase tracking-wider text-accent mb-1">
-                <span data-zh>新能力 · 按平台聚合已抓取作者</span>
+              <div class="text-[13px] font-semibold text-mute dark:text-[#a1a1a6] mb-1.5">
+                <span data-zh>Creator Radar · 按平台聚合已抓取作者</span>
                 <span data-en>Creator Radar · Aggregated by Platform</span>
               </div>
-              <p class="text-sm text-[#1a1a1a] dark:text-[#e0e0e0] leading-relaxed">
+              <p class="text-sm text-ink dark:text-[#f5f5f7] leading-relaxed">
                 <span data-zh>即使你的 X 是抓整个 Timeline、小红书是按关键词搜索，Grabby 也会自动提取每条素材的 <code>@handle</code> / 博主昵称 / 频道名，在「对标动态」下方按平台聚合展示近 30 天发文数与最高互动，点一下即可设为对标账号。</span>
                 <span data-en>Even when scraping an entire X Timeline or keyword searches, Grabby automatically aggregates every captured author/channel by platform over the last 30 days—click once to promote any creator into your benchmark list.</span>
               </p>
@@ -256,65 +288,64 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <!-- Section 3: Source Configuration Playbook -->
       <section id="setup-playbook" class="fade-in mb-24">
         <div class="mb-10">
-          <span class="inline-block font-mono text-xs uppercase tracking-[0.15em] text-accent mb-3">03 / Configuration Playbook</span>
-          <h2 class="font-mono font-semibold text-2xl sm:text-3xl mb-3">
+          <h2 class="section-heading mb-3">
             <span data-zh>如何配置：4 类信息源 + 3 步工作台设置</span>
             <span data-en>How to Configure: 4 Source Types + 3 Workspace Steps</span>
           </h2>
-          <p class="text-mute dark:text-[#888] max-w-2xl">
+          <p class="text-mute dark:text-[#a1a1a6] max-w-2xl">
             <span data-zh>一次配好订阅源和工作台范围，之后每天自动采集、自动本地重算榜单。</span>
             <span data-en>Set up your sources and workspace scope once—Grabby collects and ranks automatically every day.</span>
           </p>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-10">
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-2">SOURCE A · XIAOHONGSHU</div>
-            <h3 class="font-mono font-semibold text-lg mb-2">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">来源 A · Xiaohongshu</div>
+            <h3 class="font-semibold text-lg mb-2">
               <span data-zh>小红书：关注 10 个博主主页</span>
               <span data-en>Xiaohongshu: Track Creator Profiles</span>
             </h3>
-            <ul class="space-y-2 text-sm text-mute dark:text-[#888]">
+            <ul class="space-y-2 text-sm text-mute dark:text-[#a1a1a6]">
               <li>• <span data-zh>「添加数据源」选 <code>Xiaohongshu (小红书)</code> → 模式选 <code>Creator notes</code></span><span data-en>Add Source → <code>Xiaohongshu</code> → Mode: <code>Creator notes</code></span></li>
               <li>• <span data-zh>粘贴博主主页 URL（保留 <code>xsec_token</code>），也可建关键词源并设 <code>min_likes</code></span><span data-en>Paste the profile URL (with <code>xsec_token</code>), or add keyword search with <code>min_likes</code></span></li>
-              <li>• <span data-zh>新笔记自动打开详情页补抓<strong>完整正文、全部配图与热门评论</strong>，旧笔记自动去重跳过</span><span data-en>New notes automatically fetch <strong>full body text, all images, and top comments</strong>; existing notes deduplicate cleanly</span></li>
+              <li>• <span data-zh>新笔记自动打开详情页补抓<strong>完整正文、全部配图与热门评论</strong>，配图可自动本地镜像；旧笔记自动去重跳过</span><span data-en>New notes automatically fetch <strong>full body text, all images, and top comments</strong>, with images optionally mirrored locally; existing notes deduplicate cleanly</span></li>
             </ul>
           </div>
 
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-2">SOURCE B · X (TWITTER)</div>
-            <h3 class="font-mono font-semibold text-lg mb-2">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">来源 B · X / Twitter</div>
+            <h3 class="font-semibold text-lg mb-2">
               <span data-zh>X / Twitter：Timeline 或指定账号</span>
               <span data-en>X / Twitter: Timeline or Specific Accounts</span>
             </h3>
-            <ul class="space-y-2 text-sm text-mute dark:text-[#888]">
+            <ul class="space-y-2 text-sm text-mute dark:text-[#a1a1a6]">
               <li>• <span data-zh>直接添加 <code>https://x.com/home</code>（或 <code>?kind=following</code>），保留登录态抓取关注流</span><span data-en>Add <code>https://x.com/home</code> (or <code>?kind=following</code>) to capture your signed-in timeline</span></li>
               <li>• <span data-zh>可设 <code>点赞 ≥ 20</code> / <code>阅读 ≥ 100</code> 过滤水帖，或在工作台通过 Monid 抓指定账号原创帖</span><span data-en>Filter noise with minimum likes/views, or add per-account Monid sources directly in Workspace</span></li>
               <li>• <span data-zh>每条推文自动保存 <code>@handle</code>，在「对标动态」按账号聚合一目了然</span><span data-en>Every tweet stores its <code>@handle</code> and aggregates automatically in the Creator Radar</span></li>
             </ul>
           </div>
 
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-2">SOURCE C · REDDIT & YOUTUBE</div>
-            <h3 class="font-mono font-semibold text-lg mb-2">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">来源 C · Reddit &amp; YouTube</div>
+            <h3 class="font-semibold text-lg mb-2">
               <span data-zh>Reddit 社区 & YouTube 频道</span>
               <span data-en>Reddit Subreddits & YouTube Channels</span>
             </h3>
-            <ul class="space-y-2 text-sm text-mute dark:text-[#888]">
+            <ul class="space-y-2 text-sm text-mute dark:text-[#a1a1a6]">
               <li>• <span data-zh>Reddit 添加垂直社区（如 <code>r/LocalLLaMA</code>），自动采集得分与评论区痛点</span><span data-en>Subscribe to niche subreddits (e.g. <code>r/LocalLLaMA</code>) with scores and comment demand extraction</span></li>
               <li>• <span data-zh>YouTube 直接填 <code>https://www.youtube.com/@handle/videos</code> 订阅创作者频道</span><span data-en>Paste <code>https://www.youtube.com/@handle/videos</code> to track creator channels</span></li>
               <li>• <span data-zh>无字幕视频自动走本地 Whisper 或云端 ASR 转写文字版</span><span data-en>Videos without captions transcribe automatically via local Whisper or cloud ASR</span></li>
             </ul>
           </div>
 
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-            <div class="font-mono text-xs text-accent mb-2">SOURCE D · RSS & FEEDS</div>
-            <h3 class="font-mono font-semibold text-lg mb-2">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <div class="text-[12px] font-medium text-mute-dim mb-1.5">来源 D · RSS 与插件</div>
+            <h3 class="font-semibold text-lg mb-2">
               <span data-zh>RSS / 博客 / GitHub / JS 插件</span>
               <span data-en>RSS / Blogs / GitHub / JS Plugins</span>
             </h3>
-            <ul class="space-y-2 text-sm text-mute dark:text-[#888]">
-              <li>• <span data-zh>导入一手技术博客、官方 Newsroom、Hacker News 与 GitHub Trending / Releases</span><span data-en>Add primary blogs, Hacker News, podcasts, and GitHub Trending / Releases</span></li>
+            <ul class="space-y-2 text-sm text-mute dark:text-[#a1a1a6]">
+              <li>• <span data-zh>导入一手技术博客、官方 Newsroom、Hacker News 与 GitHub Trending / Releases；官方插件已包含 GitHub Issues、Hacker News 热榜、市场盯盘与 Monid</span><span data-en>Add primary blogs, Hacker News, podcasts, and GitHub Trending / Releases; official plugins include GitHub Issues, Hacker News, Market Digest and Monid</span></li>
               <li>• <span data-zh>给同类源打上统一分组（如 <code>AI</code> / <code>最新工具</code>），工作台一键勾选绑定</span><span data-en>Group related feeds (e.g. <code>AI</code>) so your workspace binds them in one click</span></li>
               <li>• <span data-zh>开启「抓取全文」后，仅含摘要的 RSS 会自动打开原文补全正文</span><span data-en>Enable full-text fetch to expand summary-only RSS feeds automatically</span></li>
             </ul>
@@ -322,34 +353,34 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         </div>
 
         <!-- 3-Step Workspace Config Box -->
-        <div class="p-6 sm:p-8 rounded-2xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-          <h3 class="font-mono font-semibold text-lg mb-5">
+        <div class="p-6 sm:p-8 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+          <h3 class="font-semibold text-lg mb-5">
             <span data-zh>在工作台「4. 数据与配置 → 关注范围与目标」完成 3 步绑定</span>
             <span data-en>Complete 3 steps in Workspace → 4. Data & Setup → Scope & Goals</span>
           </h3>
           <div class="grid grid-cols-1 md:grid-cols-3 gap-6 text-sm">
             <div>
-              <div class="font-mono text-xs text-accent mb-1.5">STEP 1</div>
+              <div class="text-[12px] font-medium text-mute-dim mb-1.5">步骤 1</div>
               <div class="font-semibold mb-1"><span data-zh>设定创作者定位</span><span data-en>Define Positioning</span></div>
-              <p class="text-mute dark:text-[#888]">
+              <p class="text-mute dark:text-[#a1a1a6]">
                 <span data-zh>填写受众、创作目标与每次期望产出（短帖 / 长文 / 视频脚本），也可直接套用内置模板。</span>
                 <span data-en>Set your niche, audience, and target output mix (posts, articles, scripts), or start from a preset.</span>
               </p>
             </div>
             <div>
-              <div class="font-mono text-xs text-accent mb-1.5">STEP 2</div>
+              <div class="text-[12px] font-medium text-mute-dim mb-1.5">步骤 2</div>
               <div class="font-semibold mb-1"><span data-zh>绑定信息范围与对标</span><span data-en>Bind Scope & Benchmarks</span></div>
-              <p class="text-mute dark:text-[#888]">
+              <p class="text-mute dark:text-[#a1a1a6]">
                 <span data-zh>勾选订阅分组或指定源、设置时间窗口（如近 24 小时），直接从已抓取作者中点选对标账号。</span>
                 <span data-en>Pick subscription groups or sources, set the time window (e.g. 24h), and click captured creators to track as benchmarks.</span>
               </p>
             </div>
             <div>
-              <div class="font-mono text-xs text-accent mb-1.5">STEP 3</div>
+              <div class="text-[12px] font-medium text-mute-dim mb-1.5">步骤 3</div>
               <div class="font-semibold mb-1"><span data-zh>写作风格与定时刷新</span><span data-en>Voice & Daily Refresh</span></div>
-              <p class="text-mute dark:text-[#888]">
-                <span data-zh>贴入 1–3 篇你的参考样文与禁用词，选定每日自动刷新时间（如 08:30 AM），零 Token 自动更新榜单。</span>
-                <span data-en>Paste 1–3 voice samples and schedule daily auto-refresh (e.g. 08:30 AM) for zero-token local ranking updates.</span>
+              <p class="text-mute dark:text-[#a1a1a6]">
+                <span data-zh>贴入 1–3 篇参考样文与禁用词，按需调整评分权重，并选定每日自动留榜时间（默认 08:30），零 Token 自动更新榜单。</span>
+                <span data-en>Paste 1–3 voice samples and banned words, tune scoring weights as needed, and schedule the daily board (default 08:30) for zero-token local updates.</span>
               </p>
             </div>
           </div>
@@ -359,8 +390,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
       <!-- Section 4: Daily 10-Minute Routine + Screenshots -->
       <section id="routine" class="fade-in mb-24">
         <div class="mb-10">
-          <span class="inline-block font-mono text-xs uppercase tracking-[0.15em] text-accent mb-3">04 / Daily Workflow</span>
-          <h2 class="font-mono font-semibold text-2xl sm:text-3xl mb-3">
+          <h2 class="section-heading mb-3">
             <span data-zh>每天 10 分钟：从选题到成稿再到复盘</span>
             <span data-en>Your 10-Minute Daily Loop: Discover → Draft → Review</span>
           </h2>
@@ -369,53 +399,71 @@ import BaseLayout from '../layouts/BaseLayout.astro';
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
           <!-- Writing Studio -->
           <div class="flex flex-col">
-            <figure class="rounded-2xl overflow-hidden border border-bord dark:border-[#262626] bg-white dark:bg-[#141414] mb-4">
-              <img src="/workspace-writing.png" alt="Grabby Writing Studio with rich-text Markdown editor" class="w-full h-auto block" />
+            <figure class="rounded-[12px] overflow-hidden border border-bord dark:border-[#3a3a3d] bg-white dark:bg-[#2c2c2e] mb-4">
+              <img src="/workspace-writing.png" data-src-zh="/workspace-writing.png" data-src-en="/en/workspace-writing.png" alt="Grabby Writing Studio with rich-text Markdown editor" class="w-full h-auto block" />
             </figure>
-            <div class="font-mono text-xs text-accent mb-1">STAGE 02 · WRITING STUDIO</div>
-            <h3 class="font-mono font-semibold text-lg mb-2">
+            <h3 class="font-semibold text-lg mb-2">
               <span data-zh>创作工坊：富文本 Markdown 编辑器</span>
               <span data-en>Writing Studio: Rich-Text Markdown Editor</span>
             </h3>
-            <p class="text-sm text-mute dark:text-[#888] leading-relaxed">
-              <span data-zh>AI 基于一手素材与你的第一人称观点生成初稿后，直接在内置富文本 Markdown 编辑器里润色排版（支持 H2 / 加粗 / 列表 / 引用 / 代码与撤销重做），一键复制正文或导出 Markdown。</span>
-              <span data-en>Polish AI-generated drafts in the built-in rich-text Markdown editor with formatting toolbar, word count guidance by platform, one-click copy, and Markdown export.</span>
+            <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>AI 基于一手素材与你的观点生成初稿后，直接在内置富文本 Markdown 编辑器里润色排版；每句可查看来源引用与待核实提示，支持 X / 小红书 / 公众号格式改写、平台限额压缩、从代表帖拆解模板、卡片画布导出高清 PNG，一键复制或导出 Markdown。保存失败可另存副本或拉取最新版。</span>
+              <span data-en>Polish AI drafts in the built-in rich-text Markdown editor. Inspect sentence-level citations and verification flags, rewrite for X / Xiaohongshu / WeChat formats, compress to platform limits, extract templates from lead posts, export retina PNGs from the card studio, copy or export Markdown — and recover safely when a save fails.</span>
             </p>
           </div>
 
           <!-- Publish & Review -->
           <div class="flex flex-col">
-            <figure class="rounded-2xl overflow-hidden border border-bord dark:border-[#262626] bg-white dark:bg-[#141414] mb-4">
-              <img src="/workspace-review.png" alt="Grabby Publish & Review with 4-column KPIs and Views trend chart" class="w-full h-auto block" />
+            <figure class="rounded-[12px] overflow-hidden border border-bord dark:border-[#3a3a3d] bg-white dark:bg-[#2c2c2e] mb-4">
+              <img src="/workspace-review.png" data-src-zh="/workspace-review.png" data-src-en="/en/workspace-review.png" alt="Grabby Publish & Review with 4-column KPIs and Views trend chart" class="w-full h-auto block" />
             </figure>
-            <div class="font-mono text-xs text-accent mb-1">STAGE 03 · PUBLISH & REVIEW</div>
-            <h3 class="font-mono font-semibold text-lg mb-2">
+            <h3 class="font-semibold text-lg mb-2">
               <span data-zh>发布复盘：4 列 KPI + 播放量趋势图</span>
               <span data-en>Publish & Review: KPI Cards + Trend Chart</span>
             </h3>
-            <p class="text-sm text-mute dark:text-[#888] leading-relaxed">
-              <span data-zh>登记发布链接后自动转入复盘视图，用 4 列 KPI 卡片与面积折线图追踪阅读、点赞、收藏、评论的真实增长曲线，把数据反馈沉淀为下一轮选题依据。</span>
-              <span data-en>Register published URLs to track views, likes, saves, and replies with 4-column KPI cards and an area trend chart—closing the loop back into your next topic cycle.</span>
+            <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>登记发布链接后自动转入复盘视图，用 4 列 KPI 卡片与面积折线图追踪阅读、点赞、收藏、评论的真实增长曲线；发现页的「今天 / 昨天 / 选择日期」保留每日冻结榜单与后续证据（排名、新增来源、互动增量），把数据反馈沉淀为下一轮选题依据。</span>
+              <span data-en>Register published URLs to track views, likes, saves and replies with 4-column KPI cards and an area trend chart. Today / Yesterday / Select date keeps frozen daily boards with follow-up evidence (rank, new sources, metric deltas), closing the loop back into your next topic cycle.</span>
+            </p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mt-8">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold text-lg mb-2">
+              <span data-zh>每日留榜与持续上榜待办</span>
+              <span data-en>Frozen Daily Board &amp; Repeat-Topic To-Dos</span>
+            </h3>
+            <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>每天到点自动补跑到期数据源并冻结推荐榜，保留最近 30 个自然日；可切到「昨天」或任意日期回看当时的范围、排名、理由与来源。连续至少 2 天进榜且还没写的选题进入「持续上榜 · 还没写」，展示排名变化并可直接开始写；漏记录的日期明确标注，绝不用今天的数据伪造昨天。</span>
+              <span data-en>The scheduler catches up due sources and freezes the day's board, keeping 30 calendar days. Switch to Yesterday or any date to see the scope, ranks, reasons and sources as they were. Topics ranking for 2+ days without a draft appear under "Multi-day trends · Unwritten" with rank history and one-click drafting; missing days are labelled, never back-filled with today's data.</span>
+            </p>
+          </div>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold text-lg mb-2">
+              <span data-zh>逐句来源、模板与卡片画布</span>
+              <span data-en>Sentence Citations, Templates &amp; Card Studio</span>
+            </h3>
+            <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed">
+              <span data-zh>草稿中的每句话都可追溯引用编号与素材，证据不足的句子标为「待核实」，避免 AI 编造。可从主代表帖拆解可复用写作骨架存入模板库；卡片画布内置多种主题，把长文拆成图文卡片并导出高清 PNG，适合小红书与公众号配图。</span>
+              <span data-en>Every draft sentence traces back to citation numbers and source items, and weakly supported claims are flagged "Needs verification" so AI can't quietly invent facts. Extract a reusable writing skeleton from the lead post into your template library, and split drafts into themed slides in the card studio for retina PNG export — ready for Xiaohongshu or WeChat.</span>
             </p>
           </div>
         </div>
       </section>
 
       <!-- CTA -->
-      <section class="fade-in text-center py-14 px-8 rounded-3xl bg-white dark:bg-[#141414] border border-bord dark:border-[#242424]">
-        <h2 class="font-mono font-semibold text-2xl sm:text-3xl mb-3">
+      <section class="fade-in text-center py-16 border-t border-bord dark:border-[#2f2f33]">
+        <h2 class="section-heading mb-4">
           <span data-zh>开始搭建你的专属选题工作台</span>
           <span data-en>Build Your Personal Creator Workspace</span>
         </h2>
-        <p class="text-mute dark:text-[#888] max-w-xl mx-auto mb-8 text-sm sm:text-base">
+        <p class="text-mute dark:text-[#a1a1a6] max-w-xl mx-auto mb-8 text-[15px] leading-[1.75]">
           <span data-zh>全部采集、本地 SQLite 评分与草稿默认只留在本机。下载桌面 App 并连接 Chrome 扩展即可开始。</span>
           <span data-en>All captures, local SQLite ranking, and drafts stay on your machine by default. Download the desktop app and connect the Chrome extension to get started.</span>
         </p>
-        <div class="flex flex-wrap justify-center gap-4 font-mono text-sm">
-          <a
-            href="/setup"
-            class="px-6 py-3 rounded-xl bg-accent text-white font-semibold hover:bg-accent-hover transition-colors"
-          >
+        <div class="flex flex-col items-center gap-4">
+          <a href="/setup" class="btn-primary px-6 py-3">
             <span data-zh>查看安装与配置指南 →</span>
             <span data-en>Read Setup Guide →</span>
           </a>
@@ -423,10 +471,10 @@ import BaseLayout from '../layouts/BaseLayout.astro';
             href="https://github.com/gusibi/grabby/releases"
             target="_blank"
             rel="noopener"
-            class="px-6 py-3 rounded-xl border border-bord dark:border-[#2a2a2a] hover:border-accent hover:text-accent transition-colors"
+            class="text-[14px] font-medium text-mute dark:text-[#a1a1a6] hover:text-accent dark:hover:text-accent-light transition-colors"
           >
-            <span data-zh>下载桌面 App</span>
-            <span data-en>Download Desktop App</span>
+            <span data-zh>或直接下载桌面 App</span>
+            <span data-en>Or download the desktop app</span>
           </a>
         </div>
       </section>

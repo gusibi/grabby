@@ -122,28 +122,60 @@ func (a *App) sidebarSubscriptions() {
 
 func (a *App) sidebarTools() {
 	ui.Column().Style(s.Padding(6, 12, 7, 12), s.Gap(1)).Children(func() {
-		chevron := iconChevronR
-		if a.showSidebarTools {
-			chevron = iconChevronD
+		label := func() string {
+			a.viewRevision.Get()
+			a.applyLanguage()
+			return tr("Tools")
 		}
-		a.sidebarRow(chevron, tr("Tools"), "", false, 9, func() {
+		row := ui.ButtonBase().Style(
+			s.Height(30), s.Padding(0, 9), s.Radius(7), s.NoShrink(true), s.Cursor(s.CursorPointer),
+			ui.Animate(navTransition()),
+			s.Hover(s.Background(navActive())),
+		)
+		row.Label(label).Tooltip(label).OnClick(a.action(func() {
 			a.showSidebarTools = !a.showSidebarTools
+		}))
+		row.Children(func() {
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(9)).Children(func() {
+				ui.Icon(iconChevronR).Style(
+					s.Width(15), s.Height(15), s.TextColor(s.Palette.Text.Alpha(0.62)),
+					s.Rotate(func() float32 {
+						a.viewRevision.Get()
+						if a.showSidebarTools {
+							return 90
+						}
+						return 0
+					}),
+					ui.Animate(controlTransition()),
+				)
+				ui.Text(label).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.MaxLines(1))
+			})
 		})
-		if a.showSidebarTools {
-			for _, entry := range []struct {
-				view, label string
-				icon        *ui.SVG
-			}{
-				{"news", tr("Capture"), iconNews},
-				{"ai", tr("AI Analysis"), iconAI},
-				{"apihub", tr("API Access"), iconAPI},
-			} {
-				a.sidebarRow(entry.icon, entry.label, "", a.view == entry.view, 24,
-					func() { a.navigate(entry.view) })
+		ui.Dynamic(func() {
+			a.viewRevision.Get()
+			a.sidebarRevision.Get()
+			a.applyLanguage()
+			if a.showSidebarTools {
+				for _, entry := range []struct {
+					view, msg string
+					icon      *ui.SVG
+				}{
+					{"news", "Capture", iconNews},
+					{"ai", "AI Analysis", iconAI},
+					{"apihub", "API Access", iconAPI},
+				} {
+					a.sidebarRow(entry.icon, tr(entry.msg), "", a.view == entry.view, 24,
+						func() { a.navigate(entry.view) })
+				}
 			}
-		}
-		a.navItem("settings", iconSettings, tr("Settings"), "")
-		a.sidebarBrowserStatus()
+		})
+		a.navItemLive("settings", iconSettings, "Settings", nil, 9)
+		ui.Dynamic(func() {
+			a.viewRevision.Get()
+			a.sidebarRevision.Get()
+			a.applyLanguage()
+			a.sidebarBrowserStatus()
+		})
 	})
 }
 
@@ -163,7 +195,7 @@ func (a *App) sidebarBrowserStatus() {
 	}
 
 	button := ui.ButtonBase().Label(tr("Browsers")).Tooltip(tr("Browsers")).
-		Style(s.Height(27), s.Padding(0, 9), s.Radius(7), s.Hover(s.Background(navActive())))
+		Style(s.Height(27), s.Padding(0, 9), s.Radius(7), s.Hover(s.Background(navActive())), ui.Animate(navTransition()))
 	if a.view == "devices" {
 		button.Style(s.Background(navActive()))
 	}

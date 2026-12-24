@@ -220,8 +220,9 @@ func (a *App) readerChatDialog() {
 	ui.DialogBase(a.dialogOpen(&a.chat.Open), func(backdrop, panel ui.Element) {
 		backdrop.Style(style.Background(style.Hex("#000000").Alpha(0.48)))
 		panel.Style(style.Width(w), style.Height(h), style.Radius(16), style.Overflow(style.Clip),
-			style.Background(style.Palette.Background), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
-			style.Shadow(style.BoxShadow{Y: 24, Blur: 70, Spread: -18, Color: style.Hex("#000000").Alpha(0.55)}))
+			style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
+			style.Shadow(style.BoxShadow{Y: 24, Blur: 70, Spread: -18, Color: style.Hex("#000000").Alpha(0.55)}),
+			ui.Animate(overlayTransition()), overlayEnter)
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
 			ui.Dynamic(func() { a.chatRevision.Get(); a.readerChatHeader(it, s) })
 			ui.Divider()
@@ -278,7 +279,7 @@ func (a *App) readerChatTranscript(s *ChatSession) {
 			}
 			if a.chat.ScrollNext {
 				a.chat.ScrollNext = false
-				ui.Box().Style(style.Width(1), style.Height(1)).ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.End})
+				ui.Box().Style(style.Width(1), style.Height(1)).ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.End, Animation: &scrollSmooth})
 			}
 		})
 	})

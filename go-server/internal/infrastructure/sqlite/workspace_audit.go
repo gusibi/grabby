@@ -47,7 +47,7 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 	}
 
 	var feed, rawBrief string
-	if err := d.db.QueryRow("SELECT feed,brief FROM workspaces WHERE id=? AND archived=0", id).Scan(&feed, &rawBrief); err != nil {
+	if err := d.rdb.QueryRow("SELECT feed,brief FROM workspaces WHERE id=? AND archived=0", id).Scan(&feed, &rawBrief); err != nil {
 		return audit, err
 	}
 	var brief curation.Brief
@@ -57,7 +57,7 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 	var feedFilter curation.CustomFeedFilter
 	if feed != "" {
 		var raw string
-		if err := d.db.QueryRow("SELECT filter_json FROM custom_feeds WHERE id=?", feed).Scan(&raw); err == nil {
+		if err := d.rdb.QueryRow("SELECT filter_json FROM custom_feeds WHERE id=?", feed).Scan(&raw); err == nil {
 			_ = json.Unmarshal([]byte(raw), &feedFilter)
 		}
 	}
@@ -101,7 +101,7 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 	// 1. Collect items from the latest fetch run of each bound source so the user
 	// can see every item that was just updated, skipped, failed, or stored.
 	encodedSources, _ := json.Marshal(sourceIDs)
-	logRows, err := d.db.Query(`
+	logRows, err := d.rdb.Query(`
 		SELECT fl.source_id, MAX(fl.id)
 		FROM fetch_logs fl
 		WHERE fl.source_id IN (SELECT value FROM json_each(?))
@@ -121,7 +121,7 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 
 	if len(latestLogIDs) > 0 {
 		encodedLogs, _ := json.Marshal(latestLogIDs)
-		rows, qerr := d.db.Query(`
+		rows, qerr := d.rdb.Query(`
 			SELECT fli.source_id, COALESCE(fli.item_id, 0), COALESCE(fli.title, ''), COALESCE(fli.url, ''),
 			       COALESCE(fli.category, ''), COALESCE(fli.status, ''), COALESCE(fli.reason, '')
 			FROM fetch_log_items fli
@@ -222,7 +222,7 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 	}
 	if len(lookupIDs) > 0 {
 		encIDs, _ := json.Marshal(lookupIDs)
-		rows, qerr := d.db.Query(`
+		rows, qerr := d.rdb.Query(`
 			SELECT i.id, i.source_id, i.title, i.url, COALESCE(i.summary, ''), COALESCE(i.category, ''), COALESCE(s.category, ''),
 			       i.published_at, i.fetched_at, i.read_status, i.starred, a.quality_score, a.ai_category
 			FROM scraped_items i
@@ -253,7 +253,7 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 	}
 	if len(lookupURLs) > 0 {
 		encURLs, _ := json.Marshal(lookupURLs)
-		rows, qerr := d.db.Query(`
+		rows, qerr := d.rdb.Query(`
 			SELECT i.id, i.source_id, i.title, i.url, COALESCE(i.summary, ''), COALESCE(i.category, ''), COALESCE(s.category, ''),
 			       i.published_at, i.fetched_at, i.read_status, i.starred, a.quality_score, a.ai_category
 			FROM scraped_items i
@@ -283,7 +283,7 @@ func (d *Database) WorkspaceSelectionAudit(id int64, now time.Time) (curation.Se
 
 	// Also include recent stored items from bound sources so sources without
 	// fetch_log_items (or older runs) still have full visibility.
-	recentRows, err := d.db.Query(`
+	recentRows, err := d.rdb.Query(`
 		SELECT i.id, i.source_id, i.title, i.url, COALESCE(i.summary, ''), COALESCE(i.category, ''), COALESCE(s.category, ''),
 		       i.published_at, i.fetched_at, i.read_status, i.starred, a.quality_score, a.ai_category
 		FROM scraped_items i

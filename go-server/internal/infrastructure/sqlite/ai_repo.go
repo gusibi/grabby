@@ -30,7 +30,7 @@ func (d *Database) InsertAIAnalysis(a AIAnalysis) error {
 func (d *Database) GetAIAnalysis(itemID int64) (*AIAnalysis, error) {
 	var a AIAnalysis
 	var processedAt time.Time
-	err := d.db.QueryRow(`
+	err := d.rdb.QueryRow(`
 		SELECT id, item_id, ai_category, ai_subcategory, quality_score, COALESCE(relevance_score, 0), COALESCE(rule_flags, ''), ai_summary, ai_comment, ai_tags, model_used, processed_at
 		FROM ai_analyses
 		WHERE item_id = ?
@@ -49,8 +49,11 @@ func (d *Database) GetUnanalyzedItems(limit int) ([]ScrapedItem, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := d.db.Query(`
-		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}')
+	// The backfill loop only needs IDs (and the connection test reads the
+	// title). Avoid loading article bodies: the analyzer fetches the full row
+	// itself once a job is actually enqueued.
+	rows, err := d.rdb.Query(`
+		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, '', i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}')
 		FROM scraped_items i
 		JOIN sources s ON i.source_id = s.id
 		LEFT JOIN ai_analyses a ON i.id = a.item_id
@@ -87,8 +90,12 @@ func (d *Database) GetScrapedItemsWithAI(f AIItemsFilter) ([]ScrapedItemWithAI, 
 		f.Limit = 20
 	}
 
+	contentCol := "i.content"
+	if f.OmitContent {
+		contentCol = "''"
+	}
 	query := `
-		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}'),
+		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, ` + contentCol + `, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}'),
 		       a.ai_category, a.ai_subcategory, a.quality_score, COALESCE(a.relevance_score, 0), COALESCE(a.rule_flags, ''), a.ai_summary, a.ai_comment, a.ai_tags, a.model_used, a.processed_at
 		FROM scraped_items i
 		JOIN sources s ON i.source_id = s.id
@@ -149,7 +156,7 @@ func (d *Database) GetScrapedItemsWithAI(f AIItemsFilter) ([]ScrapedItemWithAI, 
 	query += " ORDER BY COALESCE(i.published_at, i.fetched_at) DESC, i.id DESC LIMIT ?"
 	args = append(args, f.Limit+1)
 
-	rows, err := d.db.Query(query, args...)
+	rows, err := d.rdb.Query(query, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -190,7 +197,7 @@ func (d *Database) GetScrapedItemsWithAI(f AIItemsFilter) ([]ScrapedItemWithAI, 
 }
 
 func (d *Database) GetAICategories() ([]AICategoryStat, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT ai_category, COUNT(*), AVG(quality_score)
 		FROM ai_analyses
 		WHERE processed_at >= datetime('now', '-24 hours')
@@ -216,19 +223,19 @@ func (d *Database) GetAICategories() ([]AICategoryStat, error) {
 
 func (d *Database) CountAIAnalyses() (int, error) {
 	var count int
-	err := d.db.QueryRow("SELECT COUNT(*) FROM ai_analyses").Scan(&count)
+	err := d.rdb.QueryRow("SELECT COUNT(*) FROM ai_analyses").Scan(&count)
 	return count, err
 }
 
 func (d *Database) CountUnprocessedAIItems() (int, error) {
 	var count int
-	err := d.db.QueryRow(`SELECT COUNT(*) FROM scraped_items si LEFT JOIN ai_analyses aa ON si.id = aa.item_id WHERE aa.id IS NULL`).Scan(&count)
+	err := d.rdb.QueryRow(`SELECT COUNT(*) FROM scraped_items si LEFT JOIN ai_analyses aa ON si.id = aa.item_id WHERE aa.id IS NULL`).Scan(&count)
 	return count, err
 }
 
 func (d *Database) AverageAIQualityScore() (float64, error) {
 	var avg float64
-	err := d.db.QueryRow("SELECT COALESCE(AVG(quality_score), 0) FROM ai_analyses").Scan(&avg)
+	err := d.rdb.QueryRow("SELECT COALESCE(AVG(quality_score), 0) FROM ai_analyses").Scan(&avg)
 	return avg, err
 }
 
@@ -263,7 +270,7 @@ func (d *Database) GetAIDailyReport(date string, reportType string) (*AIDailyRep
 	var r AIDailyReport
 	var generatedAt time.Time
 	var publishedAt sql.NullTime
-	err := d.db.QueryRow(`
+	err := d.rdb.QueryRow(`
 		SELECT id, report_date, report_type, title, content, total_items, quality_items, categories_summary, model_used, generated_at,
 		       COALESCE(podcast_script, ''), COALESCE(audio_path, ''), COALESCE(audio_url, ''),
 		       COALESCE(audio_bytes, 0), COALESCE(audio_duration, 0), COALESCE(tts_provider, ''),
@@ -322,7 +329,7 @@ func (d *Database) GetAIDailyReports(limit int, reportType string) ([]AIDailyRep
 	var rows *sql.Rows
 	var err error
 	if reportType != "" {
-		rows, err = d.db.Query(`
+		rows, err = d.rdb.Query(`
 			SELECT `+cols+`
 			FROM ai_daily_reports
 			WHERE report_type = ?
@@ -330,7 +337,7 @@ func (d *Database) GetAIDailyReports(limit int, reportType string) ([]AIDailyRep
 			LIMIT ?
 		`, reportType, limit)
 	} else {
-		rows, err = d.db.Query(`
+		rows, err = d.rdb.Query(`
 			SELECT `+cols+`
 			FROM ai_daily_reports
 			ORDER BY report_date DESC, generated_at DESC
@@ -406,7 +413,7 @@ func (d *Database) GetTotalItemsCountForDate(date string) (int, error) {
 // directly as text never matches, so both sides are normalised through
 // SQLite's datetime() before comparing.
 func (d *Database) GetQualityItemsForTimeRange(start, end time.Time, scoreMin int) ([]ScrapedItemWithAI, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}'),
 		       a.ai_category, a.ai_subcategory, a.quality_score, COALESCE(a.relevance_score, 0), COALESCE(a.rule_flags, ''), a.ai_summary, a.ai_comment, a.ai_tags, a.model_used, a.processed_at
 		FROM scraped_items i
@@ -449,7 +456,7 @@ func (d *Database) GetQualityItemsForTimeRange(start, end time.Time, scoreMin in
 // [start, end). See GetQualityItemsForTimeRange for the datetime() rationale.
 func (d *Database) GetTotalItemsCountForTimeRange(start, end time.Time) (int, error) {
 	var count int
-	err := d.db.QueryRow(`
+	err := d.rdb.QueryRow(`
 		SELECT COUNT(*) FROM scraped_items
 		WHERE datetime(fetched_at) >= datetime(?) AND datetime(fetched_at) < datetime(?)
 	`, start, end).Scan(&count)

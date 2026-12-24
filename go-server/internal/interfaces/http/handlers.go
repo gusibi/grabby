@@ -105,6 +105,7 @@ func (h *contentHandlers) listItems(c echo.Context) error {
 		Since:             since,
 		Cursor:            c.QueryParam("cursor"),
 		Limit:             limit,
+		OmitContent:       !includeContentParam(c),
 	})
 	if err != nil {
 		h.deps.Logger.Error("Failed to query items", zap.Error(err))
@@ -121,6 +122,17 @@ func subscriptionScope(c echo.Context) item.SubscriptionScope {
 		scope.Group = &group
 	}
 	return scope
+}
+
+// includeContentParam keeps the historical default (content included) for
+// API/MCP callers, while the desktop UI passes include_content=0 on list views
+// and fetches the body only when opening an item.
+func includeContentParam(c echo.Context) bool {
+	v := strings.TrimSpace(c.QueryParam("include_content"))
+	if v == "" {
+		return true
+	}
+	return !(v == "0" || strings.EqualFold(v, "false"))
 }
 
 func (h *contentHandlers) getItem(c echo.Context) error {
@@ -432,27 +444,23 @@ func (h *contentHandlers) getLogDetail(c echo.Context) error {
 
 func (h *contentHandlers) stats(c echo.Context) error {
 	db := h.deps.DB
-	totalCount, _ := db.CountItems()
-	unreadCount, _ := db.CountUnreadItems()
-	readLaterCount, _ := db.CountReadLaterItems()
-	starredCount, _ := db.CountStarredItems()
-	catCounts, _ := db.CountItemsByCategory()
-	sourceCatUnread, _ := db.CountItemsBySourceCategory()
-	allSourceCats, _ := db.GetDistinctSourceCategories()
-	sourceCounts, _ := db.CountItemsBySource()
 	now := time.Now()
-	todayCount, _ := db.CountItemsSince(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()))
+	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	stats, err := db.GetStats(dayStart)
+	if err != nil {
+		return detailErr(c, http.StatusInternalServerError, err.Error())
+	}
 
 	return c.JSON(http.StatusOK, map[string]any{
-		"total_count":            totalCount,
-		"unread_count":           unreadCount,
-		"read_later_count":       readLaterCount,
-		"starred_count":          starredCount,
-		"today_count":            todayCount,
-		"categories":             catCounts,
-		"source_categories":      allSourceCats,
-		"source_category_unread": sourceCatUnread,
-		"source_counts":          sourceCounts,
+		"total_count":            stats.TotalCount,
+		"unread_count":           stats.UnreadCount,
+		"read_later_count":       stats.ReadLaterCount,
+		"starred_count":          stats.StarredCount,
+		"today_count":            stats.TodayCount,
+		"categories":             stats.Categories,
+		"source_categories":      stats.SourceCategories,
+		"source_category_unread": stats.SourceCategoryUnread,
+		"source_counts":          stats.SourceCounts,
 	})
 }
 

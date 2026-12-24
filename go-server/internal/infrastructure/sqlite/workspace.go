@@ -12,7 +12,7 @@ import (
 )
 
 func (d *Database) Workspaces() ([]curation.Workspace, error) {
-	rows, err := d.db.Query("SELECT id,name,goal,feed,archived,daily_at,brief FROM workspaces ORDER BY archived,id DESC")
+	rows, err := d.rdb.Query("SELECT id,name,goal,feed,archived,daily_at,brief FROM workspaces ORDER BY archived,id DESC")
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +87,7 @@ func (d *Database) SaveWorkspaceResult(id int64, r *curation.Result) error {
 }
 
 func (d *Database) WorkspaceResults(id int64) ([]curation.Result, error) {
-	rows, err := d.db.Query("SELECT id,payload FROM workspace_results WHERE workspace_id=? ORDER BY id DESC", id)
+	rows, err := d.rdb.Query("SELECT id,payload FROM workspace_results WHERE workspace_id=? ORDER BY id DESC", id)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (d *Database) BenchmarkWeek(id int64) ([]ScrapedItemWithAI, error) {
 // bound sources over the last 30 days, grouped by (platform, author).
 func (d *Database) WorkspaceCreators(id int64) ([]curation.CreatorSummary, error) {
 	var feed, rawBrief string
-	if err := d.db.QueryRow("SELECT feed,brief FROM workspaces WHERE id=? AND archived=0", id).Scan(&feed, &rawBrief); err != nil {
+	if err := d.rdb.QueryRow("SELECT feed,brief FROM workspaces WHERE id=? AND archived=0", id).Scan(&feed, &rawBrief); err != nil {
 		return nil, err
 	}
 	var brief curation.Brief
@@ -217,7 +217,7 @@ func (d *Database) WorkspaceCreators(id int64) ([]curation.CreatorSummary, error
 }
 func (d *Database) workspaceMaterialsWithMore(id int64, weekly bool) ([]ScrapedItemWithAI, bool, error) {
 	var feed, rawBrief string
-	if err := d.db.QueryRow("SELECT feed,brief FROM workspaces WHERE id=? AND archived=0", id).Scan(&feed, &rawBrief); err != nil {
+	if err := d.rdb.QueryRow("SELECT feed,brief FROM workspaces WHERE id=? AND archived=0", id).Scan(&feed, &rawBrief); err != nil {
 		return nil, false, err
 	}
 	var brief curation.Brief
@@ -249,7 +249,7 @@ func (d *Database) previewMaterialsLimit(feed string, brief curation.Brief, limi
 	var f curation.CustomFeedFilter
 	if feed != "" {
 		var raw string
-		if err := d.db.QueryRow("SELECT filter_json FROM custom_feeds WHERE id=?", feed).Scan(&raw); err != nil {
+		if err := d.rdb.QueryRow("SELECT filter_json FROM custom_feeds WHERE id=?", feed).Scan(&raw); err != nil {
 			return nil, false, err
 		}
 		if err := json.Unmarshal([]byte(raw), &f); err != nil {
@@ -274,7 +274,7 @@ func (d *Database) previewMaterialsLimit(feed string, brief curation.Brief, limi
 		if score <= 0 {
 			score = 7
 		}
-		list, nextCursor, err := d.GetScrapedItemsWithAI(AIItemsFilter{Editorial: brief.EditorialFilter, SourceID: f.SourceID, SourceCategory: f.SourceCategory, ContentType: f.ContentType, AICategory: f.AICategory, Since: filter.Since, ScoreMin: score, Limit: filter.Limit})
+		list, nextCursor, err := d.GetScrapedItemsWithAI(AIItemsFilter{OmitContent: true, Editorial: brief.EditorialFilter, SourceID: f.SourceID, SourceCategory: f.SourceCategory, ContentType: f.ContentType, AICategory: f.AICategory, Since: filter.Since, ScoreMin: score, Limit: filter.Limit})
 		if err != nil {
 			return nil, false, err
 		}
@@ -285,6 +285,7 @@ func (d *Database) previewMaterialsLimit(feed string, brief curation.Brief, limi
 		d.attachEventKeys(list)
 		return list, nextCursor != "", nil
 	}
+	filter.OmitContent = true
 	items, nextCursor, err := d.GetScrapedItems(filter)
 	if err != nil || len(items) == 0 {
 		return nil, false, err
@@ -300,7 +301,7 @@ func (d *Database) previewMaterialsLimit(feed string, brief curation.Brief, limi
 		out[i].ScrapedItem = it
 	}
 	encoded, _ := json.Marshal(ids)
-	rows, err := d.db.Query(`SELECT item_id,COALESCE(quality_score,0),COALESCE(relevance_score,0),COALESCE(rule_flags,''),COALESCE(ai_summary,'')
+	rows, err := d.rdb.Query(`SELECT item_id,COALESCE(quality_score,0),COALESCE(relevance_score,0),COALESCE(rule_flags,''),COALESCE(ai_summary,'')
  FROM ai_analyses WHERE item_id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return nil, false, err
@@ -334,7 +335,7 @@ func (d *Database) attachEventKeys(items []ScrapedItemWithAI) {
 		index[it.ID] = i
 	}
 	encoded, _ := json.Marshal(ids)
-	rows, err := d.db.Query(`SELECT item_id, event_key, COALESCE(parent_key,'') FROM item_topic_keys WHERE item_id IN (SELECT value FROM json_each(?))`, string(encoded))
+	rows, err := d.rdb.Query(`SELECT item_id, event_key, COALESCE(parent_key,'') FROM item_topic_keys WHERE item_id IN (SELECT value FROM json_each(?))`, string(encoded))
 	if err != nil {
 		return
 	}
@@ -396,7 +397,7 @@ func (d *Database) SaveItemTopicKeys(keys map[int64]string) error {
 // newly created Monid source in a different category).
 func (d *Database) WorkspaceSources(id int64) ([]curation.WorkspaceSourceStatus, []curation.WorkspaceSourceStatus, error) {
 	var feed, rawBrief string
-	if err := d.db.QueryRow("SELECT feed,brief FROM workspaces WHERE id=? AND archived=0", id).Scan(&feed, &rawBrief); err != nil {
+	if err := d.rdb.QueryRow("SELECT feed,brief FROM workspaces WHERE id=? AND archived=0", id).Scan(&feed, &rawBrief); err != nil {
 		return nil, nil, err
 	}
 	var brief curation.Brief
@@ -406,7 +407,7 @@ func (d *Database) WorkspaceSources(id int64) ([]curation.WorkspaceSourceStatus,
 	var feedFilter curation.CustomFeedFilter
 	if feed != "" {
 		var raw string
-		if err := d.db.QueryRow("SELECT filter_json FROM custom_feeds WHERE id=?", feed).Scan(&raw); err != nil {
+		if err := d.rdb.QueryRow("SELECT filter_json FROM custom_feeds WHERE id=?", feed).Scan(&raw); err != nil {
 			return nil, nil, err
 		}
 		if err := json.Unmarshal([]byte(raw), &feedFilter); err != nil {
@@ -418,7 +419,7 @@ func (d *Database) WorkspaceSources(id int64) ([]curation.WorkspaceSourceStatus,
 		return nil, nil, err
 	}
 	recent := map[string]int{}
-	rows, err := d.db.Query(`SELECT source_id, COUNT(*) FROM scraped_items WHERE datetime(fetched_at) >= datetime('now', '-7 days') GROUP BY source_id`)
+	rows, err := d.rdb.Query(`SELECT source_id, COUNT(*) FROM scraped_items WHERE datetime(fetched_at) >= datetime('now', '-7 days') GROUP BY source_id`)
 	if err == nil {
 		defer rows.Close()
 		for rows.Next() {
@@ -430,7 +431,7 @@ func (d *Database) WorkspaceSources(id int64) ([]curation.WorkspaceSourceStatus,
 		}
 	}
 	lastSuccess := map[string]time.Time{}
-	if succRows, qerr := d.db.Query(`SELECT source_id, CAST(MAX(finished_at) AS TEXT) FROM fetch_logs WHERE finished_at IS NOT NULL AND status NOT IN ('error','pending','running','skipped') GROUP BY source_id`); qerr == nil {
+	if succRows, qerr := d.rdb.Query(`SELECT source_id, CAST(MAX(finished_at) AS TEXT) FROM fetch_logs WHERE finished_at IS NOT NULL AND status NOT IN ('error','pending','running','skipped') GROUP BY source_id`); qerr == nil {
 		defer succRows.Close()
 		for succRows.Next() {
 			var sid string
@@ -493,7 +494,7 @@ func (d *Database) WorkspaceSources(id int64) ([]curation.WorkspaceSourceStatus,
 }
 
 func (d *Database) WorkspaceNotes(id int64) (map[int64]string, error) {
-	rows, err := d.db.Query("SELECT item_id,body FROM workspace_notes WHERE workspace_id=?", id)
+	rows, err := d.rdb.Query("SELECT item_id,body FROM workspace_notes WHERE workspace_id=?", id)
 	if err != nil {
 		return nil, err
 	}

@@ -434,7 +434,7 @@ func subscriptionParams(filter Filter) string {
 }
 
 func (c *Client) items(filter Filter, cursor string) (ItemsPage, error) {
-	path := "/open/api/items?limit=" + fmt.Sprint(filter.limit()) + subscriptionParams(filter)
+	path := "/open/api/items?limit=" + fmt.Sprint(filter.limit()) + "&include_content=0" + subscriptionParams(filter)
 	if cursor != "" {
 		path += "&cursor=" + q(cursor)
 	}
@@ -470,7 +470,7 @@ func (c *Client) items(filter Filter, cursor string) (ItemsPage, error) {
 }
 
 func (c *Client) qualityItems(filter Filter, cursor string) (ItemsPage, error) {
-	path := "/open/api/ai/items?limit=" + fmt.Sprint(filter.limit()) + "&score_min=" + fmt.Sprint(max(1, filter.ScoreMin)) + subscriptionParams(filter)
+	path := "/open/api/ai/items?limit=" + fmt.Sprint(filter.limit()) + "&include_content=0&score_min=" + fmt.Sprint(max(1, filter.ScoreMin)) + subscriptionParams(filter)
 	if cursor != "" {
 		path += "&cursor=" + q(cursor)
 	}

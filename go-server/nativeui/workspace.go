@@ -3,6 +3,7 @@ package nativeui
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -93,6 +94,31 @@ type workspaceState struct {
 	syncing                            bool
 	lastSyncWS                         int64
 	lastSyncAt                         time.Time
+	// visibleLimit caps how many topic cards "All topics" builds per render;
+	// the rest load on demand so hundreds of topics don't freeze the UI.
+	visibleLimit int
+	// metrics memoizes parsed item metadata by metadata+URL so render loops
+	// (platform cards, editorial rows, benchmark lists) avoid re-parsing JSON
+	// and URLs for every topic on every frame.
+	metrics map[string]curation.Metrics
+	// dailyPicks cache keyed by a fingerprint of topics/results state.
+	picksKey   uint64
+	picksValid bool
+	picksCache []int
+}
+
+// readMetrics parses an item's metrics once per distinct metadata/URL pair.
+func (d *workspaceState) readMetrics(it Item) curation.Metrics {
+	key := it.Metadata + "\x00" + it.URL
+	if m, ok := d.metrics[key]; ok {
+		return m
+	}
+	m := curation.ReadMetrics(it.Metadata, it.URL)
+	if d.metrics == nil {
+		d.metrics = make(map[string]curation.Metrics, 64)
+	}
+	d.metrics[key] = m
+	return m
 }
 
 type deskTopic struct {
@@ -162,7 +188,7 @@ func (s *workspaceState) freshHome() bool {
 func (s *workspaceState) visible() []int {
 	var out []int
 	for i, t := range s.topics {
-		if s.stage == 0 && t.status == "ignored" || s.platform != "" && !t.onPlatform(s.platform) || s.onlyIdeas && s.pitch(t) == nil {
+		if s.stage == 0 && t.status == "ignored" || s.platform != "" && !s.onPlatform(t, s.platform) || s.onlyIdeas && s.pitch(t) == nil {
 			continue
 		}
 		if s.filter == 1 && !t.rising() || s.filter == 2 && t.sources < 2 || s.filter == 3 && t.boost == 0 || s.filter == 4 && s.written(t) || s.filter == 6 && !t.starred || s.filter == 7 && len(t.platforms) < 2 || s.filter == 8 && !t.accelerating || s.filter == 9 && !s.newTopic(t) {
@@ -969,11 +995,15 @@ func (a *App) refreshDeskActivity(wsID int64, seq int) {
 		if err := a.client.get(fmt.Sprintf("/api/workspaces/%d/activity", wsID), &snap); err != nil {
 			return
 		}
-		a.post(func() {
+		a.postActivity(func() bool {
 			if a.desk.seq != seq || a.desk.active.ID != wsID {
-				return
+				return false
+			}
+			if reflect.DeepEqual(a.desk.activity, snap) {
+				return false
 			}
 			a.desk.activity = snap
+			return true
 		})
 	}()
 }
@@ -991,22 +1021,25 @@ func (a *App) startDeskActivityPoll(wsID int64, seq int) {
 			var snap workspace.ActivitySnapshot
 			err := a.client.get(fmt.Sprintf("/api/workspaces/%d/activity", wsID), &snap)
 			done := make(chan bool, 1)
-			a.post(func() {
+			a.postActivity(func() bool {
 				if a.desk.seq != seq || a.desk.active.ID != wsID {
 					a.desk.pollingActivity = false
 					done <- true
-					return
+					return false
 				}
-				if err == nil {
+				changed := false
+				if err == nil && !reflect.DeepEqual(a.desk.activity, snap) {
 					a.desk.activity = snap
+					changed = true
 				}
 				stillRunning := a.desk.collecting || a.desk.clustering || a.desk.generating || (snap.Active != nil && snap.Active.Running)
 				if !stillRunning {
 					a.desk.pollingActivity = false
 					done <- true
-					return
+					return changed
 				}
 				done <- false
+				return changed
 			})
 			if <-done {
 				return

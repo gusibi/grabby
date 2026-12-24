@@ -235,9 +235,6 @@ func (a *App) pluginsSettingsTab() {
 }
 
 func (a *App) pluginEditorDialog() {
-	if !a.pluginEditorOpen {
-		return
-	}
 	a.modal(&a.pluginEditorOpen, func() {
 		ui.Column().Style(s.MinWidth(580), s.MaxWidth(680), s.Padding(6), s.Gap(12)).Children(func() {
 			ui.Text(tr("Install JS Plugin")).Style(s.FontSize(18), s.FontWeight(700))

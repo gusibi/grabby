@@ -13,7 +13,7 @@ import (
 
 // WorkspaceItemOverrides returns manual include/mute decisions keyed by item ID.
 func (d *Database) WorkspaceItemOverrides(id int64) (map[int64]string, error) {
-	rows, err := d.db.Query("SELECT item_id, action FROM workspace_item_overrides WHERE workspace_id=?", id)
+	rows, err := d.rdb.Query("SELECT item_id, action FROM workspace_item_overrides WHERE workspace_id=?", id)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (d *Database) SetWorkspaceItemOverride(workspaceID, itemID int64, action st
 
 // WorkspaceTopicOverrides returns manual topic grouping keys keyed by item ID.
 func (d *Database) WorkspaceTopicOverrides(id int64) (map[int64]string, error) {
-	rows, err := d.db.Query("SELECT item_id, group_key FROM workspace_topic_overrides WHERE workspace_id=?", id)
+	rows, err := d.rdb.Query("SELECT item_id, group_key FROM workspace_topic_overrides WHERE workspace_id=?", id)
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +198,7 @@ func (d *Database) workspaceItemsByIDs(ids []int64) ([]ScrapedItemWithAI, error)
 		return nil, nil
 	}
 	encoded, _ := json.Marshal(ids)
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, '' AS content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}')
 		FROM scraped_items i
 		JOIN sources s ON i.source_id = s.id
@@ -231,7 +231,7 @@ func (d *Database) workspaceItemsByIDs(ids []int64) ([]ScrapedItemWithAI, error)
 		return nil, nil
 	}
 	encIDs, _ := json.Marshal(idsFound)
-	aiRows, err := d.db.Query(`SELECT item_id,COALESCE(quality_score,0),COALESCE(relevance_score,0),COALESCE(rule_flags,''),COALESCE(ai_summary,'') FROM ai_analyses WHERE item_id IN (SELECT value FROM json_each(?))`, string(encIDs))
+	aiRows, err := d.rdb.Query(`SELECT item_id,COALESCE(quality_score,0),COALESCE(relevance_score,0),COALESCE(rule_flags,''),COALESCE(ai_summary,'') FROM ai_analyses WHERE item_id IN (SELECT value FROM json_each(?))`, string(encIDs))
 	if err == nil {
 		defer aiRows.Close()
 		for aiRows.Next() {

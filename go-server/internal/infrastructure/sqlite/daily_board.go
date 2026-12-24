@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"go-server/internal/config"
 	"go-server/internal/domain/curation"
 )
 
@@ -33,7 +34,7 @@ func (d *Database) SaveDailyBoard(b curation.DailyBoard) (bool, error) {
 	n, _ := res.RowsAffected()
 	if _, err = tx.Exec(`DELETE FROM workspace_daily_boards WHERE workspace_id=? AND day NOT IN
 		(SELECT day FROM workspace_daily_boards WHERE workspace_id=? ORDER BY day DESC LIMIT ?)`,
-		b.WorkspaceID, b.WorkspaceID, curation.DefaultDailyBoardRetain); err != nil {
+		b.WorkspaceID, b.WorkspaceID, config.RetentionDays()); err != nil {
 		return false, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -42,12 +43,12 @@ func (d *Database) SaveDailyBoard(b curation.DailyBoard) (bool, error) {
 	return n > 0, nil
 }
 
-// DailyBoards returns up to 30 natural days of frozen daily boards for a
-// workspace, independent of subsequent scope/filter edits.
+// DailyBoards returns frozen daily boards within the configured retention
+// window for a workspace, independent of subsequent scope/filter edits.
 func (d *Database) DailyBoards(workspaceID int64) ([]curation.DailyBoard, error) {
-	rows, err := d.db.Query(
+	rows, err := d.rdb.Query(
 		`SELECT payload FROM workspace_daily_boards WHERE workspace_id=? ORDER BY day DESC LIMIT ?`,
-		workspaceID, curation.DefaultDailyBoardRetain,
+		workspaceID, config.RetentionDays(),
 	)
 	if err != nil {
 		return nil, err
@@ -114,7 +115,7 @@ func (d *Database) SaveTopicFeedback(workspaceID int64, day, topicID, verdict st
 }
 
 func (d *Database) TopicFeedbackMap(workspaceID int64) (map[string]string, error) {
-	rows, err := d.db.Query(`SELECT day,topic_id,verdict FROM workspace_topic_feedback WHERE workspace_id=?`, workspaceID)
+	rows, err := d.rdb.Query(`SELECT day,topic_id,verdict FROM workspace_topic_feedback WHERE workspace_id=?`, workspaceID)
 	if err != nil {
 		return nil, err
 	}

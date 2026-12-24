@@ -50,6 +50,11 @@ type ItemsFilter struct {
 	Since  time.Time
 	Cursor string
 	Limit  int
+	// OmitContent skips loading the (potentially megabyte-sized) article body.
+	// Lists rarely need it: the detail view fetches the item separately, so
+	// omitting it cuts both SQLite overflow-page reads and JSON payloads.
+	// The zero value keeps the historical behavior of returning content.
+	OmitContent bool
 }
 
 // AIItemsFilter represents filters when querying scraped items with AI analysis.
@@ -66,6 +71,8 @@ type AIItemsFilter struct {
 	Since  time.Time
 	Limit  int
 	Cursor string
+	// OmitContent skips the article body; see ItemsFilter.
+	OmitContent bool
 }
 
 // SourceCount is one subscription source with how much content it holds. It

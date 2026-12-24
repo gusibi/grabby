@@ -1,17 +1,20 @@
 package nativeui
 
 import (
+	"encoding/binary"
 	"fmt"
+	"hash/fnv"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 	"go-server/internal/domain/curation"
 	"go-server/internal/domain/item"
-	"os"
-	"sort"
-	"strings"
-	"time"
 )
 
 func (d *workspaceState) coverage(t deskTopic) (known bool, fresh int64) {
@@ -46,9 +49,82 @@ func (d *workspaceState) coverage(t deskTopic) (known bool, fresh int64) {
 	}
 	return known, 0
 }
-func (d *workspaceState) dailyPicks() []int {
+
+// picksFingerprint hashes every input SelectDailyPicks/coverage/pitch read.
+// Recomputing picks for 480 topics on every render (including 1s activity
+// updates) was one of the main UI-thread stalls; the fingerprint lets the
+// cached result survive unrelated re-renders while still invalidating on any
+// real change.
+func (d *workspaceState) picksFingerprint() uint64 {
+	h := fnv.New64a()
+	var buf [8]byte
+	num := func(n int64) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(n))
+		_, _ = h.Write(buf[:])
+	}
+	str := func(s string) {
+		num(int64(len(s)))
+		_, _ = h.Write([]byte(s))
+	}
+	num(d.updated.UnixNano())
 	if d.onlyIdeas {
-		var out []int
+		num(1)
+	} else {
+		num(0)
+	}
+	for _, t := range d.topics {
+		str(t.status)
+		str(t.primaryPlatform)
+		num(int64(t.score))
+		num(int64(t.rawQuality))
+		if t.noise {
+			num(1)
+		} else {
+			num(0)
+		}
+		num(int64(len(t.items)))
+		for _, it := range t.items {
+			num(it.ID)
+			str(it.Title)
+			str(it.URL)
+			if it.PublishedAt != nil {
+				num(it.PublishedAt.UnixNano())
+			} else {
+				num(-1)
+			}
+		}
+	}
+	for _, r := range d.results {
+		str(r.Format)
+		str(r.Title)
+		num(r.Revision)
+		num(r.Created.UnixNano())
+		if r.Trashed {
+			num(1)
+		} else {
+			num(0)
+		}
+		num(int64(len(r.Evidence)))
+		for _, e := range r.Evidence {
+			num(e.ID)
+			str(e.Title)
+			str(e.URL)
+		}
+		num(int64(len(r.Pitches)))
+		for _, p := range r.Pitches {
+			num(p.ItemID)
+		}
+	}
+	return h.Sum64()
+}
+
+func (d *workspaceState) dailyPicks() []int {
+	key := d.picksFingerprint()
+	if d.picksValid && d.picksKey == key {
+		return d.picksCache
+	}
+	var out []int
+	if d.onlyIdeas {
 		scores := map[int]int{}
 		for i, t := range d.topics {
 			if t.status == "ignored" || t.status == "done" {
@@ -69,33 +145,36 @@ func (d *workspaceState) dailyPicks() []int {
 			out = append(out, i)
 		}
 		sort.SliceStable(out, func(i, j int) bool { return scores[out[i]] > scores[out[j]] })
-		return out
-	}
-
-	inputs := make([]curation.PickInput, 0, len(d.topics))
-	for _, t := range d.topics {
-		ids := make([]int64, 0, len(t.items))
-		urls := make(map[int64]string, len(t.items))
-		titles := make(map[int64]string, len(t.items))
-		pubs := make(map[int64]*time.Time, len(t.items))
-		for _, it := range t.items {
-			ids = append(ids, it.ID)
-			urls[it.ID] = it.URL
-			titles[it.ID] = it.Title
-			pubs[it.ID] = it.PublishedAt
+	} else {
+		inputs := make([]curation.PickInput, 0, len(d.topics))
+		for _, t := range d.topics {
+			ids := make([]int64, 0, len(t.items))
+			urls := make(map[int64]string, len(t.items))
+			titles := make(map[int64]string, len(t.items))
+			pubs := make(map[int64]*time.Time, len(t.items))
+			for _, it := range t.items {
+				ids = append(ids, it.ID)
+				urls[it.ID] = it.URL
+				titles[it.ID] = it.Title
+				pubs[it.ID] = it.PublishedAt
+			}
+			inputs = append(inputs, curation.PickInput{
+				Sample:     curation.TopicSample{IDs: ids, Score: t.score, PrimaryPlatform: t.primaryPlatform, RawQuality: t.rawQuality, Noise: t.noise},
+				ItemURLs:   urls,
+				Titles:     titles,
+				PubTimes:   pubs,
+				Status:     t.status,
+				Platform:   t.primaryPlatform,
+				RawQuality: t.rawQuality,
+				Noise:      t.noise,
+			})
 		}
-		inputs = append(inputs, curation.PickInput{
-			Sample:     curation.TopicSample{IDs: ids, Score: t.score, PrimaryPlatform: t.primaryPlatform, RawQuality: t.rawQuality, Noise: t.noise},
-			ItemURLs:   urls,
-			Titles:     titles,
-			PubTimes:   pubs,
-			Status:     t.status,
-			Platform:   t.primaryPlatform,
-			RawQuality: t.rawQuality,
-			Noise:      t.noise,
-		})
+		out = curation.SelectDailyPicks(inputs, d.results, curation.DefaultDailyPickLimit)
 	}
-	return curation.SelectDailyPicks(inputs, d.results, curation.DefaultDailyPickLimit)
+	d.picksKey = key
+	d.picksValid = true
+	d.picksCache = out
+	return out
 }
 func (d *workspaceState) newTopic(t deskTopic) bool {
 	return !t.estimated && !t.firstPublished.IsZero() && !t.firstPublished.After(d.updated) && t.firstPublished.After(d.updated.Add(-6*time.Hour))
@@ -169,7 +248,7 @@ func (a *App) unmatchedBenchmarks() {
 		found := false
 		for _, t := range d.topics {
 			for _, it := range t.items {
-				if b.Matches(curation.ReadMetrics(it.Metadata, it.URL).Author) {
+				if b.Matches(d.readMetrics(it).Author) {
 					found = true
 					break
 				}

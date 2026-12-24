@@ -34,17 +34,27 @@ func selectInput(value *string, labels []string) ui.Element {
 
 func segmentedInput(value *int, labels ...string) ui.Element {
 	signal, save := draftSignal(value)
-	return ui.Segmented(signal, labels...).Element.OnChange(save)
+	seg := ui.Segmented(signal, labels...)
+	// Each segment fades its checked face and shadow in place; the press
+	// answer is a tiny scale, never a width change, so the row never jitters
+	// while the choice is made.
+	for i := range labels {
+		seg.Choice(i).Style(
+			ui.Animate(controlTransition()),
+			style.Pressed(style.Scale(0.97)),
+		)
+	}
+	return seg.Element.OnChange(save)
 }
 
 func checkboxInput(value *bool, label string) ui.Element {
 	signal, save := draftSignal(value)
-	return ui.Checkbox(signal, label).OnChange(save)
+	return ui.Checkbox(signal, label).Style(ui.Animate(microTransition())).OnChange(save)
 }
 
 func switchInput(value *bool) ui.Element {
 	signal, save := draftSignal(value)
-	return ui.Switch(signal, "").OnChange(save)
+	return ui.Switch(signal, "").Style(ui.Animate(microTransition())).OnChange(save)
 }
 
 func collapsibleInput(label string, value *bool, body func()) ui.Element {

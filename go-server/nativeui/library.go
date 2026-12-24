@@ -247,9 +247,20 @@ func (a *App) feedPanel(items []Item) {
 		})
 		return
 	}
-	ui.Column().Style(
-		ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}}),
-		style.Enter(style.Translate(0, 8), style.Opacity(0)), style.Exit(style.Opacity(0))).Children(func() {
+	// Switching grid/list is a change of content inside the same page: a
+	// short fade is enough. Ordinary data refreshes keep the panel still so
+	// clicking a quick action never replays an entrance over the whole feed.
+	switching := a.feedLayoutSeen && a.shownFeedLayout != a.layout
+	a.feedLayoutSeen = true
+	a.shownFeedLayout = a.layout
+	panel := ui.Column().Style(style.Grow(1))
+	if switching {
+		panel.Style(
+			ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: motionPage, Ease: easeMicro}, Opacity: true}),
+			style.Enter(style.Opacity(0)),
+		)
+	}
+	panel.Children(func() {
 		if a.layout == 1 {
 			flatPanel(func() {
 				for i, it := range items {
@@ -278,7 +289,7 @@ func (a *App) itemCard(it Item) {
 	}
 	reading := a.reader.Open && a.reader.Item != nil && a.reader.Item.ID == it.ID
 	selected := a.isSelectedItem(it.ID)
-	card := ui.ButtonBase().Style(style.Padding(0), style.Background(bg), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(16), style.Overflow(style.Clip), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
+	card := ui.ButtonBase().Style(style.Padding(0), style.Background(bg), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(16), style.Overflow(style.Clip), style.Cursor(style.CursorPointer), ui.Animate(microTransition()))
 	if !t.Dark {
 		card = card.Style(style.Shadow(style.BoxShadow{X: 0, Y: 6, Blur: 18, Spread: -8, Color: style.Hex("#000000").Alpha(0.09)}))
 	}
@@ -366,7 +377,7 @@ func (a *App) itemRow(it Item) {
 	}
 	reading := a.reader.Open && a.reader.Item != nil && a.reader.Item.ID == it.ID
 	selected := a.isSelectedItem(it.ID)
-	row := ui.ButtonBase().Style(style.Padding(0), style.Background(bg), style.Cursor(style.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
+	row := ui.ButtonBase().Style(style.Padding(0), style.Background(bg), style.Cursor(style.CursorPointer), ui.Animate(microTransition()))
 	// The selected row keeps an accent bar and a tinted face; the bar is an
 	// inset shadow so selecting a row does not shift its text sideways.
 	if selected {

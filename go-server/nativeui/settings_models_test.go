@@ -31,6 +31,21 @@ func TestModelPickerOffersCatalogCheckboxes(t *testing.T) {
 	if tester.HasText("claude-haiku-5-5") {
 		t.Fatal("catalog should be collapsed initially")
 	}
+	if tester.HasText("正在编辑") {
+		t.Fatal("profile details should be collapsed initially")
+	}
+	for _, want := range []string{"当前使用模型", "主力", "anthropic", "claude-sonnet-5-5"} {
+		if !tester.HasText(want) {
+			t.Fatalf("active model summary misses %q", want)
+		}
+	}
+	if err := tester.Click("主力 · anthropic"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !tester.HasText("正在编辑 主力 · anthropic") {
+		t.Fatal("profile details did not expand")
+	}
 	if err := tester.Click("管理模型"); err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +54,42 @@ func TestModelPickerOffersCatalogCheckboxes(t *testing.T) {
 		if !tester.HasText(want) {
 			t.Fatalf("model tab misses %q", want)
 		}
+	}
+}
+
+func TestProfileRowCollapsesOnSecondClick(t *testing.T) {
+	a := pickerFixture()
+	a.view = "settings"
+	tester := ui.NewTester(a.View, 1280, 1000)
+	tester.Frame()
+	if err := tester.Click("主力 · anthropic"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !tester.HasText("正在编辑 主力 · anthropic") {
+		t.Fatal("profile details did not expand")
+	}
+	if err := tester.Click("主力 · anthropic"); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if tester.HasText("正在编辑 主力 · anthropic") {
+		t.Fatal("profile details did not collapse")
+	}
+}
+
+func TestActiveModelSummaryFollowsSavedRouting(t *testing.T) {
+	a := pickerFixture()
+	a.aiSettings.Enabled = true
+	a.aiSettings.Profiles = append(a.aiSettings.Profiles, ProviderProfile{
+		ID: "p2", Name: "magpie", Provider: "custom",
+		Model:  "opencode-go/deepseek-v4.1-flash",
+		Models: []string{"opencode-go/deepseek-v4.1-flash"},
+	})
+	a.aiSettings.ActiveProfileID = "p2"
+	route := activeModelRouteFor(a.aiSettings)
+	if !route.Found || route.Profile.Name != "magpie" || route.Model != "opencode-go/deepseek-v4.1-flash" {
+		t.Fatalf("route = %+v", route)
 	}
 }
 
@@ -73,6 +124,7 @@ func TestToggleProfileModelKeepsPreferredModel(t *testing.T) {
 func TestManualModelEntryAddsModel(t *testing.T) {
 	a := pickerFixture()
 	a.view = "settings"
+	a.aiProfileOpen = true
 	a.aiModelPickerOpen = true
 	a.aiManualOpen = true
 	a.aiManualModel = "my-relay-model"
@@ -118,7 +170,7 @@ func TestEditingProfileKeepsSavedPreferredProfile(t *testing.T) {
 	if !tester.HasText("正在编辑 Relay · custom") || a.aiDraft.ActiveProfileID != "p1" {
 		t.Fatal("editing selection changed the preferred profile")
 	}
-	if err := tester.Click("设为首选"); err != nil {
+	if err := tester.Click("设为当前使用"); err != nil {
 		t.Fatal(err)
 	}
 	tester.Frame()

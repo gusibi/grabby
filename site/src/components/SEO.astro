@@ -6,18 +6,18 @@ export interface Props {
 const { pageType } = Astro.props;
 
 const titles: Record<string, string> = {
-  home: 'Grabby — Web Capture, RSS & AI Reading | Local-first Content Desk',
-  workspace: 'Grabby Creator Workspace — Topic Discovery, Architecture & Setup',
+  home: 'Grabby — Creator Workspace, Web Capture & AI Briefings | Local-first',
+  workspace: 'Grabby Creator Workspace — Topic Discovery, AI Drafting & Review',
   setup: 'Grabby Setup Guide — Installation & Configuration',
   api: 'Grabby API Reference — HTTP, MCP & WebSocket',
   plugins: 'Grabby Plugin Development — Custom JS Data Sources',
 };
 
 const descriptions: Record<string, string> = {
-  home: 'Grabby is a local-first content desk: capture any page to clean Markdown with a real Chrome browser, collect RSS feeds and platforms, then let AI score, summarize and turn everything into a daily briefing. Ships as a self-contained Go desktop app with MCP support and local SQLite storage.',
-  workspace: 'Spend 10 minutes a day discovering high-potential topics from Xiaohongshu, X, Reddit, YouTube and RSS — local zero-token ranking, on-demand AI drafting, benchmark creator radar, and publish performance review.',
-  setup: 'Install and configure Grabby — desktop app, Chrome extension, WebSocket connection, RSS feeds, AI models, and MCP integration.',
-  api: 'Complete API reference for Grabby — HTTP REST endpoints, MCP tools (screenshot, extract), WebSocket protocol, and error codes.',
+  home: 'Grabby is a local-first creator workspace and content desk: discover rising topics across Xiaohongshu, X, Reddit, YouTube and RSS with zero-token local ranking, draft with cited AI, review post performance, and capture any page to clean Markdown, daily briefings and spoken podcasts. Ships as a single Go desktop app with HTTP API and MCP.',
+  workspace: 'Spend 10 minutes a day discovering high-potential topics from Xiaohongshu, X, Reddit, YouTube and RSS — local zero-token ranking with configurable weights, frozen daily boards, AI drafting with sentence-level citations, card studio, and post-performance review.',
+  setup: 'Install and configure Grabby — desktop app, onboarding, Chrome extension, AI models, MCP (Streamable HTTP or stdio bridge), and server-only mode.',
+  api: 'Complete API reference for Grabby — /open/api and /api HTTP endpoints, MCP tools (browser, platform and library), WebSocket protocol, auth and error codes.',
   plugins: 'Build custom JavaScript data source plugins for Grabby to collect any website or API into your local library.',
 };
 
@@ -26,8 +26,9 @@ const description = descriptions[pageType] || descriptions.home;
 ---
 
 <title>{title}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="description" content={description} />
-<meta name="keywords" content="Grabby, web capture, URL to Markdown, RSS reader, feed reader, AI analysis, AI summarizer, daily briefing, MCP tool, Chrome extension, web scraper, local-first, browser automation" />
+<meta name="keywords" content="Grabby, creator workspace, topic discovery, content research, Xiaohongshu, X Twitter, Reddit, YouTube, RSS reader, AI writing, AI drafting, web capture, URL to Markdown, AI analysis, daily briefing, podcast, MCP tool, Chrome extension, web scraper, local-first, browser automation" />
 <meta name="author" content="gusibi" />
 <meta name="google-site-verification" content="Ojbu1Is-TmeiWN5hvlOGFRDKfKza6dCPrGeZyIA3XZw" />
 <link rel="canonical" href={new URL(Astro.url.pathname, Astro.site).href} />
@@ -38,16 +39,17 @@ const description = descriptions[pageType] || descriptions.home;
 <meta property="og:title" content={title} />
 <meta property="og:description" content={description} />
 <meta property="og:url" content={new URL(Astro.url.pathname, Astro.site).href} />
-<meta property="og:locale" content="zh_CN" />
+<meta property="og:locale" content="en_US" />
+<meta property="og:locale:alternate" content="zh_CN" />
 <meta property="og:site_name" content="Grabby" />
-<meta property="og:image" content={new URL('/screenshot.png', Astro.site).href} />
-<meta property="og:image:alt" content="Grabby desktop app — Today page with AI briefing and latest content" />
+<meta property="og:image" content={new URL('/og-en.png', Astro.site).href} />
+<meta property="og:image:alt" content="Grabby — Turn your Chrome into a local AI newsroom and podcast engine" />
 
 <!-- Twitter -->
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content={title} />
 <meta name="twitter:description" content={description} />
-<meta name="twitter:image" content={new URL('/screenshot.png', Astro.site).href} />
+<meta name="twitter:image" content={new URL('/og-en.png', Astro.site).href} />
 
 <!-- Favicon -->
 <link rel="icon" type="image/png" sizes="128x128" href="/favicon.png" />

@@ -1,18 +1,32 @@
 package sqlite
 
 import (
+	"database/sql"
 	"fmt"
 	"strings"
 )
 
 // SnapshotTo writes a consistent copy of the whole database to path using
-// SQLite's VACUUM INTO, which reads a single transaction and needs no write
-// lock on the live connection.
+// SQLite's VACUUM INTO, which reads a single transaction. It runs on its own
+// short-lived connection instead of the shared writer/reader pools, so exporting
+// a large library does not stall live requests while it copies pages.
 func (d *Database) SnapshotTo(path string) error {
 	// VACUUM INTO takes a string literal, not a bound parameter, so quote the
 	// path the way SQLite does. It comes from a temp directory we created.
 	quoted := "'" + strings.ReplaceAll(path, "'", "''") + "'"
-	if _, err := d.db.Exec("VACUUM INTO " + quoted); err != nil {
+	if d.path == "" {
+		// In-memory database: no second connection can see the schema.
+		if _, err := d.db.Exec("VACUUM INTO " + quoted); err != nil {
+			return fmt.Errorf("snapshot database: %w", err)
+		}
+		return nil
+	}
+	conn, err := sql.Open("sqlite", sqliteDSN(d.path, "busy_timeout(10000)"))
+	if err != nil {
+		return fmt.Errorf("open snapshot connection: %w", err)
+	}
+	defer conn.Close()
+	if _, err := conn.Exec("VACUUM INTO " + quoted); err != nil {
 		return fmt.Errorf("snapshot database: %w", err)
 	}
 	return nil

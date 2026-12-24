@@ -375,6 +375,28 @@ func TestAboutPrivacySectionRenders(t *testing.T) {
 	}
 }
 
+func TestRetentionSectionSavesDays(t *testing.T) {
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", t.TempDir())
+	a := fixtureApp()
+	a.view, a.settingsTab, a.reader.Open = "settings", "general", false
+	tester := ui.NewTester(a.View, 1280, 1600)
+	tester.Frame()
+	for _, text := range []string{"数据保留时长", "10d", "30d", "50d", "90d"} {
+		if !tester.HasText(text) {
+			t.Fatalf("retention section is missing %q", text)
+		}
+	}
+	if err := tester.Click("50d"); err != nil {
+		t.Fatalf("click 50d: %v", err)
+	}
+	if a.retentionDays != 50 {
+		t.Fatalf("retentionDays = %d, want 50", a.retentionDays)
+	}
+	if cfg := config.LoadDesktopSettings(); cfg.RetentionDays != 50 {
+		t.Fatalf("persisted retention_days = %d, want 50", cfg.RetentionDays)
+	}
+}
+
 func TestEnablingAIAsksForConsent(t *testing.T) {
 	a := fixtureApp()
 	a.aiConsent = false

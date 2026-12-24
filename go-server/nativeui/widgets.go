@@ -33,7 +33,7 @@ func quietButton(label string) ui.Element {
 // action that only makes sense while another one is running.
 func quietButtonDisabled(label string, disabled bool) ui.Element {
 	b := ui.ButtonBase().Style(style.Padding(5, 10), style.Radius(8), style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.
-		Text), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true})).Disabled(disabled)
+		Text), ui.Animate(microTransition())).Disabled(disabled)
 
 	if disabled {
 		b.Style(style.TextColor(style.Palette.TextMuted))
@@ -41,7 +41,7 @@ func quietButtonDisabled(label string, disabled bool) ui.Element {
 		return b
 	}
 	b.Style(style.Hover(style.Background(style.Palette.SurfaceHover)),
-		style.Pressed(style.Background(style.Palette.SurfacePressed)))
+		style.Pressed(style.Background(style.Palette.SurfacePressed), style.Scale(0.97)))
 	b.Children(func() { ui.Text(label) })
 	return b
 }
@@ -51,14 +51,14 @@ func quietButtonDisabled(label string, disabled bool) ui.Element {
 // built, not after.
 func primaryButton(label string, disabled bool) ui.Element {
 	b := ui.ButtonBase().Style(style.Padding(5, 12), style.Radius(8), style.FontSize(12.5), style.FontWeight(600), style.TextColor(style.Palette.
-		AccentText), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true})).Disabled(disabled)
+		AccentText), ui.Animate(microTransition())).Disabled(disabled)
 
 	if disabled {
 		b.Style(style.Background(style.Palette.SurfaceHover), style.TextColor(style.Palette.TextMuted))
 	} else {
 		b.Style(style.Background(style.Palette.Accent),
 			style.Hover(style.Background(style.Palette.AccentHover)),
-			style.Pressed(style.Background(style.Palette.AccentPressed)))
+			style.Pressed(style.Background(style.Palette.AccentPressed), style.Scale(0.97)))
 	}
 	b.Children(func() { ui.Text(label) })
 	return b
@@ -82,8 +82,8 @@ func numberStepper(value *float64, lo, hi, step float64, suffix string, changed 
 
 // pill draws the round filter tag used above the feeds.
 func pill(label string, selected bool) ui.Element {
-	b := ui.ButtonBase().Style(style.Padding(4, 11), style.Radius(99), style.FontSize(11.5), style.FontWeight(500))
-	b.Style(ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Colors: true}))
+	b := ui.ButtonBase().Style(style.Padding(4, 11), style.Radius(99), style.FontSize(11.5), style.FontWeight(500), ui.Animate(microTransition()))
+	b.Style(style.Pressed(style.Scale(0.96)))
 	switch {
 	case selected:
 		b.Style(style.Background(style.Palette.Accent.Alpha(0.12))).Style(style.TextColor(style.Palette.Accent))
@@ -124,17 +124,17 @@ func dangerChip(label string) ui.Element {
 
 // iconButton is a compact toolbar button with an icon and an accessible label.
 func iconButton(svg *ui.SVG, label string) ui.Element {
-	b := ui.ButtonBase().Style(style.Padding(6, 8), style.Radius(8), style.TextColor(style.Palette.TextMuted), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
+	b := ui.ButtonBase().Style(style.Padding(6, 8), style.Radius(8), style.TextColor(style.Palette.TextMuted), ui.Animate(microTransition()))
 	b.Style(style.Hover(style.Background(style.Palette.SurfaceHover)),
-		style.Pressed(style.Background(style.Palette.SurfacePressed)))
+		style.Pressed(style.Background(style.Palette.SurfacePressed), style.Scale(0.94)))
 	b.Children(func() { ui.Icon(svg).Style(style.Width(15), style.Height(15)) })
 	return b.Label(label).Tooltip(label)
 }
 
 func iconTextButton(svg *ui.SVG, label string) ui.Element {
-	b := ui.ButtonBase().Style(style.Padding(5, 10), style.Radius(8), style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
+	b := ui.ButtonBase().Style(style.Padding(5, 10), style.Radius(8), style.FontSize(12.5), style.FontWeight(500), style.TextColor(style.Palette.Text), ui.Animate(microTransition()))
 	b.Style(style.Hover(style.Background(style.Palette.SurfaceHover)),
-		style.Pressed(style.Background(style.Palette.SurfacePressed)))
+		style.Pressed(style.Background(style.Palette.SurfacePressed), style.Scale(0.97)))
 	b.Children(func() {
 		ui.Row().Style(style.Gap(6), style.Align(style.Center)).Children(func() {
 			ui.Icon(svg).Style(style.Width(14), style.Height(14), style.TextColor(style.Palette.TextMuted))

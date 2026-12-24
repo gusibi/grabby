@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
@@ -16,6 +18,40 @@ import (
 	"go-server/internal/infrastructure/browserregistry"
 	"go-server/internal/infrastructure/browserws"
 )
+
+// Rejected extension reconnects can loop several times a second (for example
+// a banned browser id), which used to write tens of thousands of warning lines
+// per day to the desktop log. Warn once per key per interval; log the rest at
+// debug so repeated attempts stay visible only when debugging.
+var (
+	rejectLogMu   sync.Mutex
+	rejectLogSeen = map[string]time.Time{}
+)
+
+const rejectLogInterval = 5 * time.Minute
+
+func logWSRejected(logger *zap.Logger, key, msg string, fields ...zap.Field) {
+	now := time.Now()
+	rejectLogMu.Lock()
+	if len(rejectLogSeen) > 256 {
+		for k, at := range rejectLogSeen {
+			if now.Sub(at) > rejectLogInterval {
+				delete(rejectLogSeen, k)
+			}
+		}
+	}
+	last, seen := rejectLogSeen[key]
+	suppressed := seen && now.Sub(last) < rejectLogInterval
+	if !suppressed {
+		rejectLogSeen[key] = now
+	}
+	rejectLogMu.Unlock()
+	if suppressed {
+		logger.Debug(msg, fields...)
+		return
+	}
+	logger.Warn(msg, fields...)
+}
 
 var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return true },
@@ -69,22 +105,22 @@ func HandleWebSocketBrowser(wm *browserws.WebSocketManager, registry *browserreg
 		connID := r.URL.Query().Get("conn_id")
 		browserName := r.URL.Query().Get("name")
 		if connID == "" || browserName == "" {
-			logger.Warn("WebSocket rejected: missing browser id or name", zap.String("conn_id", connID), zap.String("name", browserName))
+			logWSRejected(logger, "missing:"+connID+":"+browserName, "WebSocket rejected: missing browser id or name", zap.String("conn_id", connID), zap.String("name", browserName))
 			http.Error(w, "Missing conn_id or name", http.StatusForbidden)
 			return
 		}
 		if !registry.Validate(connID, browserName) {
-			logger.Warn("WebSocket rejected: browser is not registered", zap.String("conn_id", connID), zap.String("name", browserName))
+			logWSRejected(logger, "unregistered:"+connID+":"+browserName, "WebSocket rejected: browser is not registered", zap.String("conn_id", connID), zap.String("name", browserName))
 			http.Error(w, "Browser is not registered", http.StatusForbidden)
 			return
 		}
 		if wm.HasConnection(connID) {
-			logger.Warn("WebSocket rejected: browser id already connected", zap.String("conn_id", connID))
+			logWSRejected(logger, "connected:"+connID, "WebSocket rejected: browser id already connected", zap.String("conn_id", connID))
 			http.Error(w, "Browser id already connected", http.StatusConflict)
 			return
 		}
 		if wm.IsBrowserNameActive(browserName) {
-			logger.Warn("WebSocket rejected: browser name already connected", zap.String("name", browserName))
+			logWSRejected(logger, "name-active:"+browserName, "WebSocket rejected: browser name already connected", zap.String("name", browserName))
 			http.Error(w, "Browser name already connected", http.StatusConflict)
 			return
 		}

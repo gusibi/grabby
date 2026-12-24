@@ -152,33 +152,127 @@ type Generation struct {
 // Snapshot stores membership, not article text. Overlapping item IDs keep
 // a story comparable when a higher-quality article replaces its lead.
 type Snapshot struct {
-	At      time.Time
-	Trigger string
-	Metrics map[int64]Metrics
-	Groups  []TopicSample
-	Count   int
+	At         time.Time         `json:",omitempty"`
+	Trigger    string            `json:",omitempty"`
+	Metrics    map[int64]Metrics `json:",omitempty"`
+	Groups     []TopicSample     `json:",omitempty"`
+	Count      int               `json:",omitempty"`
+	GroupCount int               `json:",omitempty"`
 }
+
+// CompactSnapshot drops fields historical runs never read. It keeps the
+// membership/score fields used by rank comparisons and the run-history list.
+func CompactSnapshot(run Snapshot) Snapshot {
+	if run.GroupCount == 0 {
+		run.GroupCount = len(run.Groups)
+	}
+	run.Metrics = nil
+	if len(run.Groups) == 0 {
+		run.Groups = nil
+		return run
+	}
+	groups := make([]TopicSample, len(run.Groups))
+	for i, g := range run.Groups {
+		groups[i] = TopicSample{
+			Title:              g.Title,
+			IDs:                g.IDs,
+			Rank:               g.Rank,
+			Sources:            g.Sources,
+			IndependentSources: g.IndependentSources,
+			Score:              g.Score,
+			CrossScore:         g.CrossScore,
+			Accelerating:       g.Accelerating,
+			Momentum:           g.Momentum,
+			Engagement:         g.Engagement,
+			Velocity:           g.Velocity,
+			Boost:              g.Boost,
+			Quality:            g.Quality,
+		}
+	}
+	run.Groups = groups
+	return run
+}
+
+// TrimSnapshotForDisplay shrinks a historical snapshot before it is sent with
+// a board. The previous snapshot keeps the membership/rank/source fields used
+// for comparisons; older ones only need their first three titles for the run
+// history card plus GroupCount for the displayed total.
+func TrimSnapshotForDisplay(run Snapshot, keepComparison bool) Snapshot {
+	if run.GroupCount == 0 {
+		run.GroupCount = len(run.Groups)
+	}
+	if keepComparison {
+		groups := make([]TopicSample, len(run.Groups))
+		for i, g := range run.Groups {
+			title := ""
+			if i < 3 {
+				title = g.Title
+			}
+			groups[i] = TopicSample{Title: title, IDs: g.IDs, Rank: g.Rank, Sources: g.Sources}
+		}
+		run.Groups = groups
+		return run
+	}
+	n := min(3, len(run.Groups))
+	groups := make([]TopicSample, n)
+	for i := 0; i < n; i++ {
+		groups[i] = TopicSample{Title: run.Groups[i].Title}
+	}
+	run.Groups = groups
+	return run
+}
+
+// TopicTotal is the number of topics the snapshot contained, even after
+// display trimming shortened Groups.
+func (s Snapshot) TopicTotal() int {
+	if s.GroupCount > 0 {
+		return s.GroupCount
+	}
+	return len(s.Groups)
+}
+
 type TopicSample struct {
-	AwaitingSample                bool
+	AwaitingSample                bool `json:",omitempty"`
 	FirstPublished                time.Time
-	Estimated, Accelerating       bool
-	Platforms, RisingPlatforms    []string
-	CrossScore, SourceScore       int
-	Growth                        []Growth
-	Momentum                      int
-	Engagement                    int
-	Velocity                      int
-	Boost                         int
+	Estimated                     bool     `json:",omitempty"`
+	Accelerating                  bool     `json:",omitempty"`
+	Platforms, RisingPlatforms    []string `json:",omitempty"`
+	CrossScore, SourceScore       int      `json:",omitempty"`
+	Growth                        []Growth `json:",omitempty"`
+	Momentum                      int      `json:",omitempty"`
+	Engagement                    int      `json:",omitempty"`
+	Velocity                      int      `json:",omitempty"`
+	Boost                         int      `json:",omitempty"`
 	IDs                           []int64
-	Sources                       int
-	IndependentSources            int
-	Rank, Score, Quality, Recency int
+	Sources                       int    `json:",omitempty"`
+	IndependentSources            int    `json:",omitempty"`
+	Rank, Score, Quality, Recency int    `json:",omitempty"`
 	RawQuality                    int    `json:",omitempty"`
 	PrimaryPlatform               string `json:",omitempty"`
 	Noise                         bool   `json:",omitempty"`
 	Latest                        time.Time
-	Title                         string
+	Title                         string `json:",omitempty"`
 }
+
+// MarshalJSON omits zero timestamps, which encoding/json's omitempty does not
+// treat as empty for struct values. Slim snapshots otherwise carry two
+// useless "0001-01-01" strings per topic.
+func (t TopicSample) MarshalJSON() ([]byte, error) {
+	type plain TopicSample
+	aux := struct {
+		FirstPublished *time.Time `json:",omitempty"`
+		Latest         *time.Time `json:",omitempty"`
+		*plain
+	}{plain: (*plain)(&t)}
+	if !t.FirstPublished.IsZero() {
+		aux.FirstPublished = &t.FirstPublished
+	}
+	if !t.Latest.IsZero() {
+		aux.Latest = &t.Latest
+	}
+	return json.Marshal(aux)
+}
+
 type WorkspaceSourceStatus struct {
 	ID            string     `json:"id"`
 	Name          string     `json:"name"`

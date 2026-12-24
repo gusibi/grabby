@@ -43,13 +43,11 @@ func RunWithStatus(db *sqlite.Database, id int64, trigger string, now time.Time,
 		return board, err
 	}
 	current := curation.Snapshot{At: now, Trigger: trigger, Count: len(board.Items)}
-	current.Metrics = map[int64]curation.Metrics{}
 	clustered := 0
 	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
 	todayAdded := 0
 	var lastAdded *time.Time
 	for _, it := range board.Items {
-		current.Metrics[it.ID] = curation.ReadMetrics(it.Metadata, it.URL)
 		if it.EventKey != "" {
 			clustered++
 		}
@@ -68,6 +66,7 @@ func RunWithStatus(db *sqlite.Database, id int64, trigger string, now time.Time,
 	if err != nil {
 		return board, err
 	}
+	current.GroupCount = len(current.Groups)
 	// Reopening an unchanged board should not erase its last meaningful delta.
 	if trigger == "scheduled" || trigger == "manual" && w.DailyAt == "" && (len(board.Runs) == 0 || !slices.EqualFunc(current.Groups, board.Runs[0].Groups, sameTopic)) {
 		if err = db.RecordWorkspaceRun(w, current); err != nil {
@@ -84,6 +83,7 @@ func RunWithStatus(db *sqlite.Database, id int64, trigger string, now time.Time,
 	}
 	if len(board.Runs) > 0 {
 		board.Runs[0].Groups = current.Groups
+		board.Runs[0].GroupCount = len(current.Groups)
 	}
 	board.States, err = db.WorkspaceStates(id)
 	if err != nil {
@@ -155,6 +155,12 @@ func RunWithStatus(db *sqlite.Database, id int64, trigger string, now time.Time,
 		EnrichDailyBoardsFollowUp(db, dailyBoards, w.Scope())
 		board.DailyBoards = dailyBoards
 		board.PersistentTopics = curation.ComputePersistentTopics(dailyBoards, livePicks, today, board.States, results, curation.DefaultPersistentMinDays)
+	}
+	// Keep the response small: only the current snapshot needs full topic
+	// fields; the previous one keeps comparison fields and older history rows
+	// just need titles + GroupCount for the run list.
+	for i := 1; i < len(board.Runs); i++ {
+		board.Runs[i] = curation.TrimSnapshotForDisplay(board.Runs[i], i == 1)
 	}
 	return board, nil
 }

@@ -23,6 +23,7 @@ const onboardingSteps = 4
 // beginOnboarding opens the first-run guide from the top.
 func (a *App) beginOnboarding() {
 	a.onboardingStep = 0
+	a.onboardingStepShown = -1
 	a.onboardingOpen = true
 }
 
@@ -91,9 +92,6 @@ func (a *App) saveDesktopPrefs(mut func(*config.DesktopSettings)) {
 // so a new install cannot wander into an empty library before learning that
 // the Chrome extension is what fills it.
 func (a *App) onboardingDialog() {
-	if !a.onboardingOpen {
-		return
-	}
 	step := a.onboardingStep
 	if step < 0 {
 		step = 0
@@ -102,6 +100,18 @@ func (a *App) onboardingDialog() {
 		step = onboardingSteps - 1
 	}
 	a.onboardingStep = step
+
+	dir := float32(0)
+	if a.onboardingOpen {
+		if a.onboardingStepShown >= 0 && a.onboardingStepShown != step {
+			if step > a.onboardingStepShown {
+				dir = 14
+			} else {
+				dir = -14
+			}
+		}
+		a.onboardingStepShown = step
+	}
 
 	a.modal(&a.onboardingOpen, func() {
 		ui.Column().Style(s.Width(520), s.MaxWidth(s.Percent(92)), s.Gap(18)).Children(func() {
@@ -113,16 +123,27 @@ func (a *App) onboardingDialog() {
 				})
 			})
 			stepDots(step)
-			switch step {
-			case 0:
-				a.onboardingWelcome()
-			case 1:
-				a.onboardingExtension()
-			case 2:
-				a.onboardingConnection()
-			default:
-				a.onboardingAI()
+			body := ui.Column().Style(s.Gap(18))
+			if dir != 0 {
+				// Steps are a linear flow: the incoming step enters from the
+				// side the user moved toward, so forward and back feel distinct.
+				body.Style(
+					ui.Animate(pageTransition()),
+					s.Enter(s.Opacity(0), s.Translate(dir, 0)),
+				)
 			}
+			body.Children(func() {
+				switch step {
+				case 0:
+					a.onboardingWelcome()
+				case 1:
+					a.onboardingExtension()
+				case 2:
+					a.onboardingConnection()
+				default:
+					a.onboardingAI()
+				}
+			})
 		})
 	})
 }
@@ -142,7 +163,7 @@ func stepDots(step int) {
 			if i <= step {
 				color = s.Palette.Accent
 			}
-			ui.Box().Style(s.Grow(1), s.Height(3), s.Radius(2), s.Background(color))
+			ui.Box().Style(s.Grow(1), s.Height(3), s.Radius(2), s.Background(color), ui.Animate(microTransition()))
 		}
 	})
 }
@@ -236,9 +257,6 @@ func (a *App) onboardingAI() {
 // consentDialog asks for permission to send content to the user's own model
 // provider, shown when they enable AI in settings without having agreed yet.
 func (a *App) consentDialog() {
-	if !a.consentAsk {
-		return
-	}
 	a.modal(&a.consentAsk, func() {
 		ui.Column().Style(s.Width(460), s.MaxWidth(s.Percent(92)), s.Gap(14)).Children(func() {
 			ui.Text(tr("Turn on AI")).Style(s.FontSize(17), s.FontWeight(700))

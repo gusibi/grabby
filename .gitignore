@@ -108,3 +108,7 @@ go-server/podcasts/
 
 # Locally mirrored media cache (downloaded images)
 go-server/media/
+
+# Product Hunt launch assets (local only)
+product-hunt/
+go-server/nativeui/desktop-settings.json

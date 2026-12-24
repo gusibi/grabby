@@ -96,8 +96,11 @@ type ChatState struct {
 }
 
 type toastMsg struct {
-	Text  string
-	Error bool
+	Text        string
+	Description string
+	Error       bool
+	Action      string
+	OnAction    func()
 }
 
 type viewData struct {
@@ -131,6 +134,7 @@ type App struct {
 	uiContext        *ui.Context
 	viewRevision     *ui.Signal[uint64]
 	pageRevision     *ui.Signal[uint64]
+	activityRevision *ui.Signal[uint64]
 	logsRevision     *ui.Signal[uint64]
 	chatRevision     *ui.Signal[uint64]
 	pageDispatch     func(func())
@@ -218,7 +222,9 @@ type App struct {
 	asrEnv                     *ASREnv
 	errText                    string
 
-	layout int // 0 grid, 1 list
+	layout          int // 0 grid, 1 list
+	feedLayoutSeen  bool
+	shownFeedLayout int
 
 	// First-run guide and the AI data-processing consent it records.
 	onboardingOpen bool
@@ -231,6 +237,9 @@ type App struct {
 	// wsTimeoutSeconds is the live browser WebSocket timeout (5-300s, default 30s).
 	wsTimeoutSeconds int
 	wsTimeoutInput   string
+	// retentionDays is how long collected content and history are kept.
+	retentionDays  int
+	retentionInput string
 	// consentAsk is shown when the user enables AI without having agreed to
 	// send content to their model provider yet.
 	consentAsk bool
@@ -238,6 +247,10 @@ type App struct {
 	// focusSearch asks the next search field built to take the focus, set
 	// by Cmd+F and cleared by the field that takes it.
 	focusSearch bool
+
+	// onboardingStepShown remembers the step on screen so the next or
+	// previous step can slide in from the direction it came from.
+	onboardingStepShown int
 
 	// dataBusy guards the data export and wipe actions, which can run for a
 	// while and must not be started twice.
@@ -322,6 +335,8 @@ type App struct {
 
 	aiDraft        *AISettings
 	aiProfileIndex int
+	aiProfileOpen  bool
+	aiAdvancedOpen bool
 	aiBusy         bool
 	aiTestMsg      string
 	aiTestErr      bool
@@ -440,6 +455,8 @@ func (a *App) Start(win *mygo.Window) {
 	a.langPref = normalizeLanguage(cfg.Language)
 	a.wsTimeoutSeconds = cfg.WebsocketTimeout()
 	a.wsTimeoutInput = fmt.Sprintf("%d", a.wsTimeoutSeconds)
+	a.retentionDays = cfg.RetentionDaysValue()
+	a.retentionInput = fmt.Sprintf("%d", a.retentionDays)
 	a.applyLanguage()
 	// Keep MyGO's own menus and controls on the same language the interface
 	// files choose, even when the choice came from desktop-settings.json rather
@@ -476,6 +493,7 @@ func (a *App) View() {
 	a.uiContext = c
 	a.viewRevision = ui.NewSignal(uint64(0))
 	a.pageRevision = ui.NewSignal(uint64(0))
+	a.activityRevision = ui.NewSignal(uint64(0))
 	a.logsRevision = ui.NewSignal(uint64(0))
 	a.chatRevision = ui.NewSignal(uint64(0))
 	a.sidebarRevision = ui.NewSignal(uint64(0))
@@ -488,6 +506,7 @@ func (a *App) View() {
 		a.uiContext = nil
 	})
 	a.bindShortcuts()
+	toastViewport()
 	ui.DynamicOn(a.shellKey, func(key shellViewKey) {
 		if key.studio {
 			a.cardStudioPage(key.title)
@@ -505,22 +524,9 @@ func (a *App) View() {
 // shell draws the normal sidebar, header and page.
 func (a *App) shell() {
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Stretch)).Children(func() {
-		ui.Dynamic(func() {
-			a.viewRevision.Get()
-			a.sidebarRevision.Get()
-			a.applyLanguage()
-			a.sidebar()
-		})
+		a.sidebar()
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Background(canvasBg())).Children(func() {
-			ui.Dynamic(func() {
-				a.viewRevision.Get()
-				a.pageRevision.Get()
-				if a.view == "devices" {
-					a.sidebarRevision.Get()
-				}
-				a.applyLanguage()
-				a.header()
-			})
+			a.header()
 			a.pageArea()
 		})
 	})
@@ -538,6 +544,36 @@ func (a *App) action(fn func()) func() {
 	return func() {
 		fn()
 		a.invalidateView()
+	}
+}
+
+// pageAction updates only the page region. Use it for local interactions
+// (selecting a topic, changing a filter) that cannot affect the sidebar or
+// window chrome, so the shell is not rebuilt on every click.
+func (a *App) pageAction(fn func()) func() {
+	return func() {
+		fn()
+		if a.pageRevision != nil {
+			a.pageRevision.Update(func(revision uint64) uint64 { return revision + 1 })
+		}
+	}
+}
+
+// postActivity publishes a workspace activity snapshot without invalidating
+// the whole view. fn reports whether the snapshot actually changed; only then
+// is activityRevision bumped, so the activity banner re-renders alone.
+func (a *App) postActivity(fn func() bool) {
+	apply := func() {
+		if fn() && a.activityRevision != nil {
+			a.activityRevision.Update(func(revision uint64) uint64 { return revision + 1 })
+		}
+	}
+	if a.postFn != nil {
+		a.postFn(apply)
+		return
+	}
+	if a.win != nil {
+		a.win.Update(apply)
 	}
 }
 
@@ -668,9 +704,11 @@ func (a *App) dialogOpen(open *bool) *ui.Signal[bool] {
 }
 
 func (a *App) modal(open *bool, content func()) {
-	if *open {
-		ui.Dialog(a.dialogOpen(open), func(ui.Element) { content() })
-	}
+	ui.DialogBase(a.dialogOpen(open), func(backdrop, panel ui.Element) {
+		dialogBackdrop(backdrop)
+		dialogChrome(panel)
+		content()
+	})
 }
 
 func readerEligible(view string) bool {
@@ -706,38 +744,45 @@ func (a *App) pageWidth() float32 {
 
 // pageArea places the page, or the page and the reader beside it, centered
 // when the window is wider than the page column.
+//
+// The view-keyed group is what plays the page's cross-fade: a page change
+// remounts it, while data refreshes inside the view keep it and only rebuild
+// the page body, so a click never replays the page transition. The reader
+// split is keyed separately so opening the reader leaves the page in place
+// and only brings the reader pane in.
 func (a *App) pageArea() ui.Element {
-	c := ui.Current()
 	return ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Stretch), s.Justify(s.Center)).Children(func() {
 		ui.Column().Style(s.Width(func() float32 {
 			a.viewRevision.Get()
 			return a.pageWidth()
 		}), s.MinWidth(0)).Children(func() {
-			ui.DynamicOn(func() bool {
+			ui.DynamicOn(func() string {
 				a.viewRevision.Get()
-				return a.reader.Open && readerEligible(a.view)
-			}, func(withReader bool) {
-				page := func() {
-					ui.Dynamic(func() {
+				return a.view
+			}, func(view string) {
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MinHeight(0), ui.Animate(pageTransition()), pageEnter).Children(func() {
+					ui.DynamicOn(func() bool {
 						a.viewRevision.Get()
 						a.pageRevision.Get()
-						a.applyLanguage()
-						a.page().Style(s.Grow(1))
+						return a.reader.Open && readerEligible(a.view)
+					}, func(withReader bool) {
+						page := func() {
+							ui.Dynamic(func() {
+								a.viewRevision.Get()
+								a.pageRevision.Get()
+								a.applyLanguage()
+								a.page().Style(s.Grow(1))
+							})
+						}
+						if withReader {
+							ui.SplitPercent(a.splitPosition(), page, func() {
+								a.readerPane()
+							}).Style(s.Grow(1), ui.Animate(pageTransition()), pageEnter)
+						} else {
+							page()
+						}
 					})
-				}
-				if withReader {
-					ui.SplitPercent(a.splitPosition(), page, func() {
-						ui.Dynamic(func() {
-							a.viewRevision.Get()
-							a.pageRevision.Get()
-							c.Size().Get()
-							a.splitPosition().Get()
-							a.readerPane()
-						})
-					}).Style(s.Grow(1))
-				} else {
-					page()
-				}
+				})
 			})
 		})
 	})
@@ -779,10 +824,20 @@ func (a *App) drainToasts() {
 	c := ui.Current()
 	for _, t := range a.toasts {
 		typ := "info"
+		timeout := 2500 * time.Millisecond
 		if t.Error {
 			typ = "error"
+			timeout = 5500 * time.Millisecond
 		}
-		c.AddToast(ui.Toast{Title: t.Text, Type: typ})
+		if t.Action != "" {
+			timeout = 4500 * time.Millisecond
+		}
+		// Same text replaces the toast already showing instead of stacking
+		// duplicates, so a repeated click never buries the window in copies.
+		c.AddToast(ui.Toast{
+			ID: t.Text, Title: t.Text, Description: t.Description, Type: typ,
+			Timeout: timeout, Action: t.Action, OnAction: t.OnAction,
+		})
 	}
 	a.toasts = nil
 }
@@ -833,22 +888,33 @@ func (a *App) sidebar() {
 
 		ui.ScrollView().TrackScroll(a.scrollState("sidebar")).Style(s.Grow(1)).Children(func() {
 			ui.Column().Style(s.Padding(0, 12, 12, 12), s.Gap(2)).Children(func() {
-				a.navItem("today", iconToday, tr("Today"), "")
-				a.navItem("library", iconLibrary, tr("Library"), countLabel(a.stats.UnreadCount))
-				a.navItem("workspace", iconWorkspace, tr("Workspace"), "")
-				a.navItem("readlater", iconReadLater, tr("Read Later"), countLabel(a.stats.ReadLaterCount))
-				a.navItem("daily", iconDaily, tr("AI Digest"), "")
+				a.navItemLive("today", iconToday, "Today", nil, 9)
+				a.navItemLive("library", iconLibrary, "Library", func() int { return a.stats.UnreadCount }, 9)
+				a.navItemLive("workspace", iconWorkspace, "Workspace", nil, 9)
+				a.navItemLive("readlater", iconReadLater, "Read Later", func() int { return a.stats.ReadLaterCount }, 9)
+				a.navItemLive("daily", iconDaily, "AI Digest", nil, 9)
 				ui.Dynamic(func() {
+					a.viewRevision.Get()
 					a.pageRevision.Get()
+					a.sidebarRevision.Get()
+					a.applyLanguage()
 					a.sidebarSubscriptions()
 					a.sidebarChannels()
 				})
 			})
 		})
 
-		if a.statsRefresh.failed {
-			ui.Text(tr("Counts may be out of date")).Style(s.FontSize(11), s.TextColor(textSoft()), s.Padding(5, 16))
-		}
+		ui.Show(func() bool {
+			a.viewRevision.Get()
+			a.sidebarRevision.Get()
+			return a.statsRefresh.failed
+		}, func() {
+			ui.Text(func() string {
+				a.viewRevision.Get()
+				a.applyLanguage()
+				return tr("Counts may be out of date")
+			}).Style(s.FontSize(11), s.TextColor(textSoft()), s.Padding(5, 16))
+		})
 		ui.Divider()
 		a.sidebarTools()
 	})
@@ -873,16 +939,72 @@ func (a *App) navSection(title string, fn func()) {
 	})
 }
 
-// navItem draws one navigation row. The chosen row gets the app's gray pill
-// (with a red icon), not the theme's accent fill. ButtonBase keeps the rows
-// reachable with Tab and Enter, as the sidebar of a Mac app.
-func (a *App) navItem(id string, icon *ui.SVG, label, badge string) {
-	selected := a.view == id && (id != "library" || a.activeCustomFeedID == "")
-	a.sidebarRow(icon, label, badge, selected, 9, func() { a.navigateFromSidebar(id) })
+// navItemLive draws one persistent navigation row. The chosen row gets the
+// app's gray pill (with a red icon), not the theme's accent fill. Because the
+// row stays mounted while data refreshes, its selected background, icon color
+// and unread count transition in place instead of snapping in a rebuilt
+// sidebar. ButtonBase keeps the rows reachable with Tab and Enter, as the
+// sidebar of a Mac app.
+func (a *App) navItemLive(id string, icon *ui.SVG, msg string, badge func() int, inset float32) {
+	selected := func() bool {
+		a.viewRevision.Get()
+		return a.view == id && (id != "library" || a.activeCustomFeedID == "")
+	}
+	label := func() string {
+		a.viewRevision.Get()
+		a.sidebarRevision.Get()
+		a.applyLanguage()
+		return tr(msg)
+	}
+	row := ui.ButtonBase().Style(
+		s.Height(30), s.Padding(0, 9, 0, inset), s.Radius(7), s.NoShrink(true), s.Cursor(s.CursorPointer),
+		ui.Animate(navTransition()),
+		s.Background(func() s.Color {
+			if selected() {
+				return navActive()
+			}
+			return s.RGBA(0, 0, 0, 0)
+		}),
+		s.Hover(s.Background(navActive())),
+	)
+	row.Label(label).Tooltip(label).OnClick(a.action(func() { a.navigateFromSidebar(id) }))
+	row.Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(9)).Children(func() {
+			ui.Icon(icon).Style(s.Width(15), s.Height(15),
+				s.TextColor(func() s.Color {
+					if selected() {
+						return s.Palette.Accent
+					}
+					return s.Palette.Text.Alpha(0.62)
+				}),
+				ui.Animate(microTransition()))
+			ui.Text(label).Style(s.FontSize(13),
+				s.FontWeight(func() s.Weight {
+					if selected() {
+						return 600
+					}
+					return 500
+				}),
+				s.TextColor(s.Palette.Text), s.Grow(1), s.MinWidth(0), s.MaxLines(1))
+			if badge != nil {
+				ui.Text(func() string {
+					a.viewRevision.Get()
+					a.sidebarRevision.Get()
+					if n := badge(); n > 0 {
+						return countLabel(n)
+					}
+					return ""
+				}).Style(s.FontSize(10.5), s.TextColor(textFaint()), s.MaxLines(1)).
+					ContentTransition(ui.ContentTransition{Numeric: true, Animation: ui.Animation{Duration: motionControl, Ease: easeMicro}})
+			}
+		})
+	})
 }
 
+// sidebarRow draws a built row for the dynamic lists of subscription groups,
+// sources and channels, where the surrounding ui.Dynamic remakes the rows.
 func (a *App) sidebarRow(icon *ui.SVG, label, badge string, selected bool, inset float32, click func()) {
-	row := ui.ButtonBase().Style(s.Height(30), s.Padding(0, 9, 0, inset), s.Radius(7), s.NoShrink(true), s.Cursor(s.CursorPointer), ui.Animate(&ui.Transition{Animation: ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}, Position: true, Size: true, Colors: true, Shadow: true}))
+	row := ui.ButtonBase().Style(s.Height(30), s.Padding(0, 9, 0, inset), s.Radius(7), s.NoShrink(true), s.Cursor(s.CursorPointer), ui.Animate(navTransition()))
 	row.Style(s.Hover(s.Background(navActive())))
 	if selected {
 		row.Style(s.Background(navActive()))
@@ -968,6 +1090,52 @@ func (a *App) navigate(view string) {
 // --- header ---
 
 func (a *App) header() {
+	// The whole header strip moves the window, like the sidebar's top strip;
+	// buttons in headerActions still take their own clicks. The title and
+	// subtitle stay mounted and read signals, so changing view cross-fades the
+	// words in place instead of snapping in a rebuilt header.
+	ui.Row().Style(s.Height(60), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.Align(s.Stretch), s.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Children(func() {
+			ui.Row().Style(s.Width(func() float32 {
+				a.viewRevision.Get()
+				return a.pageWidth()
+			}), s.Padding(0, 30), s.Align(s.Center)).Children(func() {
+				ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Text(func() string {
+						a.viewRevision.Get()
+						a.pageRevision.Get()
+						a.sidebarRevision.Get()
+						a.applyLanguage()
+						return a.headerTitle()
+					}).Style(s.FontSize(21), s.FontWeight(700), s.LetterSpacing(-0.4), s.MaxLines(1)).
+						ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: motionMicro, Ease: easeMicro}})
+					sub := func() string {
+						a.viewRevision.Get()
+						a.pageRevision.Get()
+						a.sidebarRevision.Get()
+						a.applyLanguage()
+						return a.headerSubtitle()
+					}
+					ui.Show(func() bool { return sub() != "" }, func() {
+						ui.Text(sub).Style(s.FontSize(11.5), s.TextColor(textSoft()), s.MaxLines(1)).
+							ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: motionMicro, Ease: easeMicro}})
+					})
+				})
+				ui.Dynamic(func() {
+					a.viewRevision.Get()
+					a.pageRevision.Get()
+					if a.view == "devices" {
+						a.sidebarRevision.Get()
+					}
+					a.applyLanguage()
+					a.headerActions()
+				})
+			})
+		})
+	})
+}
+
+func (a *App) headerTitle() string {
 	titles := map[string]string{
 		"workspace": tr("Workspace"), "today": tr("Today"), "library": tr("Library"), "readlater": tr("Read Later"), "sources": tr("RSS Feeds"), "news": tr("News"),
 		"ai": tr("AI Analysis"), "daily": tr("AI Digest"), "devices": tr("Browsers"),
@@ -976,22 +1144,7 @@ func (a *App) header() {
 	if a.view == "subscriptions" {
 		titles[a.view] = a.subscriptionTitle()
 	}
-	// The whole header strip moves the window, like the sidebar's top strip;
-	// buttons in headerActions still take their own clicks.
-	ui.Row().Style(s.Height(60), s.NoShrink(true), s.BorderColor(s.Palette.Border), s.Align(s.Stretch), s.BorderWidth(0, 0, 1, 0)).DragWindow().Children(func() {
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Justify(s.Center)).Children(func() {
-			ui.Row().Style(s.Width(a.pageWidth), s.Padding(0, 30), s.Align(s.Center)).Children(func() {
-				ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
-					ui.Text(titles[a.view]).Style(s.FontSize(21), s.FontWeight(700), s.LetterSpacing(-0.4), s.MaxLines(1))
-					sub := a.headerSubtitle()
-					if sub != "" {
-						ui.Text(sub).Style(s.FontSize(11.5), s.TextColor(textSoft()), s.MaxLines(1))
-					}
-				})
-				a.headerActions()
-			})
-		})
-	})
+	return titles[a.view]
 }
 
 func (a *App) headerSubtitle() string {
@@ -1388,6 +1541,10 @@ func (a *App) applyData(view string, d viewData) {
 		a.externalDraft = d.desktop.ExternalEnabled
 		a.apiEnabledDraft = d.desktop.APIEnabled
 		a.mcpEnabledDraft = d.desktop.MCPEnabled
+		if d.desktop.RetentionDays > 0 {
+			a.retentionDays = config.ClampRetentionDays(d.desktop.RetentionDays)
+			a.retentionInput = fmt.Sprintf("%d", a.retentionDays)
+		}
 	}
 	if d.asrEnv != nil {
 		a.asrEnv = d.asrEnv
@@ -1601,22 +1758,33 @@ func (a *App) runAsync(success string, fn func() error) {
 
 func (a *App) dialogs() {
 	if a.confirm != nil && a.confirm.Open {
-		title := a.confirm.Title
-		msg := a.confirm.Message
-		action := a.confirm.ActionLabel
-		if action == "" {
-			action = tr("OK")
-		}
-		ui.AlertDialog(a.dialogOpen(&a.confirm.Open), title, msg,
-			ui.AlertButton{Label: tr("Cancel")},
-			ui.AlertButton{Label: action, OnClick: func() {
-				a.confirm.Open = false
-				if run := a.confirm.Run; run != nil {
-					a.runAsync("", run)
-				}
-				a.invalidateView()
-			}},
-		)
+		// The stock AlertDialog cannot animate its panel, so the confirmation
+		// uses the same animated dialog surface as everything else.
+		ui.DialogBase(a.dialogOpen(&a.confirm.Open), func(backdrop, panel ui.Element) {
+			dialogBackdrop(backdrop)
+			dialogChrome(panel, s.MinWidth(300), s.MaxWidth(420), s.Padding(20), s.Gap(14))
+			title := a.confirm.Title
+			msg := a.confirm.Message
+			action := a.confirm.ActionLabel
+			if action == "" {
+				action = tr("OK")
+			}
+			ui.Text(title).Style(s.FontSize(15.5), s.FontWeight(650), s.LetterSpacing(-0.1), s.MaxLines(2))
+			if msg != "" {
+				ui.Text(msg).Style(s.FontSize(12.5), s.TextColor(textSoft()), s.LineHeight(1.5), s.MaxLines(6))
+			}
+			ui.Row().Style(s.Gap(8), s.Justify(s.End), s.NoShrink(true)).Children(func() {
+				quietButton(tr("Cancel")).OnClick(a.action(func() {
+					a.confirm.Open = false
+				}))
+				primaryButton(action, false).OnClick(a.action(func() {
+					a.confirm.Open = false
+					if run := a.confirm.Run; run != nil {
+						a.runAsync("", run)
+					}
+				}))
+			})
+		})
 	}
 	a.sourceDialog()
 	a.saveFeedDialog()

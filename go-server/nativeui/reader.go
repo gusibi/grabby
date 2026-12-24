@@ -18,51 +18,115 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
+// readerCompact reports whether the pane is too narrow for the full toolbar.
+func (a *App) readerCompact() bool {
+	c := ui.Current()
+	winW := c.Size().Peek().Width
+	paneW := (winW - sidebarWidth) * (100 - a.splitPosition().Peek()) / 100
+	return paneW < 480
+}
+
+// readerPane is mounted once when the reader opens and stays put while the
+// split is dragged or data refreshes: only the toolbar and the content state
+// below it follow their own keys. This keeps dragging the divider cheap and
+// lets loading, errors and a new article cross-fade in place.
 func (a *App) readerPane() {
-	ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Background(style.Palette.Background), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1)).Children(func() {
-		a.readerToolbar()
-		switch {
-		case a.reader.Loading:
+	ui.Column().Style(
+		style.Grow(1), style.MinWidth(0), style.MinHeight(0),
+		style.Background(style.Palette.Background), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 0, 1),
+		ui.Animate(pageTransition()), contentEnter,
+	).Children(func() {
+		ui.DynamicOn(func() bool {
+			a.viewRevision.Get()
+			c := ui.Current()
+			c.Size().Get()
+			a.splitPosition().Get()
+			return a.readerCompact()
+		}, func(compact bool) {
+			ui.Dynamic(func() {
+				a.viewRevision.Get()
+				a.pageRevision.Get()
+				a.applyLanguage()
+				a.readerToolbar(compact)
+			})
+		})
+		ui.DynamicOn(func() string {
+			a.viewRevision.Get()
+			return a.readerContentKey()
+		}, func(key string) {
+			ui.Column().Style(
+				style.Grow(1), style.MinWidth(0), style.MinHeight(0),
+				ui.Animate(pageTransition()), contentEnter,
+			).Children(func() {
+				a.readerContent()
+			})
+		})
+	})
+}
+
+// readerContentKey names the state the reader body is showing. The key
+// function re-evaluates with each refresh but the body is only remade when
+// the state, the article or the error actually changes.
+func (a *App) readerContentKey() string {
+	a.pageRevision.Get()
+	state := "empty"
+	if a.reader.Item != nil {
+		state = fmt.Sprintf("%d:", a.reader.Item.ID)
+	} else {
+		state = "none:"
+	}
+	switch {
+	case a.reader.Loading:
+		return state + "loading"
+	case a.reader.Err != "":
+		return state + "err:" + a.reader.Err
+	case a.readerWV != nil:
+		return state + "web"
+	case a.reader.Item != nil:
+		return state + "pending"
+	default:
+		return state + "empty"
+	}
+}
+
+func (a *App) readerContent() {
+	switch {
+	case a.reader.Loading:
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
+			ui.Spinner()
+			hint(tr("Loading the full text…"))
+		})
+	case a.reader.Err != "":
+		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10), style.Padding(30)).Children(func() {
+			ui.Text(tr("Could not load this item")).Style(style.FontSize(16), style.FontWeight(650))
+			hint(a.reader.Err)
+			if a.reader.Item != nil {
+				it := *a.reader.Item
+				quietButton(tr("Retry")).OnClick(a.action(func() { a.openReader(it) }))
+			}
+		})
+	case a.readerWV != nil:
+		ui.WebView(a.readerWV).Style(style.Grow(1))
+	default:
+		// An item is open but its document is not built yet; the toolbar
+		// already shows it, so an empty prompt here would contradict.
+		if a.reader.Item != nil {
 			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
 				ui.Spinner()
 				hint(tr("Loading the full text…"))
 			})
-		case a.reader.Err != "":
-			ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10), style.Padding(30)).Children(func() {
-				ui.Text(tr("Could not load this item")).Style(style.FontSize(16), style.FontWeight(650))
-				hint(a.reader.Err)
-				if a.reader.Item != nil {
-					it := *a.reader.Item
-					quietButton(tr("Retry")).OnClick(a.action(func() { a.openReader(it) }))
-				}
-			})
-		case a.readerWV != nil:
-			ui.WebView(a.readerWV).Style(style.Grow(1))
-		default:
-			// An item is open but its document is not built yet; the toolbar
-			// already shows it, so an empty prompt here would contradict.
-			if a.reader.Item != nil {
-				ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(10)).Children(func() {
-					ui.Spinner()
-					hint(tr("Loading the full text…"))
-				})
-				return
-			}
-			emptyState(tr("Select an item"), tr("Pick something from the list on the left and the full text appears here."))
+			return
 		}
-	})
+		emptyState(tr("Select an item"), tr("Pick something from the list on the left and the full text appears here."))
+	}
 }
 
-func (a *App) readerToolbar() {
-	c := ui.Current()
+func (a *App) readerToolbar(compact bool) {
 	it := a.reader.Item
 	if it == nil {
 		return
 	}
 
-	winW := c.Size().Peek().Width
-	paneW := (winW - sidebarWidth) * (100 - a.splitPosition().Peek()) / 100
-	compact := paneW < 480
 	ui.Column().Style(style.Padding(16, 24, 14, 24), style.Gap(9), style.NoShrink(true), style.BorderColor(style.Palette.Border), style.BorderWidth(0, 0, 1, 0)).Children(func() {
 		ui.Row().Style(style.Gap(4), style.Align(style.Center)).Children(func() {
 			ui.Text(shortSourceLabel(*it)).Style(style.FontSize(10.5), style.FontWeight(700), style.TextColor(style.Palette.Accent), style.LetterSpacing(0.2), style.MaxLines(1))
@@ -79,8 +143,9 @@ func (a *App) readerToolbar() {
 
 			starred := it.Starred == 1
 			sb := ui.ButtonBase().Children(func() {
-				ui.Icon(starIcon(starred)).Style(style.Width(14), style.Height(14))
-			}).Label(tr("Star")).Tooltip(tr("Star")).Style(style.Padding(4, 6), style.Radius(7), style.TextColor(textFaint()))
+				ui.Icon(starIcon(starred)).Style(style.Width(14), style.Height(14)).
+					ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: motionMicro, Ease: easeMicro}})
+			}).Label(tr("Star")).Tooltip(tr("Star")).Style(style.Padding(4, 6), style.Radius(7), style.TextColor(textFaint()), ui.Animate(microTransition()), style.Pressed(style.Scale(0.94)))
 			sb.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
 			if starred {
 				sb.Style(style.TextColor(style.Hex("#e5a83b")))
@@ -987,6 +1052,7 @@ const readerCSS = `
   --paper:#ffffff;--ink:#1b1b1f;--muted:#5d6168;--faint:#8d9199;
   --line:#e7e6e2;--line-soft:#f0efec;--signal:#d93a4e;--soft:#f7f7f4;
   --code:#f4f4f1;--accent-soft:rgba(217,58,78,.09);--shadow:0 18px 50px -30px rgba(24,24,28,.35);
+  --dur-fast:.11s;--ease:cubic-bezier(.2,0,0,1);
   color-scheme:light;
 }
 @media (prefers-color-scheme:dark){
@@ -1005,7 +1071,7 @@ article{max-width:700px;margin:0 auto;padding:42px 44px 96px}
 .body{font-size:18px;line-height:1.86;color:var(--ink)}
 .body p{margin:0 0 1.24em}
 .body .gb-lead{font-size:1.04em;color:var(--ink)}
-.body a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--signal);padding-bottom:1px;transition:color .15s ease,border-color .15s ease}
+.body a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--signal);padding-bottom:1px;transition:color var(--dur-fast) var(--ease),border-color var(--dur-fast) var(--ease)}
 .body a:hover{color:var(--signal)}
 .body img,.body video{max-width:100%;height:auto;border-radius:12px;margin:14px 0;box-shadow:0 18px 46px -30px rgba(20,20,24,.45)}
 .body figure{margin:24px 0}
@@ -1041,7 +1107,8 @@ article{max-width:700px;margin:0 auto;padding:42px 44px 96px}
   display:flex;align-items:center;justify-content:space-between;user-select:none;
 }
 .body .gb-frontmatter > summary::-webkit-details-marker{display:none}
-.body .gb-frontmatter > summary::after{content:"▸";font-size:11px;color:var(--faint);transition:transform .15s ease}
+.body .gb-frontmatter > summary::after{content:"▸";font-size:11px;color:var(--faint);transition:transform var(--dur-fast) var(--ease)}
+.body .gb-frontmatter > summary{transition:color var(--dur-fast) var(--ease)}
 .body .gb-frontmatter[open] > summary::after{transform:rotate(90deg)}
 .body .gb-frontmatter > summary:hover{color:var(--ink)}
 .body .gb-frontmatter table{
@@ -1076,7 +1143,8 @@ article{max-width:700px;margin:0 auto;padding:42px 44px 96px}
 .player audio{width:100%}
 .player-duration,.pdf-note{font-size:11.5px;color:var(--muted);margin-top:0;margin-bottom:12px;line-height:1.6}
 .pdf-note{margin-top:0}
-.pdf-open{display:inline-block;background:var(--signal);color:#fff;font-size:12.5px;font-weight:600;text-decoration:none;padding:8px 15px;border-radius:9px}
+.pdf-open{display:inline-block;background:var(--signal);color:#fff;font-size:12.5px;font-weight:600;text-decoration:none;padding:8px 15px;border-radius:9px;transition:opacity var(--dur-fast) var(--ease),transform var(--dur-fast) var(--ease)}
+.pdf-open:active{transform:scale(.97)}
 .video-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:10px}
 .video-head .player-kicker{margin-bottom:0}
 .video-head .player-duration{margin-top:0;margin-bottom:0}
@@ -1087,6 +1155,7 @@ article{max-width:700px;margin:0 auto;padding:42px 44px 96px}
 
 /* Translation layers */
 .gb-block{position:relative}
+.gb-orig{transition:background-color var(--dur-fast) var(--ease),box-shadow var(--dur-fast) var(--ease)}
 .gb-trans{display:none}
 .gb-trans:empty{display:none!important}
 body[data-gb-mode="replace"] .gb-block[data-gb-filled="1"] .gb-orig{display:none}
@@ -1104,4 +1173,10 @@ body[data-gb-mode="hover"] .gb-block:hover .gb-trans{
   padding:11px 15px;font-size:.88em;line-height:1.7;color:var(--ink);box-shadow:0 24px 60px -28px rgba(20,20,24,.55);
 }
 @media (max-width:560px){article{padding:26px 20px 70px}.body{font-size:17px;line-height:1.8}.body h2{font-size:21px}.body h3{font-size:18px}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important}
+  .body a,.body .gb-frontmatter > summary,.body .gb-frontmatter > summary::after,.pdf-open,.gb-orig{transition:opacity .1s linear,color .1s linear,border-color .1s linear,background-color .1s linear}
+  .pdf-open:active{transform:none}
+  .body .gb-frontmatter[open] > summary::after{transform:rotate(90deg)}
+}
 `

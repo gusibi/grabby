@@ -7,7 +7,7 @@ import (
 
 func (d *Database) migrate() error {
 	var version int
-	err := d.db.QueryRow("PRAGMA user_version").Scan(&version)
+	err := d.rdb.QueryRow("PRAGMA user_version").Scan(&version)
 	if err != nil {
 		return fmt.Errorf("failed to query user_version: %w", err)
 	}
@@ -705,6 +705,32 @@ CREATE TABLE IF NOT EXISTS workspace_topic_overrides(
  PRIMARY KEY(workspace_id,item_id)
 ) WITHOUT ROWID;
 PRAGMA user_version = 22;`); err != nil {
+			return err
+		}
+		if err = tx.Commit(); err != nil {
+			return err
+		}
+	}
+	if version < 23 {
+		tx, err := d.db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		// The feed lists and workspace materials always order by
+		// COALESCE(published_at, fetched_at) DESC, id DESC. Without a matching
+		// expression index SQLite sorts all 20k+ rows in a temp B-tree on every
+		// list request (measured ~73-105ms vs 0.1ms with the index).
+		if _, err = tx.Exec(`
+CREATE INDEX IF NOT EXISTS idx_items_sort ON scraped_items(COALESCE(published_at, fetched_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_items_source_sort ON scraped_items(source_id, COALESCE(published_at, fetched_at) DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_items_source_read ON scraped_items(source_id, read_status);
+CREATE INDEX IF NOT EXISTS idx_items_fetched ON scraped_items(fetched_at DESC);
+CREATE INDEX IF NOT EXISTS idx_logs_started ON fetch_logs(started_at);
+PRAGMA user_version = 23;`); err != nil {
+			return err
+		}
+		if err = compactLegacyWorkspaceRuns(tx); err != nil {
 			return err
 		}
 		if err = tx.Commit(); err != nil {

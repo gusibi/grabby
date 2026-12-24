@@ -331,7 +331,7 @@ func (a *App) benchmarkWeek() {
 					match := curation.Brief{Accounts: accName}
 					var fresh, covered []Item
 					for _, it := range d.benchmarks {
-						if !match.Matches(curation.ReadMetrics(it.Metadata, it.URL).Author) {
+						if !match.Matches(d.readMetrics(it).Author) {
 							continue
 						}
 						if known, _ := d.coverage(deskTopic{items: []Item{it}}); known {
@@ -360,7 +360,7 @@ func (a *App) benchmarkWeek() {
 							deskRow(func() {
 								ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 									a.deskReference(curItem)
-									m := curation.ReadMetrics(curItem.Metadata, curItem.URL)
+									m := d.readMetrics(curItem)
 									metaLabel(a.itemSourceLabel(curItem, m) + " · " + curItem.FetchedAt.Local().Format("01-02 15:04") + "  " + metricText(m))
 								})
 								quietButtonDisabled(tr("Save as template"), d.taskBusy()).Style(s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.FontSize(11.5)).OnClick(a.action(func() {

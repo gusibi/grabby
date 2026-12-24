@@ -48,10 +48,10 @@ function hlMixed(text: string) {
     .join('\n');
 }
 
-const healthRaw = `curl http://localhost:5040/api/health
+const healthRaw = `curl http://localhost:5040/open/api/health
 
 # 预期响应
-{"status":"ok","browser_connected":true,"timestamp":"..."}`;
+{"status":"ok","browser_connected":true,"browser_count":1,"timestamp":"..."}`;
 const healthResp = hlMixed(healthRaw);
 
 const extractRaw = `curl -X POST http://localhost:5040/api/extract \\
@@ -65,7 +65,8 @@ const extractResp = hlMixed(extractRaw);
 const claudeConfig = hlJson(`{
   "mcpServers": {
     "grabby": {
-      "url": "http://localhost:5040/mcp/sse"
+      "command": "/Applications/Grabby.app/Contents/MacOS/Grabby",
+      "args": ["--mcp-stdio"]
     }
   }
 }`);
@@ -80,20 +81,19 @@ const jsonLd = JSON.stringify({
 ---
 
 <BaseLayout page="setup">
-  <main class="pt-32 pb-24">
-    <div class="max-w-3xl mx-auto px-8">
+  <main class="pt-28 sm:pt-36 pb-24">
+    <div class="max-w-3xl mx-auto px-5 sm:px-8">
       <!-- Header -->
       <div class="mb-16 fade-in">
-        <span class="inline-block font-mono text-xs uppercase tracking-[0.15em] text-accent mb-4 px-3 py-1.5 bg-accent/10 rounded">Setup Guide</span>
-        <h1 class="font-mono font-semibold text-4xl sm:text-5xl mb-4" data-i18n="setup.title">使用指南</h1>
-        <p class="text-lg text-mute dark:text-[#888]" data-i18n="setup.subtitle">从安装到运行，完整的 Grabby 配置流程。</p>
+        <h1 class="font-semibold text-[clamp(2.3rem,5vw,3.7rem)] leading-[1.06] tracking-[-0.04em] text-balance text-ink dark:text-[#f5f5f7] mb-4" data-i18n="setup.title">使用指南</h1>
+        <p class="text-[16px] sm:text-[17px] text-mute dark:text-[#a1a1a6] leading-[1.75] max-w-2xl" data-i18n="setup.subtitle">从安装到运行，完整的 Grabby 配置流程。</p>
       </div>
 
       <!-- Quick Start -->
       <section class="fade-in mb-20">
-        <h2 class="font-mono font-semibold text-2xl mb-4" data-i18n="setup.prerequisites">前置要求</h2>
-        <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-          <ul class="space-y-3 text-mute dark:text-[#888]">
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4" data-i18n="setup.prerequisites">前置要求</h2>
+        <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+          <ul class="space-y-3 text-mute dark:text-[#a1a1a6]">
             <li class="flex items-start gap-3">
               <span class="text-accent mt-0.5">-</span>
               <span data-i18n="setup.reqOs">macOS 12+ / Windows 10+ / Linux — 桌面 App 运行环境</span>
@@ -104,7 +104,7 @@ const jsonLd = JSON.stringify({
             </li>
             <li class="flex items-start gap-3">
               <span class="text-accent mt-0.5">-</span>
-              <span data-i18n="setup.reqNode">Node.js 22+ — 仅从源码构建时需要（安装版无需）</span>
+              <span data-i18n="setup.reqNode">Node.js 22+ — 仅从源码构建 Chrome 扩展时需要（安装版无需）</span>
             </li>
           </ul>
         </div>
@@ -112,16 +112,16 @@ const jsonLd = JSON.stringify({
 
       <!-- Step 1: Desktop App -->
       <section class="fade-in mb-20">
-        <h2 class="font-mono font-semibold text-2xl mb-4" data-i18n="setup.step1">1. 安装桌面 App</h2>
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4" data-i18n="setup.step1">1. 安装桌面 App</h2>
 
         <div class="space-y-6">
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <p class="text-mute dark:text-[#888] mb-4" data-i18n="setup.downloadDesc">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <p class="text-mute dark:text-[#a1a1a6] mb-4" data-i18n="setup.downloadDesc">
               从 GitHub Releases 下载对应平台的安装包。它是单个自包含的可执行文件：Go 服务、HTTP / WebSocket / MCP、SQLite 数据库和桌面界面全部打包在一起，不需要再安装 Go、Node 或数据库。
             </p>
             <a
               href="https://github.com/gusibi/grabby/releases"
-              class="inline-flex items-center gap-2 px-5 py-2.5 bg-accent text-white rounded-lg font-mono text-sm font-semibold hover:bg-accent-hover transition-all"
+              class="btn-primary px-5 py-2.5 text-sm"
               target="_blank" rel="noopener"
               data-i18n="setup.downloadBtn"
             >
@@ -130,38 +130,39 @@ const jsonLd = JSON.stringify({
           </div>
 
           <div class="grid gap-4 sm:grid-cols-3">
-            <div class="p-5 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-              <h3 class="font-mono font-semibold mb-2" data-i18n="setup.macTitle">macOS</h3>
-              <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="setup.macDesc">
+            <div class="p-5 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+              <h3 class="font-semibold mb-2" data-i18n="setup.macTitle">macOS</h3>
+              <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed" data-i18n="setup.macDesc">
                 下载 Grabby-&lt;版本&gt;-macOS-arm64.dmg（Apple 芯片）或 Grabby-&lt;版本&gt;-macOS-amd64.dmg（Intel），双击打开，把 Grabby 拖进 Applications。安装包未经过 Apple 公证：首次打开请在 Finder 中右键点击 Grabby →「打开」，或到「系统设置 → 隐私与安全性」点「仍要打开」。
               </p>
             </div>
-            <div class="p-5 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-              <h3 class="font-mono font-semibold mb-2" data-i18n="setup.winTitle">Windows</h3>
-              <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="setup.winDesc">
+            <div class="p-5 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+              <h3 class="font-semibold mb-2" data-i18n="setup.winTitle">Windows</h3>
+              <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed" data-i18n="setup.winDesc">
                 下载 Grabby-&lt;版本&gt;-Windows-amd64-setup.exe（ARM 设备选 arm64）。SmartScreen 提示时点「更多信息 → 仍要运行」。也可以下载免安装 zip，解压后运行 Grabby.exe。
               </p>
             </div>
-            <div class="p-5 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-              <h3 class="font-mono font-semibold mb-2" data-i18n="setup.linuxTitle">Linux</h3>
-              <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="setup.linuxDesc">
+            <div class="p-5 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+              <h3 class="font-semibold mb-2" data-i18n="setup.linuxTitle">Linux</h3>
+              <p class="text-sm text-mute dark:text-[#a1a1a6] leading-relaxed" data-i18n="setup.linuxDesc">
                 Debian / Ubuntu 使用 sudo apt install ./grabby_&lt;版本&gt;_amd64.deb；其他发行版解压 tar.gz 后运行 ./grabby，需要 GTK 4.14+ 与 WebKitGTK 6.0。
               </p>
             </div>
           </div>
 
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="setup.firstRun">首次启动</h3>
-            <ul class="list-disc list-inside space-y-2 text-mute dark:text-[#888]">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold text-lg mb-3" data-i18n="setup.firstRun">首次启动</h3>
+            <ul class="list-disc list-inside space-y-2 text-mute dark:text-[#a1a1a6]">
               <li data-i18n="setup.firstRun1">内置服务自动监听 127.0.0.1:5040；端口被占用时自动顺延到 5041、5042…，实际端口见「设置 → 服务状态」。</li>
               <li data-i18n="setup.firstRun2">数据默认只保存在本机 SQLite：macOS 为 ~/Library/Application Support/Grabby，Windows 为 %AppData%\Grabby，Linux 为 ~/.config/Grabby。</li>
               <li data-i18n="setup.firstRun3">关闭窗口后 App 驻留托盘，服务继续运行；不需要终端，也不需要额外启动后端。</li>
+              <li data-i18n="setup.firstRun4">首次启动会进入上手引导：安装并连接 Chrome 扩展、检测连接状态、确认 AI 隐私授权，并从模板创建第一个创作工作台。</li>
             </ul>
           </div>
 
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="setup.readingTitle">阅读体验</h3>
-            <ul class="list-disc list-inside space-y-2 text-mute dark:text-[#888]">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold text-lg mb-3" data-i18n="setup.readingTitle">阅读体验</h3>
+            <ul class="list-disc list-inside space-y-2 text-mute dark:text-[#a1a1a6]">
               <li data-i18n="setup.read1">卡片 / 列表两种展示方式，工具栏或快捷键 V 切换，选择会记住。</li>
               <li data-i18n="setup.read2">点击文章在右侧打开应用内阅读面板，显示清洗后的全文、AI 精读、阅读进度与时长，不再跳出浏览器。</li>
               <li data-i18n="setup.read3">阅读面板打开时，左侧列表自动进入 420px 紧凑模式，面板占满剩余宽度；窗口窄于 1120px 时切换为全宽覆盖。</li>
@@ -171,9 +172,9 @@ const jsonLd = JSON.stringify({
             </ul>
           </div>
 
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="setup.srcTitle">从源码构建（可选）</h3>
-            <p class="text-sm text-mute dark:text-[#888] mb-3" data-i18n="setup.srcDesc">需要 Go 1.27.3+；构建 Web 界面时需要 Node.js 22+。</p>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold text-lg mb-3" data-i18n="setup.srcTitle">从源码构建（可选）</h3>
+            <p class="text-sm text-mute dark:text-[#a1a1a6] mb-3" data-i18n="setup.srcDesc">需要 Go 1.27.3+；Node.js 22+ 仅在构建 Chrome 扩展时需要。</p>
             <pre><code set:html={hlShell(`git clone https://github.com/gusibi/grabby.git\ncd grabby\n\nmake app            # 构建 → 打包 dist/Grabby.app → 启动\nmake run-desktop    # 前台运行，终端看日志`)} /></pre>
           </div>
         </div>
@@ -181,15 +182,15 @@ const jsonLd = JSON.stringify({
 
       <!-- Step 2: Chrome Extension -->
       <section class="fade-in mb-20">
-        <h2 class="font-mono font-semibold text-2xl mb-4" data-i18n="setup.step2">2. 安装浏览器扩展</h2>
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4" data-i18n="setup.step2">2. 安装浏览器扩展</h2>
 
         <div class="space-y-6">
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="setup.method1">方式一：Chrome 网上应用店（推荐）</h3>
-            <p class="text-mute dark:text-[#888] mb-4" data-i18n="setup.method1Desc">一键安装，自动更新。</p>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold text-lg mb-3" data-i18n="setup.method1">方式一：Chrome 网上应用店（推荐）</h3>
+            <p class="text-mute dark:text-[#a1a1a6] mb-4" data-i18n="setup.method1Desc">一键安装，自动更新。</p>
             <a
               href="https://chromewebstore.google.com/detail/mcp-%E7%BD%91%E9%A1%B5%E5%86%85%E5%AE%B9%E9%87%87%E9%9B%86%E5%B7%A5%E5%85%B7/hfimnafeekedoeeflppddlkbhcbbnfab"
-              class="inline-flex items-center gap-2 px-5 py-2.5 bg-accent text-white rounded-lg font-mono text-sm font-semibold hover:bg-accent-hover transition-all"
+              class="btn-primary px-5 py-2.5 text-sm"
               target="_blank" rel="noopener"
               data-i18n="setup.installExt"
             >
@@ -197,10 +198,10 @@ const jsonLd = JSON.stringify({
             </a>
           </div>
 
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="setup.method2">方式二：开发模式加载</h3>
-            <p class="text-mute dark:text-[#888] mb-3" data-i18n="setup.method2Desc">如果你需要修改源码或进行开发调试：</p>
-            <ol class="list-decimal list-inside space-y-2 text-mute dark:text-[#888]">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold text-lg mb-3" data-i18n="setup.method2">方式二：开发模式加载</h3>
+            <p class="text-mute dark:text-[#a1a1a6] mb-3" data-i18n="setup.method2Desc">如果你需要修改源码或进行开发调试：</p>
+            <ol class="list-decimal list-inside space-y-2 text-mute dark:text-[#a1a1a6]">
               <li data-i18n="setup.dev1">打开 Chrome，访问 chrome://extensions</li>
               <li data-i18n="setup.dev2">开启右上角 "开发者模式"</li>
               <li data-i18n="setup.dev3">点击 "加载已解压的扩展程序"</li>
@@ -212,32 +213,32 @@ const jsonLd = JSON.stringify({
 
       <!-- Step 3: Configure Extension -->
       <section class="fade-in mb-20">
-        <h2 class="font-mono font-semibold text-2xl mb-4" data-i18n="setup.step3">3. 配置并连接扩展</h2>
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4" data-i18n="setup.step3">3. 配置并连接扩展</h2>
         <div class="space-y-6">
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <p class="text-mute dark:text-[#888] mb-4" data-i18n="setup.cfgIntro">右键点击 Chrome 工具栏中的 Grabby 图标 →「选项」，填写连接信息：</p>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <p class="text-mute dark:text-[#a1a1a6] mb-4" data-i18n="setup.cfgIntro">右键点击 Chrome 工具栏中的 Grabby 图标 →「选项」，填写连接信息：</p>
 
             <div class="overflow-x-auto">
-              <table class="w-full text-sm text-left text-mute dark:text-[#888] border-collapse">
+              <table class="w-full text-sm text-left text-mute dark:text-[#a1a1a6] border-collapse">
                 <thead>
                   <tr class="border-b border-bord dark:border-[#333]">
-                    <th class="py-2 pr-4 font-mono font-semibold text-[#1a1a1a] dark:text-[#e0e0e0]">字段</th>
-                    <th class="py-2 pr-4 font-mono font-semibold text-[#1a1a1a] dark:text-[#e0e0e0]">示例值</th>
-                    <th class="py-2 font-mono font-semibold text-[#1a1a1a] dark:text-[#e0e0e0]">说明</th>
+                    <th class="py-2 pr-4 font-semibold text-ink dark:text-[#f5f5f7]">字段</th>
+                    <th class="py-2 pr-4 font-semibold text-ink dark:text-[#f5f5f7]">示例值</th>
+                    <th class="py-2 font-semibold text-ink dark:text-[#f5f5f7]">说明</th>
                   </tr>
                 </thead>
                 <tbody>
-                  <tr class="border-b border-bord dark:border-[#222]">
+                  <tr class="border-b border-bord dark:border-[#3a3a3d]">
                     <td class="py-2 pr-4 font-mono" data-i18n="setup.cfgWs">WebSocket 服务器地址</td>
                     <td class="py-2 pr-4 font-mono text-xs">ws://localhost:5040/ws_browser</td>
                     <td class="py-2" data-i18n="setup.cfgWsDesc">与内置服务的监听端口一致</td>
                   </tr>
-                  <tr class="border-b border-bord dark:border-[#222]">
+                  <tr class="border-b border-bord dark:border-[#3a3a3d]">
                     <td class="py-2 pr-4 font-mono" data-i18n="setup.cfgKey">API 密钥</td>
                     <td class="py-2 pr-4 font-mono">browser-tools</td>
                     <td class="py-2" data-i18n="setup.cfgKeyDesc">与服务端 CONNECT_ID 一致，默认 browser-tools</td>
                   </tr>
-                  <tr class="border-b border-bord dark:border-[#222]">
+                  <tr class="border-b border-bord dark:border-[#3a3a3d]">
                     <td class="py-2 pr-4 font-mono" data-i18n="setup.cfgName">浏览器名称</td>
                     <td class="py-2 pr-4 font-mono">chrome-office</td>
                     <td class="py-2" data-i18n="setup.cfgNameDesc">多浏览器场景下的标识（可选），如 chrome-office</td>
@@ -251,130 +252,143 @@ const jsonLd = JSON.stringify({
               </table>
             </div>
 
-            <h3 class="font-mono font-semibold text-sm mb-3 mt-6 text-accent" data-i18n="setup.authTitle">认证原理</h3>
-            <p class="text-mute dark:text-[#888] mb-3" data-i18n="setup.authDesc">扩展把 API 密钥作为 conn_id 附加在 WebSocket URL 上，服务端校验它是否等于 CONNECT_ID，不一致则拒绝连接（403）。因此扩展里的 API 密钥必须与服务端的 CONNECT_ID 保持一致。</p>
+            <h3 class="font-semibold text-sm mb-3 mt-6 text-accent" data-i18n="setup.authTitle">认证原理</h3>
+            <p class="text-mute dark:text-[#a1a1a6] mb-3" data-i18n="setup.authDesc">扩展把 API 密钥作为 conn_id 附加在 WebSocket URL 上，服务端校验它是否等于 CONNECT_ID，不一致则拒绝连接（403）。因此扩展里的 API 密钥必须与服务端的 CONNECT_ID 保持一致。</p>
             <pre><code set:html={hlShell(`ws://localhost:5040/ws_browser?conn_id=browser-tools`)} /></pre>
 
-            <h3 class="font-mono font-semibold text-sm mb-3 mt-6 text-accent" data-i18n="setup.cfgOk">保存并连接</h3>
-            <ol class="list-decimal list-inside space-y-2 text-mute dark:text-[#888]">
+            <h3 class="font-semibold text-sm mb-3 mt-6 text-accent" data-i18n="setup.cfgOk">保存并连接</h3>
+            <ol class="list-decimal list-inside space-y-2 text-mute dark:text-[#a1a1a6]">
               <li data-i18n="setup.cfgOk1">填写后点击页面底部的「保存设置」</li>
               <li data-i18n="setup.cfgOk2">选项页显示「连接状态：已连接」</li>
               <li data-i18n="setup.cfgOk3">App 侧栏底部显示在线设备数，「今天」页显示「扩展已连接」</li>
             </ol>
-            <p class="text-sm text-mute dark:text-[#888] mt-4" data-i18n="setup.cfgPort">桌面 App 的端口可能顺延，扩展里的地址要跟着改；以「设置 → 服务状态」显示的 WebSocket 地址为准。</p>
+            <p class="text-sm text-mute dark:text-[#a1a1a6] mt-4" data-i18n="setup.cfgPort">桌面 App 的端口可能顺延，扩展里的地址要跟着改；以「设置 → 服务状态」显示的 WebSocket 地址为准。</p>
           </div>
         </div>
       </section>
 
       <!-- Step 4: AI -->
       <section class="fade-in mb-20">
-        <h2 class="font-mono font-semibold text-2xl mb-4" data-i18n="setup.step4">4. 配置 AI 模型</h2>
-        <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-          <p class="text-mute dark:text-[#888] mb-3" data-i18n="setup.aiDesc">打开 App →「设置 → AI 模型」：</p>
-          <ol class="list-decimal list-inside space-y-2 text-mute dark:text-[#888]">
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4" data-i18n="setup.step4">4. 配置 AI 模型</h2>
+        <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+          <p class="text-mute dark:text-[#a1a1a6] mb-3" data-i18n="setup.aiDesc">打开 App →「设置 → AI 模型」：</p>
+          <ol class="list-decimal list-inside space-y-2 text-mute dark:text-[#a1a1a6]">
             <li data-i18n="setup.ai1">选择服务商预设（OpenAI / Anthropic / DeepSeek / Gemini / OpenRouter / Ollama / 自定义等），填写 API Key 与 Base URL。</li>
             <li data-i18n="setup.ai2">在「模型」里搜索并勾选模型（在线目录来自 models.dev，也可以「从服务商获取」当前接口的模型列表）；勾选的第一个就是首选模型。</li>
             <li data-i18n="setup.ai3">点击「测试模型连通性」确认可用后保存，新任务立即生效；「提示词与日报」Tab 里可以改提示词、开关早报和晚报。</li>
             <li data-i18n="setup.ai4">「阅读与转写」Tab 可以给翻译、AI 解读单独指定模型，并配置无字幕视频的语音转写（本地 Whisper 或云端接口）。</li>
           </ol>
-          <p class="text-sm text-mute dark:text-[#666] mt-4" data-i18n="setup.aiNote">没有配置 AI 也能采集和阅读，只是不会有评分、分类与日报。</p>
+          <p class="text-sm text-mute dark:text-[#8e8e93] mt-4" data-i18n="setup.aiNote">没有配置 AI 也能采集和阅读，只是不会有评分、分类与日报。</p>
         </div>
       </section>
 
       <!-- Step 5: Server only (optional) -->
       <section class="fade-in mb-20">
-        <h2 class="font-mono font-semibold text-2xl mb-4" data-i18n="setup.step5">5. 只运行服务端（可选）</h2>
-        <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-          <p class="text-mute dark:text-[#888] mb-4" data-i18n="setup.srvDesc">不启动桌面 App 时，也可以直接运行 Go 服务，把它当作纯 API / MCP 服务或采集中转站；http://localhost:5040 只显示服务状态页，阅读与管理界面在桌面 App 中。两者共用同一套接口与 SQLite 数据。</p>
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4" data-i18n="setup.step5">5. 只运行服务端（可选）</h2>
+        <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+          <p class="text-mute dark:text-[#a1a1a6] mb-4" data-i18n="setup.srvDesc">不启动桌面 App 时，也可以直接运行 Go 服务，把它当作纯 API / MCP 服务或采集中转站；http://localhost:5040 只显示服务状态页，阅读与管理界面在桌面 App 中。两者共用同一套接口与 SQLite 数据。</p>
 
           <pre><code set:html={hlShell(`cd go-server\ncp .env.example .env\n# 编辑 .env 按需修改配置\n\ngo run .\n# 或编译后运行\ngo build -o go-server . && ./go-server`)} /></pre>
-          <p class="text-sm text-mute dark:text-[#888] mt-3 mb-2">Web 管理界面：<code>http://localhost:5040</code></p>
+          <p class="text-sm text-mute dark:text-[#a1a1a6] mt-3 mb-2" data-i18n="setup.statusPage">状态页：http://localhost:5040（只显示服务状态与接口信息，完整界面在桌面 App）</p>
+          <p class="text-sm text-mute dark:text-[#a1a1a6] mt-3 mb-2" data-i18n="setup.flagsNote">headless 服务可以用 --api / --mcp 分别开关 HTTP API 与 MCP（默认都开启）；--mcp-stdio 作为 stdio 桥接运行并转发到本机正在运行的服务，--mcp-url 可指定目标地址。</p>
+          <pre><code set:html={hlShell(`./go-server --api=true --mcp=false    # 只开 HTTP API\n./go-server --api=false --mcp=true    # 只开 MCP\n./go-server --mcp-stdio               # 作为 stdio 桥接`)} /></pre>
 
-          <h3 class="font-mono font-semibold text-sm mb-3 mt-6 text-accent" data-i18n="setup.srvEnv">环境变量</h3>
+          <h3 class="font-semibold text-sm mb-3 mt-6 text-accent" data-i18n="setup.srvEnv">环境变量</h3>
           <div class="overflow-x-auto">
-            <table class="w-full text-sm text-left text-mute dark:text-[#888] border-collapse">
+            <table class="w-full text-sm text-left text-mute dark:text-[#a1a1a6] border-collapse">
               <thead>
                 <tr class="border-b border-bord dark:border-[#333]">
-                  <th class="py-2 pr-4 font-mono font-semibold text-[#1a1a1a] dark:text-[#e0e0e0]">配置项</th>
-                  <th class="py-2 pr-4 font-mono font-semibold text-[#1a1a1a] dark:text-[#e0e0e0]">默认值</th>
-                  <th class="py-2 font-mono font-semibold text-[#1a1a1a] dark:text-[#e0e0e0]">说明</th>
+                  <th class="py-2 pr-4 font-semibold text-ink dark:text-[#f5f5f7]">配置项</th>
+                  <th class="py-2 pr-4 font-semibold text-ink dark:text-[#f5f5f7]">默认值</th>
+                  <th class="py-2 font-semibold text-ink dark:text-[#f5f5f7]">说明</th>
                 </tr>
               </thead>
               <tbody>
-                <tr class="border-b border-bord dark:border-[#222]">
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
                   <td class="py-2 pr-4 font-mono">HOST</td>
                   <td class="py-2 pr-4 font-mono">0.0.0.0</td>
                   <td class="py-2">服务器监听地址（桌面内嵌服务固定 127.0.0.1）</td>
                 </tr>
-                <tr class="border-b border-bord dark:border-[#222]">
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
                   <td class="py-2 pr-4 font-mono">PORT</td>
                   <td class="py-2 pr-4 font-mono">5040</td>
                   <td class="py-2">服务器监听端口</td>
                 </tr>
-                <tr class="border-b border-bord dark:border-[#222]">
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
                   <td class="py-2 pr-4 font-mono">CONNECT_ID</td>
                   <td class="py-2 pr-4 font-mono">browser-tools</td>
                   <td class="py-2">扩展连接 ID，<strong>两端必须一致</strong></td>
                 </tr>
-                <tr class="border-b border-bord dark:border-[#222]">
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
                   <td class="py-2 pr-4 font-mono">DEFAULT_BROWSER</td>
                   <td class="py-2 pr-4 font-mono">（空）</td>
                   <td class="py-2">多浏览器默认路由，留空使用第一个连接的浏览器</td>
                 </tr>
-                <tr class="border-b border-bord dark:border-[#222]">
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
                   <td class="py-2 pr-4 font-mono">DEBUG</td>
                   <td class="py-2 pr-4 font-mono">false</td>
                   <td class="py-2">调试模式，输出更多日志</td>
                 </tr>
-                <tr class="border-b border-bord dark:border-[#222]">
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
                   <td class="py-2 pr-4 font-mono">WEBSOCKET_TIMEOUT</td>
                   <td class="py-2 pr-4 font-mono">5.0</td>
                   <td class="py-2">WebSocket 请求超时（秒）</td>
                 </tr>
-                <tr class="border-b border-bord dark:border-[#222]">
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
                   <td class="py-2 pr-4 font-mono">API_EXTRACT_TIMEOUT</td>
                   <td class="py-2 pr-4 font-mono">60.0</td>
                   <td class="py-2">HTTP API extract 端点超时（秒）</td>
                 </tr>
-                <tr class="border-b border-bord dark:border-[#222]">
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
                   <td class="py-2 pr-4 font-mono">GRABBY_ADMIN_KEY</td>
                   <td class="py-2 pr-4 font-mono">（空）</td>
-                  <td class="py-2">Web 管理后台登录密钥，留空表示不需登录</td>
+                  <td class="py-2">管理会话登录密钥（headless），也可作为 API token 使用</td>
                 </tr>
-                <tr class="border-b border-bord dark:border-[#222]">
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
                   <td class="py-2 pr-4 font-mono">GRABBY_API_TOKEN</td>
                   <td class="py-2 pr-4 font-mono">（空）</td>
-                  <td class="py-2">API / MCP 访问 token，留空表示不鉴权</td>
+                  <td class="py-2">API / MCP 访问 token（X-API-Key / X-Grabby-Token / Bearer），留空表示不鉴权</td>
+                </tr>
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
+                  <td class="py-2 pr-4 font-mono">GRABBY_SERVE_API</td>
+                  <td class="py-2 pr-4 font-mono">true</td>
+                  <td class="py-2">是否提供 HTTP API 服务（等同 --api）</td>
+                </tr>
+                <tr class="border-b border-bord dark:border-[#3a3a3d]">
+                  <td class="py-2 pr-4 font-mono">GRABBY_SERVE_MCP</td>
+                  <td class="py-2 pr-4 font-mono">true</td>
+                  <td class="py-2">是否提供 MCP 服务（等同 --mcp）</td>
                 </tr>
                 <tr>
                   <td class="py-2 pr-4 font-mono">AI_ENABLED / AI_PROVIDER / AI_MODEL / AI_API_KEY / AI_BASE_URL / AI_QUALITY_THRESHOLD</td>
                   <td class="py-2 pr-4 font-mono">false / gemini / …</td>
-                  <td class="py-2">AI 引擎配置，也可在 App 或 Web 设置页填写</td>
+                  <td class="py-2">AI 引擎配置，也可在桌面 App 的「设置 → AI 模型」填写</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <p class="text-xs text-mute dark:text-[#666] mt-3" data-i18n="setup.srvEnvNote">配置优先级：系统环境变量 &gt; .env 文件 &gt; 代码默认值。桌面 App 内置服务不读取 .env 里的桌面专用变量。</p>
+          <p class="text-xs text-mute dark:text-[#8e8e93] mt-3" data-i18n="setup.srvEnvNote">配置优先级：系统环境变量 &gt; .env 文件 &gt; 代码默认值。桌面 App 内置服务不读取 .env 里的桌面专用变量。</p>
+          <p class="text-xs text-mute dark:text-[#8e8e93] mt-2" data-i18n="setup.srvAuthNote">桌面 App 的 Token、局域网访问与 API / MCP 开关在「设置 → 安全」里配置并保存在 desktop-settings.json，不读取 .env 中的 GRABBY_ADMIN_KEY / GRABBY_API_TOKEN；本机回环调用始终免密。</p>
 
-          <p class="text-sm text-mute dark:text-[#888] mt-5 mb-2">服务启动后，控制台会输出可用端点：</p>
-          <pre><code set:html={hlShell(`HTTP API:\n  POST http://localhost:5040/api/extract    - 提取网页 Markdown\n  GET  http://localhost:5040/api/health     - 健康检查\n  GET  http://localhost:5040/api/browsers   - 已连接浏览器列表\n\nWebSocket:\n  ws://localhost:5040/ws_browser  - 浏览器扩展连接\n\nMCP Server:\n  http://localhost:5040/mcp/sse`)} /></pre>
+          <p class="text-sm text-mute dark:text-[#a1a1a6] mt-5 mb-2">服务启动后，控制台会输出可用端点：</p>
+          <pre><code set:html={hlShell(`HTTP API:\n  POST http://localhost:5040/api/extract       - 提取网页 Markdown\n  GET  http://localhost:5040/open/api/health   - 健康检查（只读接口前缀 /open/api）\n  GET  http://localhost:5040/api/browsers      - 已连接浏览器列表\n\nWebSocket:\n  ws://localhost:5040/ws_browser  - 浏览器扩展连接\n  ws://localhost:5040/ws_command  - 命令客户端连接\n\nMCP Server:\n  http://localhost:5040/mcp       - Streamable HTTP\n  http://localhost:5040/mcp/sse   - SSE（兼容旧客户端）`)} /></pre>
 
-          <p class="text-sm text-mute dark:text-[#888] mt-5 mb-2">Go 后端支持交叉编译：</p>
+          <p class="text-sm text-mute dark:text-[#a1a1a6] mt-5 mb-2">Go 后端支持交叉编译：</p>
           <pre><code set:html={hlShell(`# macOS ARM64\nGOOS=darwin GOARCH=arm64 go build -o go-server-darwin .\n\n# Linux AMD64\nGOOS=linux GOARCH=amd64 go build -o go-server-linux .\n\n# Windows\nGOOS=windows GOARCH=amd64 go build -o go-server.exe .`)} /></pre>
         </div>
       </section>
 
       <!-- Step 6: Verify -->
       <section class="fade-in mb-20">
-        <h2 class="font-mono font-semibold text-2xl mb-4" data-i18n="setup.step6">6. 验证安装</h2>
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4" data-i18n="setup.step6">6. 验证安装</h2>
         <div class="space-y-4">
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold text-sm mb-3 text-accent" data-i18n="setup.health">健康检查</h3>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold text-sm mb-3 text-accent" data-i18n="setup.health">健康检查</h3>
             <pre><code set:html={healthResp} /></pre>
           </div>
 
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold text-sm mb-3 text-accent" data-i18n="setup.testExtract">测试提取</h3>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold text-sm mb-3 text-accent" data-i18n="setup.testExtract">测试提取</h3>
             <pre><code set:html={extractResp} /></pre>
           </div>
         </div>
@@ -382,44 +396,44 @@ const jsonLd = JSON.stringify({
 
       <!-- MCP Config -->
       <section class="fade-in mb-20">
-        <h2 class="font-mono font-semibold text-2xl mb-4" data-i18n="setup.step7">7. 配置 Claude Desktop</h2>
-        <p class="text-mute dark:text-[#888] mb-4" data-i18n="setup.claudeDesc">在 Claude Desktop 的配置文件中添加 Grabby MCP Server：</p>
-        <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4" data-i18n="setup.step7">7. 配置 MCP 客户端</h2>
+        <p class="text-mute dark:text-[#a1a1a6] mb-4" data-i18n="setup.claudeDesc">MCP 服务挂载在 http://localhost:5040/mcp（Streamable HTTP）：支持该协议的客户端直接填写此地址，旧客户端可用 /mcp/sse。仅支持 stdio 的客户端（如 Claude Desktop）使用 App 的 --mcp-stdio 桥接，无需额外安装 CLI：</p>
+        <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
           <pre><code set:html={claudeConfig} /></pre>
         </div>
-        <p class="text-sm text-mute dark:text-[#888] mt-3" data-i18n="setup.claudeNote">
-          配置文件位置：<code>~/Library/Application Support/Claude/claude_desktop_config.json</code> (macOS)
+        <p class="text-sm text-mute dark:text-[#a1a1a6] mt-3" data-i18n="setup.claudeNote">
+          macOS 路径为 /Applications/Grabby.app/Contents/MacOS/Grabby，Windows 为 Grabby.exe 的完整路径；桥接会自动探测本机 5040–5071 端口，也可用 --mcp-url 或 GRABBY_MCP_URL 指定地址。使用前保持 App 运行即可。
         </p>
       </section>
 
       <!-- Troubleshooting -->
       <section class="fade-in">
-        <h2 class="font-mono font-semibold text-2xl mb-4" data-i18n="setup.troubleshoot">常见问题</h2>
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4" data-i18n="setup.troubleshoot">常见问题</h2>
         <div class="space-y-4">
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold mb-2" data-i18n="setup.ts1Title">扩展无法连接服务器</h3>
-            <ol class="list-decimal list-inside space-y-1 text-mute dark:text-[#888] text-sm">
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold mb-2" data-i18n="setup.ts1Title">扩展无法连接服务器</h3>
+            <ol class="list-decimal list-inside space-y-1 text-mute dark:text-[#a1a1a6] text-sm">
               <li data-i18n="setup.ts1">确认 App 或后端服务已启动</li>
               <li data-i18n="setup.ts2">检查 WebSocket 地址与端口：桌面 App 端口被占用时会顺延，以「设置 → 服务状态」为准</li>
               <li data-i18n="setup.ts3">确认 API 密钥与服务端 CONNECT_ID 一致（默认 browser-tools）</li>
               <li data-i18n="setup.ts4">检查防火墙是否放行端口</li>
             </ol>
           </div>
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold mb-2" data-i18n="setup.tsMacTitle">macOS 提示无法验证开发者</h3>
-            <p class="text-mute dark:text-[#888] text-sm" data-i18n="setup.tsMacDesc">在 Finder 中右键点击 Grabby →「打开」；或到「系统设置 → 隐私与安全性」点「仍要打开」；也可以执行 xattr -dr com.apple.quarantine /Applications/Grabby.app。</p>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold mb-2" data-i18n="setup.tsMacTitle">macOS 提示无法验证开发者</h3>
+            <p class="text-mute dark:text-[#a1a1a6] text-sm" data-i18n="setup.tsMacDesc">在 Finder 中右键点击 Grabby →「打开」；或到「系统设置 → 隐私与安全性」点「仍要打开」；也可以执行 xattr -dr com.apple.quarantine /Applications/Grabby.app。</p>
           </div>
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold mb-2" data-i18n="setup.tsWinTitle">Windows 提示已保护你的电脑</h3>
-            <p class="text-mute dark:text-[#888] text-sm" data-i18n="setup.tsWinDesc">点「更多信息 → 仍要运行」。如果窗口空白，安装 Microsoft Edge WebView2 Runtime。</p>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold mb-2" data-i18n="setup.tsWinTitle">Windows 提示已保护你的电脑</h3>
+            <p class="text-mute dark:text-[#a1a1a6] text-sm" data-i18n="setup.tsWinDesc">点「更多信息 → 仍要运行」。如果窗口空白，安装 Microsoft Edge WebView2 Runtime。</p>
           </div>
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold mb-2" data-i18n="setup.ts3Title">Go 编译失败</h3>
-            <p class="text-mute dark:text-[#888] text-sm" data-i18n="setup.ts3Desc">确保 Go 版本 &gt;= 1.27.3。模块下载失败时设置代理：go env -w GOPROXY=https://goproxy.cn,direct</p>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold mb-2" data-i18n="setup.ts3Title">Go 编译失败</h3>
+            <p class="text-mute dark:text-[#a1a1a6] text-sm" data-i18n="setup.ts3Desc">确保 Go 版本 &gt;= 1.27.3。模块下载失败时设置代理：go env -w GOPROXY=https://goproxy.cn,direct</p>
           </div>
-          <div class="p-6 rounded-2xl bg-white dark:bg-[#161616] border border-bord dark:border-[#222]">
-            <h3 class="font-mono font-semibold mb-2" data-i18n="setup.ts4Title">端口被占用</h3>
-            <p class="text-mute dark:text-[#888] text-sm" data-i18n="setup.ts4Desc">桌面 App 会自动顺延到 5041、5042…；手动运行的 Go 服务请修改 .env 中的 PORT，并同步修改扩展里的 WebSocket 地址。</p>
+          <div class="p-6 rounded-[12px] bg-white dark:bg-[#2c2c2e] border border-bord dark:border-[#3a3a3d]">
+            <h3 class="font-semibold mb-2" data-i18n="setup.ts4Title">端口被占用</h3>
+            <p class="text-mute dark:text-[#a1a1a6] text-sm" data-i18n="setup.ts4Desc">桌面 App 会自动顺延到 5041、5042…；手动运行的 Go 服务请修改 .env 中的 PORT，并同步修改扩展里的 WebSocket 地址。</p>
           </div>
         </div>
       </section>

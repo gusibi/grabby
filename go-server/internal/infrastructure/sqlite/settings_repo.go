@@ -89,7 +89,7 @@ const DefaultDailyPrompt = `你是 Grabby AI 日报主编。你的职责不是�
 
 func (d *Database) GetSetting(key string, defaultVal string) (string, error) {
 	var val string
-	err := d.db.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&val)
+	err := d.rdb.QueryRow("SELECT value FROM settings WHERE key = ?", key).Scan(&val)
 	if err == sql.ErrNoRows {
 		return defaultVal, nil
 	}

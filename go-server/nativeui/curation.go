@@ -23,7 +23,7 @@ func (a *App) sidebarChannels() {
 		for _, cf := range a.customFeeds {
 			feed := cf
 			active := a.view == "library" && a.activeCustomFeedID == feed.ID
-			row := ui.Row().Style(style.Align(style.Center), style.Gap(4), style.Radius(8), style.Padding(5, 8))
+			row := ui.Row().Style(style.Align(style.Center), style.Gap(4), style.Radius(8), style.Padding(5, 8), ui.Animate(microTransition()))
 			if active {
 				row.Style(style.Background(style.Palette.Accent.Alpha(0.14)))
 			} else {
@@ -94,9 +94,6 @@ func (a *App) openSaveFeedDialog(fromView string) {
 }
 
 func (a *App) saveFeedDialog() {
-	if !a.saveFeedDialogOpen {
-		return
-	}
 	a.modal(&a.saveFeedDialogOpen, func() {
 		ui.Column().Style(style.MinWidth(400), style.MaxWidth(440), style.Padding(6), style.Gap(14)).Children(func() {
 			ui.Text(tr("Save as channel")).Style(style.FontSize(18), style.FontWeight(700))
@@ -392,8 +389,13 @@ func itemActionButton(icon *ui.SVG, label string, color style.Color) ui.Element 
 	return ui.ButtonBase().Label(label).Tooltip(label).
 		Style(style.Width(24), style.Height(24), style.Padding(0), style.NoShrink(true),
 			style.Align(style.Center), style.Justify(style.Center), style.Radius(6),
-			style.TextColor(color), style.Hover(style.Background(style.Palette.SurfaceHover))).
-		Children(func() { ui.Icon(icon).Style(style.Width(14), style.Height(14)) })
+			style.TextColor(color), ui.Animate(microTransition()),
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+			style.Pressed(style.Background(style.Palette.SurfacePressed), style.Scale(0.94))).
+		Children(func() {
+			ui.Icon(icon).Style(style.Width(14), style.Height(14)).
+				ContentTransition(ui.ContentTransition{Animation: ui.Animation{Duration: motionMicro, Ease: easeMicro}})
+		})
 }
 
 // --- Cross-Source Story Clustering ---

@@ -1,51 +1,26 @@
 ---
 import BaseLayout from '../layouts/BaseLayout.astro';
 
-function hlJson(json: string) {
-  return json.replace(
-    /("(?:[^"\\]|\\.)*")\s*:/g,
-    '<span class="text-[#7ee787]">$1</span>:'
-  ).replace(
-    /:\s*("(?:[^"\\]|\\.)*")/g,
-    ': <span class="text-[#a5d6ff]">$1</span>'
-  ).replace(
-    /:\s*(true|false)/g,
-    ': <span class="text-[#ff7b72]">$1</span>'
-  ).replace(
-    /:\s*(\d+)/g,
-    ': <span class="text-[#79c0ff]">$1</span>'
-  );
-}
-
-const heroReq = hlJson(`{
-  "url": "https://example.com",
-  "browser": "chrome"
-}`);
-
-const heroResp = hlJson(`{
-  "success": true,
-  "title": "Example Domain",
-  "markdown": "# Example Domain\\nThis domain is for use..."
-}`);
-
 const jsonLdApp = JSON.stringify({
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "name": "Grabby",
-  "description": "Grabby is a local-first content desk: capture any page to clean Markdown with a real Chrome browser, collect RSS feeds and platforms, then let AI score, summarize and turn everything into a daily briefing. Includes MCP support and local SQLite storage.",
+  "description": "Grabby is a local-first creator workspace and content desk: discover rising topics across Xiaohongshu, X, Reddit, YouTube and RSS with zero-token local ranking, draft with cited AI, review post performance, capture any page to clean Markdown with a real Chrome browser, and turn daily briefings into spoken podcasts. Includes HTTP API, MCP and local SQLite storage.",
   "applicationCategory": "DeveloperApplication",
   "operatingSystem": "macOS, Windows, Linux",
   "url": "https://grabby.eztoolab.com",
   "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
   "featureList": [
-    "Real-browser web capture to clean Markdown",
-    "RSS, platform feeds and JS data-source plugins",
-    "Personal interest profile, curation rules, Read Later and custom channels",
-    "AI scoring, categorization, summaries, translation and in-app reader chat",
-    "Speech-to-text (ASR) for videos and podcasts without captions",
-    "AI morning / evening daily briefing and auto-generated MP3 daily podcast",
-    "Cloudflare R2 publishing with Astro web site and Podcast RSS 2.0 feed",
-    "Persistent execution logs, HTTP API, MCP tools and local SQLite storage"
+    "Creator Workspace: local zero-token topic clustering, growth and cross-platform signals",
+    "Configurable per-workspace scoring weights with trend and quality presets",
+    "Frozen daily boards with 30-day history, multi-day unwritten topic to-dos and follow-up evidence",
+    "AI angles, drafts, outlines and scripts with sentence-level citations and verification flags",
+    "Platform-fit rewriting, reusable writing templates and in-app card studio with PNG export",
+    "Real-browser web capture to clean Markdown, full-page screenshots and ASR transcription",
+    "RSS, X, Reddit, Xiaohongshu, YouTube and JS data-source plugins",
+    "Personal interest profile, curation rules, AI reader, translation and in-app chat",
+    "AI morning / evening briefings, MP3 daily podcast (MiMo / Edge TTS) and Cloudflare R2 publishing",
+    "HTTP API and MCP (Streamable HTTP + stdio bridge) with independent switches and local SQLite"
   ],
   "author": { "@type": "Person", "name": "gusibi", "url": "https://github.com/gusibi" }
 });
@@ -55,349 +30,574 @@ const jsonLdSite = JSON.stringify({
   "@type": "WebSite",
   "name": "Grabby",
   "url": "https://grabby.eztoolab.com",
-  "description": "Grabby — web capture, RSS and AI reading in one local-first desktop app"
+  "description": "Grabby — creator workspace, web capture, RSS and AI reading in one local-first desktop app"
 });
+
+const features = [
+  {
+    title: 'home.f1Title',
+    titleText: '创作工作台 · 选题发现与复盘',
+    desc: 'home.f1Desc',
+    descText:
+      '小红书、X、Reddit、YouTube 与 RSS 素材在本地聚类成话题，按来源覆盖、传播速度、平台热度、1h/6h 增速、时效与对标账号综合排序，权重可按工作台调节。每天自动冻结推荐榜并保留 30 天历史，连续上榜未写的选题自动进入待办，发布后持续追踪表现。',
+  },
+  {
+    title: 'home.f3Title',
+    titleText: 'AI 写作工坊与卡片画布',
+    desc: 'home.f3Desc',
+    descText:
+      '基于一手素材与你的观点生成切入角度、初稿、大纲和视频脚本；逐句标注来源并提示待核实内容，支持 X / 小红书 / 公众号格式改写与平台限额压缩，可拆解复用写作模板并导出高清 PNG 图文卡片。',
+  },
+  {
+    title: 'home.f2Title',
+    titleText: '真实浏览器 + 多平台订阅',
+    desc: 'home.f2Desc',
+    descText:
+      '在真实 Chrome 中保留登录态抓取任意网页，清洗为 Markdown 与整页截图；RSS、X、Reddit、小红书、YouTube 与 JS 数据源插件统一入库，无字幕视频自动转写，小红书配图自动本地镜像。',
+  },
+  {
+    title: 'home.f4Title',
+    titleText: '兴趣画像、策展与 AI 精读',
+    desc: 'home.f4Desc',
+    descText:
+      '用个人兴趣画像指导相关性评分，配合关键词与域名规则实现提权、降权或静音；应用内阅读支持全文翻译、AI 解读与追问，日报、播客、转写和发布全程留痕，可导出诊断包。',
+  },
+  {
+    title: 'home.f5Title',
+    titleText: 'AI 日报与每日播客',
+    desc: 'home.f5Desc',
+    descText:
+      '支持在线模型目录、多服务商轮询与故障转移；定时生成早晚报并自动转为 MP3 播客（优先小米 MiMo-V2.5-TTS 9 种中英文音色，未填 Key 自动回退免费 Edge TTS），发布到 Cloudflare R2 与 Podcast RSS。',
+  },
+  {
+    title: 'home.f6Title',
+    titleText: '本地优先 + API / MCP',
+    desc: 'home.f6Desc',
+    descText:
+      'Go 单二进制内置 HTTP / WebSocket / MCP 与 SQLite；HTTP API 与 MCP 可独立开关，支持 Streamable HTTP 与 stdio 桥接，桌面端本机调用免密，中英双语、AI 隐私授权与配置备份导出。',
+  },
+];
+
+const workspaceTabs = [
+  {
+    id: 1,
+    title: 'home.wsTab1',
+    titleText: '发现选题',
+    desc: 'home.wsTab1Desc',
+    descText: '本地聚类与评分权重，今天 / 昨天榜单，连续上榜未写的选题进入待办。',
+    img: '/workspace-discover.png',
+    imgEn: '/en/workspace-discover.png',
+    width: 1550,
+    height: 1050,
+    alt: 'Grabby Creator Workspace — 发现选题：今日推荐、得分拆解与来源证据',
+  },
+  {
+    id: 2,
+    title: 'home.wsTab2',
+    titleText: '创作工坊',
+    desc: 'home.wsTab2Desc',
+    descText: '切入角度与初稿逐句标注来源，平台适配改写、模板与卡片画布。',
+    img: '/workspace-writing.png',
+    imgEn: '/en/workspace-writing.png',
+    width: 1350,
+    height: 960,
+    alt: 'Grabby Creator Workspace — 创作工坊：初稿编辑、卡片画布与平台改写',
+  },
+  {
+    id: 3,
+    title: 'home.wsTab3',
+    titleText: '发布复盘',
+    desc: 'home.wsTab3Desc',
+    descText: '四列 KPI、趋势图与后续证据，把反馈留到下一条选题。',
+    img: '/workspace-review.png',
+    imgEn: '/en/workspace-review.png',
+    width: 1450,
+    height: 1100,
+    alt: 'Grabby Creator Workspace — 发布复盘：阅读、点赞、收藏、评论趋势',
+  },
+];
+
+const compareRows = [
+  ['home.cmp1Dim', '数据源边界', 'home.cmp1Old', '仅限标准 RSS / Atom', 'home.cmp1New', '借用已登录 Chrome 直接抓 X、YouTube、Reddit、小红书、GSC 与任意登录态网页，另支持 RSS、博客列表、播客与 GitHub'],
+  ['home.cmp2Dim', '内容完整度', 'home.cmp2Old', '经常只有截断摘要', 'home.cmp2New', 'RSS 自动补抓全文、YouTube 字幕 + 本地 Whisper 转写、播客简介/音频/文字稿、PDF 抽文字、博客免选择器发现'],
+  ['home.cmp3Dim', '自定义扩展', 'home.cmp3Old', '脆弱的 CSS 规则或无法扩展', 'home.cmp3New', '单文件 JS 插件（goja 沙箱），开放 Browser / HTTP / AI / ASR / TTS SDK 与试运行'],
+  ['home.cmp4Dim', '信息排序', 'home.cmp4Old', '时间倒序噪音或烧 Token 瞎总结', 'home.cmp4New', '本地 0 Token 选题雷达：基于时间序列算 1h/6h 增速、跨平台共振与对标加权'],
+  ['home.cmp5Dim', '输出闭环', 'home.cmp5Old', '只进不出的阅读收件箱', 'home.cmp5New', 'AI 日报 → 自动 MP3 播客 + Podcast RSS 2.0，以及起草、卡片画布与发布复盘'],
+  ['home.cmp6Dim', 'AI Agent 生态', 'home.cmp6Old', '封闭客户端', 'home.cmp6New', '同进程内置 MCP Server + HTTP API + CLI，Claude Code / Cursor 直接调用'],
+];
+
+const extPoints = [
+  ['home.extP1Title', '保留真实登录态', 'home.extP1Desc', '直接抓取 X、小红书、Reddit、YouTube、GSC 及任意登录墙 / SPA 网页，自动清洗为干净 Markdown。'],
+  ['home.extP2Title', '浏览时一键采集', 'home.extP2Desc', '看到好文章点一下工具栏图标即可直接归档进本地内容库，自动触发 AI 分析与标签归类。'],
+  ['home.extP3Title', '不止提取：拦截与页内请求', 'home.extP3Desc', '支持整页截图、页内带 Cookie 请求（fetch_in_page）与 XHR 网络拦截，为插件和 MCP Agent 提供完整浏览器能力。'],
+  ['home.extP4Title', '多浏览器并发路由', 'home.extP4Desc', '一个本地服务可同时连接多台 Chrome（如办公机 / 家用机），按名称指定路由并发采集，断线自动重连。'],
+];
+
+const mcpSnippet = `{
+  "mcpServers": {
+    "grabby": {
+      "url": "http://localhost:5040/mcp"
+    }
+  }
+}`;
+
+const pluginSnippet = `export const manifest = {
+  type: "hn_top", name: "Hacker News",
+  permissions: ["domain:news.ycombinator.com", "browser:extract"]
+};
+export function fetch(ctx) {
+  const page = grabby.browser.extract(ctx.source.url);
+  return { items: [{ title: page.title, url: page.url, content: page.markdown }] };
+}`;
 ---
 
 <BaseLayout page="home">
   <main>
     <!-- Hero -->
-    <section class="pt-40 pb-16 relative overflow-hidden">
-      <div class="absolute inset-0 pointer-events-none">
-        <div
-          class="absolute -top-1/2 -left-[20%] w-[140%] h-[200%] bg-[radial-gradient(ellipse_at_30%_20%,rgba(99,102,241,0.12)_0%,transparent_50%),radial-gradient(ellipse_at_70%_80%,rgba(129,140,248,0.06)_0%,transparent_50%)]"
-        ></div>
-      </div>
-      <div class="max-w-7xl mx-auto px-8 relative z-10">
-        <div class="grid lg:grid-cols-2 gap-16 items-center">
-          <div>
-            <div
-              class="inline-flex items-center gap-2 px-4 py-1.5 bg-white dark:bg-[#161616] border border-bord dark:border-[#2a2a2a] rounded-full font-mono text-xs text-accent mb-6"
-            >
-              <span class="w-1.5 h-1.5 bg-accent rounded-full animate-pulse"></span>
-              <span data-i18n="home.badge">本地优先 · Chrome 扩展 + 桌面 App + AI 阅读</span>
-            </div>
-            <h1
-              class="font-mono font-semibold text-5xl sm:text-6xl leading-none tracking-tight mb-6"
-            >
-              <span class="text-accent" data-i18n="home.heroLine1">抓网页</span><br />
-              <span data-i18n="home.heroLine2">收 RSS 和平台</span><br />
-              <span class="text-mute dark:text-[#888]" data-i18n="home.heroLine3">AI 帮你读完。</span>
-            </h1>
-            <p
-              class="text-lg text-mute dark:text-[#888] max-w-xl mb-10 leading-relaxed"
-              data-i18n="home.heroDesc"
-            >
-              Grabby 用真实 Chrome 浏览器抓取任意网页并保留登录态，支持 RSS、X / Reddit / 小红书与 JS 数据源插件采集；结合个人兴趣画像、策展规则与 AI 精读，每天自动生成结构化日报和语音播客，数据默认只留在本机。
-            </p>
-            <div class="flex gap-4 flex-wrap">
+    <section class="relative overflow-hidden pt-28 sm:pt-32 pb-4">
+      <div class="relative max-w-6xl mx-auto px-5 sm:px-8">
+        <div class="max-w-5xl mx-auto text-center">
+          <h1
+            class="font-semibold tracking-[-0.045em] leading-[1.02] text-ink dark:text-[#f5f5f7] text-[clamp(2.6rem,6vw,5.5rem)]"
+          >
+            <span
+              class="block mb-4 text-accent text-[0.36em] leading-none tracking-[-0.01em] font-semibold"
+              data-i18n="home.heroLine1"
+            >每天 10 分钟</span>
+            <span class="block" data-i18n="home.heroLine2">发现下一个</span>
+            <span class="block text-mute dark:text-[#a1a1a6]" data-i18n="home.heroLine3">可能爆火的选题。</span>
+          </h1>
+          <p
+            class="mt-6 max-w-[52ch] mx-auto text-[16px] sm:text-[17px] leading-[1.75] text-mute dark:text-[#a1a1a6]"
+            data-i18n="home.heroDesc"
+          >
+            把小红书、X、Reddit、YouTube 与 RSS 汇入一个本地工作台。确定性算法排出今天值得做的选题，AI 按需成稿，发布后持续复盘。数据默认只留在本机。
+          </p>
+          <div class="mt-8 flex flex-col items-center gap-3">
+            <div class="flex flex-wrap items-center justify-center gap-3">
               <a
                 href="https://github.com/gusibi/grabby/releases"
-                class="inline-flex items-center gap-2 px-8 py-3.5 bg-accent text-white rounded-lg font-mono font-semibold hover:bg-accent-hover hover:-translate-y-0.5 hover:shadow-[0_8px_30px_rgba(99,102,241,0.25)] transition-all"
-                target="_blank" rel="noopener"
+                class="btn-primary px-6 py-3.5"
+                target="_blank"
+                rel="noopener"
                 data-i18n="home.download"
+              >下载桌面 App</a>
+              <button
+                type="button"
+                id="open-demo-modal"
+                class="inline-flex items-center gap-2 rounded-[10px] border border-bord dark:border-[#3a3a3d] bg-white dark:bg-[#2c2c2e] px-5 py-3.5 text-[15px] font-medium text-ink dark:text-[#f5f5f7] hover:border-accent hover:text-accent transition-colors"
               >
-                <svg class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-                下载桌面 App
-              </a>
-              <a
-                href="/setup"
-                class="inline-flex items-center gap-2 px-8 py-3.5 bg-white dark:bg-[#161616] border border-bord dark:border-[#2a2a2a] rounded-lg font-mono font-semibold hover:border-accent hover:-translate-y-0.5 transition-all"
-                data-i18n="home.setup"
-              >
-                使用指南 →
-              </a>
+                <span aria-hidden="true">▶</span>
+                <span data-i18n="home.watchDemo">观看 37 秒演示</span>
+              </button>
             </div>
-          </div>
-          <div>
-            <div
-              class="rounded-2xl overflow-hidden border border-[#30363d] bg-[#0d1117] shadow-sm"
-            >
-              <div class="p-6 font-mono text-sm">
-                <div class="flex items-center gap-2 mb-4 pb-4 border-b border-[#30363d]">
-                  <span class="text-[#ff7b72]">POST</span>
-                  <span class="text-[#8b949e]">/api/extract</span>
-                </div>
-                <div class="text-sm leading-relaxed">
-                  <pre class="!p-0 !border-0 !bg-transparent !shadow-none"><code set:html={heroReq} /></pre>
-                </div>
-                <div class="mt-4 flex items-center gap-2 text-[#3fb950]">
-                  → 200 OK
-                </div>
-                <div class="mt-2 text-sm leading-relaxed">
-                  <pre class="!p-0 !border-0 !bg-transparent !shadow-none"><code set:html={heroResp} /></pre>
-                </div>
-              </div>
-            </div>
-            <p
-              class="mt-3 text-center font-mono text-[11px] text-mute-dim dark:text-[#666]"
-              data-i18n="home.apiCaption"
-            >
-              同一个服务，也是抓取 API 与 MCP 工具
+            <p class="text-[13px] text-mute-dim" data-i18n="home.heroMeta">
+              免费 · macOS / Windows / Linux · 本地 SQLite
             </p>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Product Preview -->
-    <section id="preview" class="pb-24">
-      <div class="max-w-6xl mx-auto px-8">
-        <div class="fade-in relative">
-          <div
-            class="absolute -inset-6 bg-[radial-gradient(ellipse_at_50%_0%,rgba(99,102,241,0.14)_0%,transparent_70%)] pointer-events-none"
-          ></div>
-          <figure
-            class="relative rounded-2xl overflow-hidden border border-bord dark:border-[#2a2a2a] bg-white dark:bg-[#161616] shadow-[0_24px_80px_rgba(0,0,0,0.10)] dark:shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
-          >
-            <img
-              src="/screenshot.png"
-              width="2364"
-              height="1616"
-              loading="eager"
-              decoding="async"
-              class="w-full h-auto"
-              alt="Grabby 桌面端「今天」页面：今日日报、筛选条件与最新内容"
-              data-i18n-alt="home.previewAlt"
-            />
-            <figcaption
-              class="px-4 py-3 border-t border-bord dark:border-[#222] text-center font-mono text-xs text-mute-dim dark:text-[#666]"
-              data-i18n="home.previewCaption"
-            >
-              桌面端 · 今天 / 今日日报 / 最新内容
-            </figcaption>
-          </figure>
-        </div>
+    <!-- Product stage -->
+    <section class="pt-8 sm:pt-12 pb-20 sm:pb-28">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8">
+        <figure class="fade-in window-frame">
+          <div class="window-bar">
+            <div class="flex items-center gap-1.5" aria-hidden="true">
+              <span class="window-dot"></span>
+              <span class="window-dot"></span>
+              <span class="window-dot"></span>
+            </div>
+            <span class="mx-auto text-[12px] font-medium text-mute dark:text-[#a1a1a6]" data-i18n="home.stageBarTitle">Grabby · 今天</span>
+            <span class="w-[46px]" aria-hidden="true"></span>
+          </div>
+          <img
+            src="/screenshot.png"
+            data-src-zh="/screenshot.png"
+            data-src-en="/en/screenshot.png"
+            width="1600"
+            height="1100"
+            loading="eager"
+            decoding="async"
+            class="w-full h-auto block"
+            alt="Grabby 桌面端「今天」页面：今日精选、今日内容与多平台内容卡片"
+            data-i18n-alt="home.previewAlt"
+          />
+        </figure>
+        <p
+          class="mt-4 text-center text-[13px] text-mute-dim"
+          data-i18n="home.previewCaption"
+        >桌面端 · 今天 / 今日精选 / 最新内容</p>
+      </div>
+    </section>
 
-        <div class="grid sm:grid-cols-2 gap-6 mt-6 fade-in">
-          <figure
-            class="rounded-2xl overflow-hidden border border-bord dark:border-[#2a2a2a] bg-white dark:bg-[#161616] shadow-[0_12px_40px_rgba(0,0,0,0.08)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.45)]"
-          >
-            <img
-              src="/reader.png"
-              width="1600"
-              height="1094"
-              loading="lazy"
-              decoding="async"
-              class="w-full h-auto"
-              alt="Grabby 内容库与阅读面板：来源筛选、AI 精读与清洗后的正文"
-              data-i18n-alt="home.readerAlt"
-            />
-            <figcaption
-              class="px-4 py-3 border-t border-bord dark:border-[#222] text-center font-mono text-xs text-mute-dim dark:text-[#666]"
-              data-i18n="home.readerCaption"
-            >
-              内容库 · 应用内阅读与 AI 精读
-            </figcaption>
-          </figure>
-          <figure
-            class="rounded-2xl overflow-hidden border border-bord dark:border-[#2a2a2a] bg-white dark:bg-[#161616] shadow-[0_12px_40px_rgba(0,0,0,0.08)] dark:shadow-[0_12px_40px_rgba(0,0,0,0.45)]"
-          >
-            <img
-              src="/settings.png"
-              width="1600"
-              height="1094"
-              loading="lazy"
-              decoding="async"
-              class="w-full h-auto"
-              alt="Grabby 设置页 AI 模型 Tab：在线模型目录与勾选启用"
-              data-i18n-alt="home.settingsAlt"
-            />
-            <figcaption
-              class="px-4 py-3 border-t border-bord dark:border-[#222] text-center font-mono text-xs text-mute-dim dark:text-[#666]"
-              data-i18n="home.settingsCaption"
-            >
-              设置 · 在线模型目录与勾选启用
-            </figcaption>
-          </figure>
+    <!-- Why Not Another RSS Reader -->
+    <section id="compare" class="py-20 sm:py-24 border-t border-bord dark:border-[#2f2f33]">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8">
+        <div class="max-w-3xl">
+          <h2 class="section-heading" data-i18n="home.cmpTitle">为什么不是又一个普通 RSS 阅读器？</h2>
+          <p class="section-lead mt-4" data-i18n="home.cmpDesc">
+            普通 RSS 阅读器停留在按时间倒序看截断摘要；Grabby 打通真实浏览器采集、本地零 Token 选题雷达、AI 成稿、播客输出与 MCP。
+          </p>
+        </div>
+        <div class="mt-10 overflow-x-auto rounded-[12px] border border-bord dark:border-[#3a3a3d] bg-white dark:bg-[#242426]">
+          <table class="w-full text-left border-collapse text-[14.5px]">
+            <thead>
+              <tr class="border-b border-bord dark:border-[#3a3a3d] bg-surf-elevated dark:bg-[#2c2c2e] text-[12px] uppercase tracking-[0.04em] text-mute-dim">
+                <th class="py-3.5 px-5 font-semibold w-[160px]" data-i18n="home.cmpColDim">维度</th>
+                <th class="py-3.5 px-5 font-semibold w-[280px]" data-i18n="home.cmpColOld">普通 RSS 阅读器</th>
+                <th class="py-3.5 px-5 font-semibold text-accent" data-i18n="home.cmpColNew">Grabby（本地优先）</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-bord/80 dark:divide-[#333336]">
+              {compareRows.map(([dimKey, dimText, oldKey, oldText, newKey, newText]) => (
+                <tr>
+                  <td class="py-4 px-5 font-semibold text-ink dark:text-[#f5f5f7]" data-i18n={dimKey}>{dimText}</td>
+                  <td class="py-4 px-5 text-mute-dim" data-i18n={oldKey}>{oldText}</td>
+                  <td class="py-4 px-5 font-medium text-ink dark:text-[#f5f5f7]" data-i18n={newKey}>{newText}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     </section>
 
-    <!-- Features -->
-    <section id="features" class="py-24">
-      <div class="max-w-7xl mx-auto px-8">
-        <div class="text-center mb-16 fade-in">
-          <span
-            class="inline-block font-mono text-xs uppercase tracking-[0.15em] text-accent mb-4 px-3 py-1.5 bg-accent/10 rounded"
-            data-i18n="home.featuresLabel"
-          >Features</span
-          >
-          <h2 class="font-mono font-semibold text-3xl sm:text-4xl mb-4" data-i18n="home.featuresTitle">
-            以网页抓取为核心
+    <!-- Creator Workspace -->
+    <section id="workspace" class="py-20 sm:py-28 border-t border-bord dark:border-[#2f2f33]">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8">
+        <div class="max-w-3xl">
+          <h2 class="section-heading" data-i18n="home.wsTitle">
+            每天 10 分钟：发现选题 → 起草 → 复盘
           </h2>
-          <p class="text-mute dark:text-[#888] max-w-xl mx-auto" data-i18n="home.featuresDesc">
-            真实浏览器负责抓全、抓深；RSS 与平台订阅补齐来源；AI 负责筛选、总结和归档——三者共用一个本地数据库。
+          <p class="section-lead mt-4" data-i18n="home.wsDesc">
+            不是把海量文章一股脑丢给大模型烧 Token，而是先用本地确定性算法把热点聚类、排序，再让 AI 在真正需要时出手。
           </p>
         </div>
 
-        <div class="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          <!-- Feature 1: Real Browser -->
-          <div
-            class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
-          >
-            <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
-              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect x="2" y="3" width="20" height="14" rx="2" /><line x1="8" y1="21" x2="16" y2="21" /><line x1="12" y1="17" x2="12" y2="21" />
-              </svg>
+        <div class="mt-10 grid lg:grid-cols-[minmax(0,1fr)_300px] gap-7 lg:gap-10 items-start">
+          <figure class="window-frame order-2 lg:order-1">
+            <div class="window-bar">
+              <div class="flex items-center gap-1.5" aria-hidden="true">
+                <span class="window-dot"></span>
+                <span class="window-dot"></span>
+                <span class="window-dot"></span>
+              </div>
+              <span
+                class="mx-auto text-[12px] font-medium text-mute dark:text-[#a1a1a6]"
+                data-ws-bar-title
+              >发现选题</span>
+              <span class="w-[46px]" aria-hidden="true"></span>
             </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f1Title">真实浏览器抓取与转写</h3>
-            <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f1Desc">
-              在真实 Chrome 中加载 JS / SPA 页面并保留登录态，自动清洗出干净 Markdown 与整页截图；无字幕 YouTube 与播客自动语音转写。
-            </p>
-          </div>
+            <div class="relative aspect-[1550/1050] bg-paper">
+              {workspaceTabs.map((tab) => (
+                <img
+                  src={tab.img}
+                  data-src-zh={tab.img}
+                  data-src-en={tab.imgEn}
+                  width={tab.width}
+                  height={tab.height}
+                  loading={tab.id === 1 ? 'eager' : 'lazy'}
+                  decoding="async"
+                  alt={tab.alt}
+                  data-ws-panel={tab.id}
+                  class:list={[
+                    'ws-panel absolute inset-0 w-full h-full object-contain object-top bg-paper',
+                    { 'is-active': tab.id === 1 },
+                  ]}
+                />
+              ))}
+            </div>
+          </figure>
 
-          <!-- Feature 2: RSS, Platforms & JS Plugins -->
-          <div
-            class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
-          >
-            <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
-              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M4 11a9 9 0 0 1 9 9" /><path d="M4 4a16 16 0 0 1 16 16" /><circle cx="5" cy="19" r="1" />
-              </svg>
+          <div class="order-1 lg:order-2" role="tablist" aria-label="Creator Workspace">
+            <div class="flex flex-col gap-1">
+              {workspaceTabs.map((tab) => (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={tab.id === 1 ? 'true' : 'false'}
+                  data-ws-tab={tab.id}
+                  class:list={[
+                    'ws-tab w-full text-left rounded-[10px] border px-4 py-3.5 transition-colors duration-150',
+                    tab.id === 1
+                      ? 'bg-paper border-bord shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:bg-[#2c2c2e] dark:border-[#3a3a3d]'
+                      : 'border-transparent hover:bg-black/[0.035] dark:hover:bg-white/[0.05]',
+                  ]}
+                >
+                  <span class="ws-tab-title flex items-center gap-2.5 text-[15px] font-semibold text-ink dark:text-[#f5f5f7]">
+                    <span class="ws-tab-index text-[12px] font-medium tabular-nums text-mute-dim">{tab.id}</span>
+                    <span data-i18n={tab.title}>{tab.titleText}</span>
+                  </span>
+                  <span
+                    class="mt-1.5 block pl-[22px] text-[13.5px] leading-[1.65] text-mute dark:text-[#a1a1a6]"
+                    data-i18n={tab.desc}
+                  >{tab.descText}</span>
+                </button>
+              ))}
             </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f2Title">多平台订阅与 JS 插件</h3>
-            <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f2Desc">
-              RSS、网页源、X、Reddit、小红书统一入库；内置轻量 JS 数据源插件系统，支持自定义扩展来源、源健康监测与登录态过期提醒。
-            </p>
-          </div>
-
-          <!-- Feature 3: Interest Profile & Curation Rules -->
-          <div
-            class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
-          >
-            <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
-              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
-              </svg>
-            </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f3Title">兴趣画像与策展规则</h3>
-            <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f3Desc">
-              用个人兴趣画像指导 AI 相关性评分，配合关键词与域名策展规则实现提权、降权或静音；支持稍后读、自定义侧栏频道与偏好反馈。
-            </p>
-          </div>
-
-          <!-- Feature 4: AI Reader, Digest & Daily Podcast -->
-          <div
-            class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
-          >
-            <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
-              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><line x1="12" y1="19" x2="12" y2="23" /><line x1="8" y1="23" x2="16" y2="23" />
-              </svg>
-            </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f4Title">AI 精读、日报与播客</h3>
-            <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f4Desc">
-              支持在线模型目录、多服务商轮询与故障转移；应用内一键全文翻译和 AI 追问，定时生成早晚报并自动转为 MP3 播客与 Podcast RSS。
-            </p>
-          </div>
-
-          <!-- Feature 5: Execution Logs & Observability -->
-          <div
-            class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
-          >
-            <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
-              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="16" y1="13" x2="8" y2="13" /><line x1="16" y1="17" x2="8" y2="17" />
-              </svg>
-            </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f5Title">全链路执行记录</h3>
-            <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f5Desc">
-              自动持久化保存日报生成、播客合成、Cloudflare R2 发布与音频转写的执行记录，随时核对耗时、状态与报错，支持一键导出诊断包。
-            </p>
-          </div>
-
-          <!-- Feature 6: Local-first + API / MCP / i18n -->
-          <div
-            class="feature-card fade-in rounded-2xl p-8 bg-white dark:bg-[#161616] border border-bord dark:border-[#222] relative overflow-hidden hover:-translate-y-1 hover:border-bord dark:hover:border-[#2a2a2a] hover:shadow-[0_4px_24px_rgba(0,0,0,0.06)] dark:hover:shadow-[0_20px_60px_rgba(0,0,0,0.3)] transition-all duration-300 before:absolute before:top-0 before:inset-x-0 before:h-0.5 before:bg-gradient-to-r before:from-accent before:to-accent-light before:opacity-0 hover:before:opacity-100 before:transition-opacity"
-          >
-            <div class="w-12 h-12 flex items-center justify-center bg-accent/10 rounded-xl mb-5 text-accent">
-              <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <ellipse cx="12" cy="5" rx="9" ry="3" /><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3" /><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5" />
-              </svg>
-            </div>
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.f6Title">本地优先 + API / MCP</h3>
-            <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.f6Desc">
-              Go 单二进制内置 HTTP / WebSocket / MCP 与 SQLite，支持中英双语界面、AI 隐私授权开关与配置备份导出，数据默认只留在本机。
-            </p>
+            <a
+              href="/workspace"
+              class="mt-5 inline-flex items-center gap-1.5 pl-4 text-[14px] font-medium text-accent hover:text-accent-hover transition-colors"
+              data-i18n="home.wsCta"
+            >了解创作工作台 →</a>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Daily Podcast & Grabby News Showcase -->
-    <section id="podcast" class="py-24 border-t border-bord dark:border-[#222]">
-      <div class="max-w-6xl mx-auto px-8">
-        <div class="grid lg:grid-cols-12 gap-12 lg:gap-16 items-start fade-in">
-          <div class="lg:col-span-6">
-            <h2 class="font-mono font-semibold text-3xl sm:text-4xl tracking-tight mb-5" data-i18n="home.podcastTitle">
-              把每日日报变成你的专属播客
+    <!-- Capabilities -->
+    <section id="features" class="py-20 sm:py-28 border-t border-bord dark:border-[#2f2f33]">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8">
+        <div class="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)] gap-5 lg:gap-16 items-end">
+          <h2 class="section-heading" data-i18n="home.featuresTitle">
+            从选题到复盘，再到日报与播客
+          </h2>
+          <p class="section-lead" data-i18n="home.featuresDesc">
+            工作台负责发现、起草与复盘；真实浏览器与 JS 插件负责抓全；兴趣画像与 AI 精读负责筛准与吸收。
+          </p>
+        </div>
+
+        <div class="mt-12 grid md:grid-cols-2 border-t border-bord dark:border-[#2f2f33]">
+          {features.map((feature) => (
+            <div class="feature-cell py-7 md:py-8 border-b border-bord dark:border-[#2f2f33] md:even:pl-10 md:odd:pr-10 md:even:border-l">
+              <h3
+                class="text-[17px] font-semibold tracking-[-0.015em] text-ink dark:text-[#f5f5f7] mb-2.5"
+                data-i18n={feature.title}
+              >{feature.titleText}</h3>
+              <p
+                class="text-[15px] leading-[1.75] text-mute dark:text-[#a1a1a6]"
+                data-i18n={feature.desc}
+              >{feature.descText}</p>
+            </div>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <!-- Library & Settings -->
+    <section class="py-20 sm:py-28 border-t border-bord dark:border-[#2f2f33]">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8">
+        <div class="grid lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+          <div class="lg:col-span-4 lg:sticky lg:top-24">
+            <h2 class="section-heading" data-i18n="home.galleryTitle">
+              不止工作台，也是一间自己的阅读室
             </h2>
-            <p class="text-base text-mute dark:text-[#888] leading-relaxed mb-6 max-w-[60ch]" data-i18n="home.podcastDesc">
+            <p class="section-lead mt-4" data-i18n="home.galleryDesc">
+              内容库按兴趣画像、策展规则与 AI 分类整理；设置里集中管理模型、转写、日报与播客。
+            </p>
+          </div>
+          <div class="lg:col-span-8 space-y-10">
+            <figure>
+              <div class="window-frame">
+                <img
+                  src="/reader.png"
+                  data-src-zh="/reader.png"
+                  data-src-en="/en/daily.png"
+                  width="1600"
+                  height="1100"
+                  loading="lazy"
+                  decoding="async"
+                  class="w-full h-auto block"
+                  alt="Grabby 内容库：筛选、统计与 AI 分类评分"
+                  data-i18n-alt="home.readerAlt"
+                />
+              </div>
+              <figcaption
+                class="mt-3 text-[13px] text-mute-dim"
+                data-i18n="home.readerCaption"
+              >内容库 · 筛选、统计与 AI 分类</figcaption>
+            </figure>
+            <figure class="sm:ml-10">
+              <div class="window-frame">
+                <img
+                  src="/settings.png"
+                  data-src-zh="/settings.png"
+                  data-src-en="/en/settings.png"
+                  width="1600"
+                  height="1100"
+                  loading="lazy"
+                  decoding="async"
+                  class="w-full h-auto block"
+                  alt="Grabby 设置页 AI 模型 Tab：在线模型目录与勾选启用"
+                  data-i18n-alt="home.settingsAlt"
+                />
+              </div>
+              <figcaption
+                class="mt-3 text-[13px] text-mute-dim"
+                data-i18n="home.settingsCaption"
+              >设置 · 在线模型目录与勾选启用</figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Chrome Extension -->
+    <section id="extension" class="py-20 sm:py-28 border-t border-bord dark:border-[#2f2f33]">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8">
+        <div class="grid lg:grid-cols-12 gap-10 lg:gap-14 items-start">
+          <div class="lg:col-span-5">
+            <h2 class="section-heading" data-i18n="home.extTitle">
+              配套 Chrome 浏览器插件：你的真实浏览器就是最强采集器
+            </h2>
+            <p class="section-lead mt-4" data-i18n="home.extDesc">
+              不用折腾反爬、代理或交出 Cookie。Grabby 浏览器扩展通过本机 WebSocket 与桌面端直连，直接在你已登录的 Chrome 中完成网页提取与平台抓取。
+            </p>
+            <div class="mt-7 flex flex-wrap items-center gap-4">
+              <a
+                href="https://chromewebstore.google.com/detail/mcp-%E7%BD%91%E9%A1%B5%E5%86%85%E5%AE%B9%E9%87%87%E9%9B%86%E5%B7%A5%E5%85%B7/hfimnafeekedoeeflppddlkbhcbbnfab"
+                target="_blank"
+                rel="noopener"
+                class="btn-primary px-5 py-3 text-[14.5px]"
+                data-i18n="home.extCta"
+              >前往 Chrome 商店安装 →</a>
+              <a
+                href="/setup#step2"
+                class="text-[14px] font-medium text-mute dark:text-[#a1a1a6] hover:text-accent transition-colors"
+                data-i18n="home.extGuide"
+              >或查看手动加载指南</a>
+            </div>
+          </div>
+
+          <div class="lg:col-span-7 grid sm:grid-cols-2 gap-4">
+            {extPoints.map(([titleKey, titleText, descKey, descText]) => (
+              <div class="rounded-[12px] border border-bord dark:border-[#3a3a3d] bg-white dark:bg-[#242426] p-5">
+                <h3 class="text-[16px] font-semibold text-ink dark:text-[#f5f5f7] mb-2" data-i18n={titleKey}>{titleText}</h3>
+                <p class="text-[14px] leading-[1.7] text-mute dark:text-[#a1a1a6]" data-i18n={descKey}>{descText}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Developers: MCP & Single-File JS Plugins -->
+    <section id="developers" class="py-20 sm:py-28 border-t border-bord dark:border-[#2f2f33]">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8">
+        <div class="max-w-3xl">
+          <h2 class="section-heading" data-i18n="home.devTitle">
+            不止给创作者，更是 AI Agent 与开发者的本地基础设施
+          </h2>
+          <p class="section-lead mt-4" data-i18n="home.devDesc">
+            同一个 Go 二进制内置 MCP Server 与沙箱 JS 插件引擎，一键导入 Claude Code / Codex / OpenCode 的已有模型配置。
+          </p>
+        </div>
+
+        <div class="mt-10 grid lg:grid-cols-2 gap-6">
+          <div class="rounded-[12px] border border-bord dark:border-[#3a3a3d] bg-white dark:bg-[#242426] p-6 flex flex-col justify-between">
+            <div>
+              <h3 class="text-[18px] font-semibold text-ink dark:text-[#f5f5f7]" data-i18n="home.devMcpTitle">
+                内置 MCP Server（Streamable HTTP &amp; stdio）
+              </h3>
+              <p class="mt-2 text-[14.5px] leading-[1.7] text-mute dark:text-[#a1a1a6]" data-i18n="home.devMcpDesc">
+                让 Claude Code、Cursor、Claude Desktop 直接检索你的本地 SQLite 内容库与日报，或借用已登录 Chrome 执行 extract / screenshot / fetch_in_page。
+              </p>
+              <pre class="mt-4 p-4 rounded-[10px] bg-[#16181d] text-[#e6edf3] text-[12.5px] font-mono overflow-x-auto leading-relaxed"><code>{mcpSnippet}</code></pre>
+            </div>
+            <a href="/api#mcp" class="mt-5 inline-flex items-center gap-1.5 text-[14px] font-medium text-accent hover:text-accent-hover transition-colors" data-i18n="home.devMcpLink">
+              查看 MCP 与 API 文档 →
+            </a>
+          </div>
+
+          <div class="rounded-[12px] border border-bord dark:border-[#3a3a3d] bg-white dark:bg-[#242426] p-6 flex flex-col justify-between">
+            <div>
+              <h3 class="text-[18px] font-semibold text-ink dark:text-[#f5f5f7]" data-i18n="home.devPluginTitle">
+                单文件 JS 数据源插件（goja 沙箱）
+              </h3>
+              <p class="mt-2 text-[14.5px] leading-[1.7] text-mute dark:text-[#a1a1a6]" data-i18n="home.devPluginDesc">
+                零 Node/Python 依赖，40 行 JS 即可接入任意站点，自带动态表单、独立密钥存储与试运行预览。
+              </p>
+              <pre class="mt-4 p-4 rounded-[10px] bg-[#16181d] text-[#e6edf3] text-[12.5px] font-mono overflow-x-auto leading-relaxed"><code>{pluginSnippet}</code></pre>
+            </div>
+            <a href="/plugins" class="mt-5 inline-flex items-center gap-1.5 text-[14px] font-medium text-accent hover:text-accent-hover transition-colors" data-i18n="home.devPluginLink">
+              阅读插件开发文档 →
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Podcast -->
+    <section id="podcast" class="py-20 sm:py-28 bg-[#1d1d1f] text-[#f5f5f7] dark:bg-[#141416]">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8">
+        <div class="grid lg:grid-cols-12 gap-10 lg:gap-16">
+          <div class="lg:col-span-7">
+            <h2
+              class="text-[clamp(1.9rem,3.8vw,3.15rem)] font-semibold leading-[1.1] tracking-[-0.035em] mb-5"
+              data-i18n="home.podcastTitle"
+            >把每日日报变成你的专属播客</h2>
+            <p
+              class="text-[16px] leading-[1.75] text-[#a1a1a6] max-w-[56ch] mb-8"
+              data-i18n="home.podcastDesc"
+            >
               Grabby 生成每日 AI 日报后，可自动按晚报口吻合成 MP3 语音播客并同步到 Cloudflare R2。你可以在自己的 Astro 站点在线阅读与收听，也能通过标准 Podcast RSS 2.0 订阅到 Apple Podcasts、小宇宙、Overcast 或 Pocket Casts。
             </p>
-
-            <ul class="space-y-3 text-base text-[#1a1a1a] dark:text-[#e0e0e0] mb-8">
-              <li class="flex items-start gap-3">
-                <span class="mt-2 w-1.5 h-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
-                <span data-i18n="home.podcastPoint1">优先使用免费小米 MiMo-V2.5-TTS（内置 9 种官方中英文音色下拉选择），未填 Key 时自动回退免密钥 Edge TTS，也支持 OpenAI 与自定义接口。</span>
+            <ul class="border-t border-white/10 mb-8">
+              <li class="flex items-start gap-3.5 py-4 border-b border-white/10">
+                <span class="mt-2.5 h-1.5 w-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+                <span class="text-[15px] leading-[1.7] text-[#d6d6db]" data-i18n="home.podcastPoint1">
+                  优先使用免费小米 MiMo-V2.5-TTS（内置 9 种官方中英文音色下拉选择），未填 Key 时自动回退免密钥 Edge TTS，也支持 OpenAI 与自定义接口。
+                </span>
               </li>
-              <li class="flex items-start gap-3">
-                <span class="mt-2 w-1.5 h-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
-                <span data-i18n="home.podcastPoint2">支持在设置页直接修改播客口播稿模板，去掉冗余寒暄，开头报出日期时间即可直奔新闻正文。</span>
+              <li class="flex items-start gap-3.5 py-4 border-b border-white/10">
+                <span class="mt-2.5 h-1.5 w-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+                <span class="text-[15px] leading-[1.7] text-[#d6d6db]" data-i18n="home.podcastPoint2">
+                  支持在设置页直接修改播客口播稿模板，去掉冗余寒暄，开头报出日期时间即可直奔新闻正文。
+                </span>
               </li>
-              <li class="flex items-start gap-3">
-                <span class="mt-2 w-1.5 h-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
-                <span data-i18n="home.podcastPoint3">每次发布自动保存结构化 JSON、Markdown 原文、MP3 音频、站点主索引 index.json 与标准 podcast.xml，前端站点实时刷新无需重新构建。</span>
+              <li class="flex items-start gap-3.5 py-4 border-b border-white/10">
+                <span class="mt-2.5 h-1.5 w-1.5 rounded-full bg-accent shrink-0" aria-hidden="true"></span>
+                <span class="text-[15px] leading-[1.7] text-[#d6d6db]" data-i18n="home.podcastPoint3">
+                  每次发布自动保存结构化 JSON、Markdown 原文、MP3 音频、站点主索引 index.json 与标准 podcast.xml，前端站点实时刷新无需重新构建。
+                </span>
               </li>
             </ul>
-
-            <div class="flex flex-wrap items-center gap-6">
+            <div class="flex flex-wrap items-center gap-5">
               <a
                 href="https://grabby-news.onlinestool.com/"
                 target="_blank"
                 rel="noopener"
-                class="inline-flex items-center gap-2 px-7 py-3.5 bg-accent text-white rounded-lg font-mono text-sm font-semibold hover:bg-accent-hover transition-colors"
+                class="inline-flex items-center justify-center rounded-[8px] bg-white px-5 py-3 text-[15px] font-semibold text-[#1d1d1f] hover:bg-[#eaeaee] transition-colors"
                 data-i18n="home.podcastDemoBtn"
-              >
-                访问播客站点 Demo →
-              </a>
+              >访问播客站点 Demo →</a>
               <a
                 href="https://grabby-news.onlinestool.com/podcast.xml"
                 target="_blank"
                 rel="noopener"
-                class="font-mono text-sm text-mute dark:text-[#888] underline underline-offset-4 hover:text-accent transition-colors"
+                class="text-[14px] text-[#a1a1a6] hover:text-white transition-colors"
                 data-i18n="home.podcastRssLink"
-              >
-                查看 Demo Podcast RSS
-              </a>
+              >查看 Demo Podcast RSS</a>
             </div>
           </div>
 
-          <div class="lg:col-span-6 border-t lg:border-t-0 lg:border-l border-bord dark:border-[#222] pt-8 lg:pt-0 lg:pl-12">
-            <h3 class="font-mono font-semibold text-xl mb-6" data-i18n="home.podcastHowTitle">
+          <div class="lg:col-span-5">
+            <h3 class="text-[17px] font-semibold mb-4" data-i18n="home.podcastHowTitle">
               如何使用每日播客
             </h3>
-            <ol class="divide-y divide-bord dark:divide-[#222]">
-              <li class="pb-6">
-                <p class="font-mono font-semibold text-base mb-1.5" data-i18n="home.podcastStep1Title">1. 配置语音合成与口播模板</p>
-                <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.podcastStep1Desc">
+            <ol class="border-t border-white/10">
+              <li class="py-5 border-b border-white/10">
+                <p class="text-[15px] font-semibold mb-1.5" data-i18n="home.podcastStep1Title">
+                  1. 配置语音合成与口播模板
+                </p>
+                <p class="text-[14px] leading-[1.7] text-[#a1a1a6]" data-i18n="home.podcastStep1Desc">
                   在桌面端「设置 → 阅读与转写」开启自动合成播客，填入小米 MiMo API Key 并下拉挑选音色（留空即使用免费 Edge TTS）；在「提示词与日报」可按需自定义播客口播模板。
                 </p>
               </li>
-              <li class="py-6">
-                <p class="font-mono font-semibold text-base mb-1.5" data-i18n="home.podcastStep2Title">2. 绑定 Cloudflare R2 自动发布</p>
-                <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.podcastStep2Desc">
+              <li class="py-5 border-b border-white/10">
+                <p class="text-[15px] font-semibold mb-1.5" data-i18n="home.podcastStep2Title">
+                  2. 绑定 Cloudflare R2 自动发布
+                </p>
+                <p class="text-[14px] leading-[1.7] text-[#a1a1a6]" data-i18n="home.podcastStep2Desc">
                   在「设置 → 提示词与日报」填写 R2 Account ID、Bucket、API 令牌与公开域名，点击测试通过后，在「AI 日报」页一键生成播客并发布到 R2（也可随每日定时日报全自动执行）。
                 </p>
               </li>
-              <li class="pt-6">
-                <p class="font-mono font-semibold text-base mb-1.5" data-i18n="home.podcastStep3Title">3. 部署 Astro 站点或客户端订阅</p>
-                <p class="text-sm text-mute dark:text-[#888] leading-relaxed" data-i18n="home.podcastStep3Desc">
+              <li class="py-5">
+                <p class="text-[15px] font-semibold mb-1.5" data-i18n="home.podcastStep3Title">
+                  3. 部署 Astro 站点或客户端订阅
+                </p>
+                <p class="text-[14px] leading-[1.7] text-[#a1a1a6]" data-i18n="home.podcastStep3Desc">
                   将仓库内置的 cloudflare-grabby-news 目录部署到 Cloudflare Pages 并绑定同一个 R2 存储桶，即可拥有像 grabby-news.onlinestool.com 一样的个人日报与播客网站，并把 /podcast.xml 添加到任意播客客户端。
                 </p>
               </li>
@@ -407,50 +607,30 @@ const jsonLdSite = JSON.stringify({
       </div>
     </section>
 
-    <!-- How it Works -->
-    <section id="how-it-works" class="py-24 bg-surf-elevated dark:bg-[#111] border-y border-bord dark:border-[#222]">
-      <div class="max-w-3xl mx-auto px-8">
-        <div class="text-center mb-16 fade-in">
-          <span
-            class="inline-block font-mono text-xs uppercase tracking-[0.15em] text-accent mb-4 px-3 py-1.5 bg-accent/10 rounded"
-            data-i18n="home.workflowLabel"
-          >Workflow</span
-          >
-          <h2 class="font-mono font-semibold text-3xl sm:text-4xl" data-i18n="home.workflowTitle">
-            三步搞定
-          </h2>
-        </div>
-        <div
-          class="grid sm:grid-cols-3 gap-8 relative before:absolute before:top-12 before:left-[15%] before:right-[15%] before:h-px before:bg-gradient-to-r before:from-transparent before:via-accent before:to-accent-light before:opacity-30 max-sm:before:hidden fade-in"
-        >
-          <div class="text-center relative z-10">
-            <span
-              class="inline-flex items-center justify-center w-16 h-16 rounded-full border-2 border-accent bg-white dark:bg-[#161616] font-mono text-2xl font-bold text-accent mb-6"
-              >01</span
-            >
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.s1Title">安装桌面 App</h3>
-            <p class="text-sm text-mute dark:text-[#888]" data-i18n="home.s1Desc">
-              下载安装包，Go 服务、SQLite 和界面都在一个文件里，打开即用。
+    <!-- Workflow -->
+    <section id="how-it-works" class="py-20 sm:py-28 border-t border-bord dark:border-[#2f2f33]">
+      <div class="max-w-6xl mx-auto px-5 sm:px-8">
+        <h2 class="section-heading" data-i18n="home.workflowTitle">三步搞定</h2>
+        <div class="mt-12 grid sm:grid-cols-3 gap-10 sm:gap-8">
+          <div class="border-t border-bord dark:border-[#3a3a3d] pt-6">
+            <span class="block text-[40px] font-semibold leading-none tracking-[-0.04em] text-mute-dim/60 dark:text-[#636366] mb-5" aria-hidden="true">1</span>
+            <h3 class="text-[17px] font-semibold tracking-[-0.015em] mb-2" data-i18n="home.s1Title">安装桌面 App</h3>
+            <p class="text-[15px] leading-[1.7] text-mute dark:text-[#a1a1a6]" data-i18n="home.s1Desc">
+              下载安装包，Go 服务、SQLite 和界面都在一个文件里，打开即用；首次启动有上手引导。
             </p>
           </div>
-          <div class="text-center relative z-10">
-            <span
-              class="inline-flex items-center justify-center w-16 h-16 rounded-full border-2 border-accent bg-white dark:bg-[#161616] font-mono text-2xl font-bold text-accent mb-6"
-              >02</span
-            >
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.s2Title">连接浏览器扩展</h3>
-            <p class="text-sm text-mute dark:text-[#888]" data-i18n="home.s2Desc">
+          <div class="border-t border-bord dark:border-[#3a3a3d] pt-6">
+            <span class="block text-[40px] font-semibold leading-none tracking-[-0.04em] text-mute-dim/60 dark:text-[#636366] mb-5" aria-hidden="true">2</span>
+            <h3 class="text-[17px] font-semibold tracking-[-0.015em] mb-2" data-i18n="home.s2Title">连接浏览器扩展</h3>
+            <p class="text-[15px] leading-[1.7] text-mute dark:text-[#a1a1a6]" data-i18n="home.s2Desc">
               Chrome 安装扩展，填入 WebSocket 地址；多个浏览器可分别命名接入。
             </p>
           </div>
-          <div class="text-center relative z-10">
-            <span
-              class="inline-flex items-center justify-center w-16 h-16 rounded-full border-2 border-accent bg-white dark:bg-[#161616] font-mono text-2xl font-bold text-accent mb-6"
-              >03</span
-            >
-            <h3 class="font-mono font-semibold text-lg mb-3" data-i18n="home.s3Title">采集与阅读</h3>
-            <p class="text-sm text-mute dark:text-[#888]" data-i18n="home.s3Desc">
-              网页、RSS、平台内容自动入库，AI 分析后生成日报，在应用内直接读完。
+          <div class="border-t border-bord dark:border-[#3a3a3d] pt-6">
+            <span class="block text-[40px] font-semibold leading-none tracking-[-0.04em] text-mute-dim/60 dark:text-[#636366] mb-5" aria-hidden="true">3</span>
+            <h3 class="text-[17px] font-semibold tracking-[-0.015em] mb-2" data-i18n="home.s3Title">选题、创作与阅读</h3>
+            <p class="text-[15px] leading-[1.7] text-mute dark:text-[#a1a1a6]" data-i18n="home.s3Desc">
+              网页、RSS 与平台内容自动入库，工作台本地排序并给出选题；AI 按需成稿，日报与播客帮你高效吸收。
             </p>
           </div>
         </div>
@@ -458,51 +638,112 @@ const jsonLdSite = JSON.stringify({
     </section>
 
     <!-- CTA -->
-    <section class="py-24">
-      <div class="max-w-4xl mx-auto px-8 text-center fade-in">
-        <h2 class="font-mono font-semibold text-3xl sm:text-4xl mb-4" data-i18n="home.ctaTitle">
-          开始使用 Grabby
-        </h2>
-        <p class="text-mute dark:text-[#888] max-w-xl mx-auto mb-10" data-i18n="home.ctaDesc">
-          免费使用，非商业许可。网页抓取、RSS 订阅与 AI 分析都在本地运行，支持 macOS / Windows / Linux。
+    <section class="py-24 sm:py-32 border-t border-bord dark:border-[#2f2f33]">
+      <div class="max-w-4xl mx-auto px-5 sm:px-8 text-center">
+        <h2
+          class="text-[clamp(2.2rem,5vw,4rem)] font-semibold leading-[1.04] tracking-[-0.045em] text-ink dark:text-[#f5f5f7] mb-5"
+          data-i18n="home.ctaTitle"
+        >开始使用 Grabby</h2>
+        <p
+          class="max-w-[52ch] mx-auto text-[16px] leading-[1.75] text-mute dark:text-[#a1a1a6] mb-9"
+          data-i18n="home.ctaDesc"
+        >
+          免费使用，非商业许可。采集、本地评分、AI 分析与创作都在本机运行，支持 macOS / Windows / Linux。
         </p>
-        <div class="flex justify-center gap-4 flex-wrap mb-10">
-          <a
-            href="https://github.com/gusibi/grabby/releases"
-            class="inline-flex items-center gap-2 px-8 py-3.5 bg-accent text-white rounded-lg font-mono font-semibold hover:bg-accent-hover hover:-translate-y-0.5 hover:shadow-[0_8px_30px_rgba(99,102,241,0.25)] transition-all"
-            target="_blank" rel="noopener"
-            data-i18n="home.ctaDownload"
-          >
-            下载桌面 App
-          </a>
-          <a
-            href="https://chromewebstore.google.com/detail/mcp-%E7%BD%91%E9%A1%B5%E5%86%85%E5%AE%B9%E9%87%87%E9%9B%86%E5%B7%A5%E5%85%B7/hfimnafeekedoeeflppddlkbhcbbnfab"
-            class="inline-flex items-center gap-2 px-8 py-3.5 bg-white dark:bg-[#161616] border border-bord dark:border-[#2a2a2a] rounded-lg font-mono font-semibold hover:border-accent hover:-translate-y-0.5 transition-all"
-            target="_blank" rel="noopener"
-            data-i18n="home.ctaInstall"
-          >
-            安装 Chrome 扩展
-          </a>
-          <a
-            href="https://github.com/gusibi/grabby"
-            class="inline-flex items-center gap-2 px-8 py-3.5 bg-white dark:bg-[#161616] border border-bord dark:border-[#2a2a2a] rounded-lg font-mono font-semibold hover:border-accent hover:-translate-y-0.5 transition-all"
-            target="_blank" rel="noopener"
-            data-i18n="home.ctaGithub"
-          >
-            <svg class="w-4.5 h-4.5" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0 0 24 12c0-6.63-5.37-12-12-12z" />
-            </svg>
-            View on GitHub
-          </a>
-        </div>
-        <div class="flex justify-center gap-8 font-mono text-xs text-mute-dim dark:text-[#555] flex-wrap">
-          <span data-i18n="home.meta1">非商业许可 (Non-Commercial)</span>
-          <span data-i18n="home.meta2">Go + SQLite</span>
-          <span data-i18n="home.meta3">网页 / RSS / AI</span>
-        </div>
+        <a
+          href="https://github.com/gusibi/grabby/releases"
+          class="btn-primary px-6 py-3.5"
+          target="_blank"
+          rel="noopener"
+          data-i18n="home.ctaDownload"
+        >下载桌面 App</a>
       </div>
     </section>
   </main>
+
+  <!-- Demo Video Modal -->
+  <div id="demo-modal" class="fixed inset-0 z-[100] hidden items-center justify-center bg-black/80 backdrop-blur-sm p-4" role="dialog" aria-modal="true" aria-label="Grabby Demo Video">
+    <div class="relative w-full max-w-5xl rounded-[14px] overflow-hidden bg-[#090B10] border border-white/15 shadow-2xl">
+      <button
+        type="button"
+        id="close-demo-modal"
+        aria-label="Close"
+        class="absolute top-3 right-3 z-10 inline-flex h-9 w-9 items-center justify-center rounded-full bg-black/70 text-white hover:bg-black transition-colors text-lg"
+      >✕</button>
+      <video id="demo-video" src="/demo.mp4" controls playsinline preload="none" class="w-full h-auto block"></video>
+    </div>
+  </div>
+
+  <script>
+    const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-ws-tab]'));
+    const panels = Array.from(document.querySelectorAll<HTMLElement>('[data-ws-panel]'));
+    const barTitle = document.querySelector<HTMLElement>('[data-ws-bar-title]');
+
+    const activeTabClass = 'bg-paper border-bord shadow-[0_1px_2px_rgba(0,0,0,0.04)] dark:bg-[#2c2c2e] dark:border-[#3a3a3d]';
+    const inactiveTabClass = 'border-transparent hover:bg-black/[0.035] dark:hover:bg-white/[0.05]';
+
+    function selectTab(id: number) {
+      tabs.forEach((tab) => {
+        const active = Number(tab.dataset.wsTab) === id;
+        tab.setAttribute('aria-selected', String(active));
+        tab.classList.remove(...activeTabClass.split(' '), ...inactiveTabClass.split(' '));
+        tab.classList.add(...(active ? activeTabClass : inactiveTabClass).split(' '));
+        if (active && barTitle) {
+          const label = tab.querySelector<HTMLElement>('[data-i18n]');
+          if (label) barTitle.textContent = label.textContent ?? '';
+        }
+      });
+      panels.forEach((panel) => {
+        panel.classList.toggle('is-active', Number(panel.dataset.wsPanel) === id);
+      });
+    }
+
+    tabs.forEach((tab) => {
+      tab.addEventListener('click', () => selectTab(Number(tab.dataset.wsTab)));
+    });
+
+    // Demo video modal
+    const demoModal = document.getElementById('demo-modal');
+    const demoVideo = document.getElementById('demo-video') as HTMLVideoElement | null;
+    const openBtn = document.getElementById('open-demo-modal');
+    const closeBtn = document.getElementById('close-demo-modal');
+    function closeDemo() {
+      if (!demoModal) return;
+      demoModal.classList.add('hidden');
+      demoModal.classList.remove('flex');
+      if (demoVideo) demoVideo.pause();
+    }
+    openBtn?.addEventListener('click', () => {
+      if (!demoModal) return;
+      demoModal.classList.remove('hidden');
+      demoModal.classList.add('flex');
+      demoVideo?.play().catch(() => {});
+    });
+    closeBtn?.addEventListener('click', closeDemo);
+    demoModal?.addEventListener('click', (e) => {
+      if (e.target === demoModal) closeDemo();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeDemo();
+    });
+  </script>
+
+  <style>
+    .ws-panel {
+      opacity: 0;
+      transition: opacity 180ms ease-out;
+      pointer-events: none;
+    }
+    .ws-panel.is-active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .ws-panel {
+        transition: none;
+      }
+    }
+  </style>
 
   <!-- JSON-LD -->
   <script type="application/ld+json" set:html={jsonLdApp} />

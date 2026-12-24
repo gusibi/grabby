@@ -508,6 +508,7 @@ type DesktopSettings struct {
 	RestartRequired   bool   `json:"restart_required"`
 	APIEnabled        bool   `json:"api_enabled"`
 	MCPEnabled        bool   `json:"mcp_enabled"`
+	RetentionDays     int    `json:"retention_days"`
 }
 
 type ASToolStatus struct {

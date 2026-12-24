@@ -276,6 +276,7 @@ func (h *curationHandlers) listClusters(c echo.Context) error {
 		ScoreMin:       scoreMin,
 		Since:          since,
 		Limit:          limit,
+		OmitContent:    false,
 	})
 	if err != nil {
 		return detailErr(c, http.StatusInternalServerError, err.Error())

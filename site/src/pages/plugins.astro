@@ -143,70 +143,91 @@ const writeProtocolCode = `return {
   title="Grabby 插件开发文档 — 自定义 JS 数据源 SDK"
   description="使用 Grabby 内置 JS 引擎编写单文件数据源插件：调用真实浏览器登录态、HTTP、HTML/RSS 解析、AI、语音转文字（ASR）与文字转语音（TTS）。"
 >
-  <main class="pt-32 pb-24">
-    <div class="max-w-3xl mx-auto px-8">
+  <main class="pt-28 sm:pt-36 pb-24">
+    <div class="max-w-3xl mx-auto px-5 sm:px-8">
       <!-- Header -->
       <div class="mb-14 fade-in">
-        <span class="inline-block font-mono text-xs uppercase tracking-[0.15em] text-accent mb-4 px-3 py-1.5 bg-accent/10 rounded">Plugin SDK</span>
-        <h1 class="font-mono font-semibold text-4xl sm:text-5xl mb-4">JS 数据源插件开发</h1>
-        <p class="text-lg text-mute dark:text-[#888]">
-          无需重新编译 Grabby，只需编写一个单文件 <code class="font-mono text-accent">.js</code> 插件，即可接入任意网站、API 或登录态平台，并复用内置浏览器扩展、AI、ASR 与 TTS 能力。
+        <h1 class="font-semibold text-[clamp(2.3rem,5vw,3.7rem)] leading-[1.06] tracking-[-0.04em] text-balance text-ink dark:text-[#f5f5f7] mb-4">
+          <span data-zh>JS 数据源插件开发</span>
+          <span data-en>JavaScript data source plugins</span>
+        </h1>
+        <p class="text-[16px] sm:text-[17px] text-mute dark:text-[#a1a1a6] leading-[1.75] max-w-2xl">
+          <span data-zh>无需重新编译 Grabby，只需编写一个单文件 <code>.js</code> 插件，即可接入任意网站、API 或登录态平台，并复用内置浏览器扩展、AI、ASR 与 TTS 能力。</span>
+          <span data-en>Write a single-file <code>.js</code> plugin without recompiling Grabby. Connect any site, API, or signed-in platform and reuse the built-in browser extension, AI, ASR, and TTS.</span>
         </p>
       </div>
 
       <!-- TOC -->
-      <nav class="mb-14 p-5 rounded-xl border border-bord-light dark:border-[#222] bg-surf-light/50 dark:bg-[#141414]">
-        <div class="font-mono text-xs uppercase tracking-wider text-mute dark:text-[#888] mb-3">目录</div>
-        <ul class="grid sm:grid-cols-2 gap-2 font-mono text-sm">
-          <li><a href="#quickstart" class="hover:text-accent transition-colors">1. 快速开始与安装</a></li>
-          <li><a href="#manifest" class="hover:text-accent transition-colors">2. Manifest 与动态表单</a></li>
-          <li><a href="#permissions" class="hover:text-accent transition-colors">3. 权限与安全配额</a></li>
-          <li><a href="#sdk-browser" class="hover:text-accent transition-colors">4. grabby.browser 浏览器能力</a></li>
-          <li><a href="#sdk-http-parse" class="hover:text-accent transition-colors">5. HTTP / 解析 / 状态存储</a></li>
-          <li><a href="#sdk-ai-media" class="hover:text-accent transition-colors">6. AI / ASR / TTS 能力</a></li>
-          <li><a href="#return-format" class="hover:text-accent transition-colors">7. 返回值、更新与删除</a></li>
-          <li><a href="#advanced-example" class="hover:text-accent transition-colors">8. 综合示例（登录态 + AI）</a></li>
+      <nav class="mb-14 doc-panel">
+        <div class="text-[13px] font-semibold text-mute-dim mb-3">
+          <span data-zh>目录</span><span data-en>Contents</span>
+        </div>
+        <ul class="grid sm:grid-cols-2 gap-2 text-[14px] text-mute dark:text-[#a1a1a6]">
+          <li><a href="#quickstart" class="hover:text-accent transition-colors"><span data-zh>1. 快速开始与安装</span><span data-en>1. Quick start &amp; install</span></a></li>
+          <li><a href="#manifest" class="hover:text-accent transition-colors"><span data-zh>2. Manifest 与动态表单</span><span data-en>2. Manifest &amp; dynamic forms</span></a></li>
+          <li><a href="#permissions" class="hover:text-accent transition-colors"><span data-zh>3. 权限与安全配额</span><span data-en>3. Permissions &amp; quotas</span></a></li>
+          <li><a href="#sdk-browser" class="hover:text-accent transition-colors"><span data-zh>4. grabby.browser 浏览器能力</span><span data-en>4. grabby.browser capabilities</span></a></li>
+          <li><a href="#sdk-http-parse" class="hover:text-accent transition-colors"><span data-zh>5. HTTP / 解析 / 状态存储</span><span data-en>5. HTTP, parsing &amp; state</span></a></li>
+          <li><a href="#sdk-ai-media" class="hover:text-accent transition-colors"><span data-zh>6. AI / ASR / TTS 能力</span><span data-en>6. AI, ASR &amp; TTS</span></a></li>
+          <li><a href="#return-format" class="hover:text-accent transition-colors"><span data-zh>7. 返回值、更新与删除</span><span data-en>7. Return values, updates &amp; deletes</span></a></li>
+          <li><a href="#advanced-example" class="hover:text-accent transition-colors"><span data-zh>8. 综合示例（登录态 + AI）</span><span data-en>8. Full example (signed-in browser + AI)</span></a></li>
         </ul>
       </nav>
 
       <!-- 1. Quickstart -->
       <section id="quickstart" class="mb-16">
-        <h2 class="font-mono text-2xl font-semibold mb-4">1. 快速开始与安装</h2>
-        <p class="text-mute dark:text-[#999] mb-4 leading-relaxed">
-          Grabby 内置了纯 Go 的沙箱 JavaScript 引擎（<code class="font-mono">goja</code>），不依赖 Node.js 或 Python。每个插件都是一个独立的 <code class="font-mono">.js</code> 文件，只需导出 <code class="font-mono">manifest</code> 和 <code class="font-mono">fetch(ctx)</code>。
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4">
+          <span data-zh>1. 快速开始与安装</span><span data-en>1. Quick start &amp; install</span>
+        </h2>
+        <p class="text-mute dark:text-[#a1a1a6] mb-4 leading-relaxed">
+          <span data-zh>Grabby 内置了纯 Go 的沙箱 JavaScript 引擎（<code>goja</code>），不依赖 Node.js 或 Python。每个插件都是一个独立的 <code>.js</code> 文件，只需导出 <code>manifest</code> 和 <code>fetch(ctx)</code>。</span>
+          <span data-en>Grabby embeds a pure-Go sandboxed JavaScript engine (<code>goja</code>) with no Node.js or Python dependency. Each plugin is a standalone <code>.js</code> file that exports <code>manifest</code> and <code>fetch(ctx)</code>.</span>
         </p>
-        <ol class="list-decimal list-inside space-y-2 text-sm text-mute dark:text-[#aaa] mb-6">
-          <li>打开桌面端 <strong>设置 → 数据源插件</strong>，点击「新建 JS 插件」粘贴代码，或直接将 <code class="font-mono">.js</code> 文件放入插件目录后点击「重新扫描目录」。</li>
-          <li>点击「试运行」可立即在沙箱中预览返回的条目与日志（不会写入正式内容库）。</li>
-          <li>启用插件后，该插件会自动出现在 <strong>RSS 源 → 添加数据源</strong> 的类型下拉框中，并根据 <code class="font-mono">config_schema</code> 自动渲染配置表单。</li>
+        <ol class="list-decimal list-inside space-y-2 text-sm text-mute dark:text-[#a1a1a6] mb-6">
+          <li>
+            <span data-zh>打开桌面端 <strong>设置 → 数据源插件</strong>，点击「新建 JS 插件」粘贴代码，或直接将 <code>.js</code> 文件放入插件目录后点击「重新扫描目录」。</span>
+            <span data-en>Open <strong>Settings → Data Source Plugins</strong> in the desktop app, click "New JS plugin" and paste the code, or drop a <code>.js</code> file into the plugin directory and click "Rescan directory".</span>
+          </li>
+          <li>
+            <span data-zh>点击「试运行」可立即在沙箱中预览返回的条目与日志（不会写入正式内容库）。</span>
+            <span data-en>Click "Test run" to preview returned items and logs in the sandbox without writing to your library.</span>
+          </li>
+          <li>
+            <span data-zh>启用插件后，该插件会自动出现在 <strong>RSS 源 → 添加数据源</strong> 的类型下拉框中，并根据 <code>config_schema</code> 自动渲染配置表单。</span>
+            <span data-en>Once enabled, the plugin appears in the <strong>RSS sources → Add source</strong> type dropdown and renders its config form from <code>config_schema</code>.</span>
+          </li>
         </ol>
-        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{quickStartCode}</code></pre>
+        <pre class="p-5 rounded-[10px] bg-[#1c1c1e] text-[#e8e8ed] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{quickStartCode}</code></pre>
       </section>
 
       <!-- 2. Manifest -->
       <section id="manifest" class="mb-16">
-        <h2 class="font-mono text-2xl font-semibold mb-4">2. Manifest 与动态表单（config_schema）</h2>
-        <p class="text-mute dark:text-[#999] mb-4">
-          <code class="font-mono">manifest</code> 用于向 Grabby 声明插件元信息、所需权限与订阅源配置项：
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4">
+          <span data-zh>2. Manifest 与动态表单（config_schema）</span>
+          <span data-en>2. Manifest &amp; dynamic forms (config_schema)</span>
+        </h2>
+        <p class="text-mute dark:text-[#a1a1a6] mb-4">
+          <span data-zh><code>manifest</code> 用于向 Grabby 声明插件元信息、所需权限与订阅源配置项：</span>
+          <span data-en><code>manifest</code> declares plugin metadata, required permissions, and source config fields to Grabby:</span>
         </p>
-        <div class="overflow-x-auto rounded-xl border border-bord-light dark:border-[#222] mb-6">
+        <div class="overflow-x-auto rounded-[10px] border border-bord dark:border-[#3a3a3d] mb-6">
           <table class="w-full text-left text-sm">
-            <thead class="bg-surf-light dark:bg-[#161616] font-mono text-xs text-mute dark:text-[#888]">
+            <thead class="bg-surf-elevated dark:bg-[#2c2c2e] font-mono text-xs text-mute dark:text-[#a1a1a6]">
               <tr>
-                <th class="p-3">字段</th>
-                <th class="p-3">类型</th>
-                <th class="p-3">说明</th>
+                <th class="p-3"><span data-zh>字段</span><span data-en>Field</span></th>
+                <th class="p-3"><span data-zh>类型</span><span data-en>Type</span></th>
+                <th class="p-3"><span data-zh>说明</span><span data-en>Description</span></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-bord-light dark:divide-[#222] text-mute dark:text-[#aaa]">
-              <tr><td class="p-3 font-mono text-accent">type</td><td class="p-3 font-mono">string</td><td class="p-3">必填，全局唯一标识符（小写字母/下划线），如 <code>v2ex_hot</code></td></tr>
-              <tr><td class="p-3 font-mono text-accent">name</td><td class="p-3 font-mono">string</td><td class="p-3">显示在桌面端类型下拉框和筛选栏的名称</td></tr>
-              <tr><td class="p-3 font-mono text-accent">version</td><td class="p-3 font-mono">string</td><td class="p-3">插件版本号，如 <code>1.0.0</code></td></tr>
-              <tr><td class="p-3 font-mono text-accent">requires_browser</td><td class="p-3 font-mono">boolean</td><td class="p-3">是否依赖已连接的 Chrome 扩展</td></tr>
-              <tr><td class="p-3 font-mono text-accent">url_required</td><td class="p-3 font-mono">boolean</td><td class="p-3">添加订阅源时 URL 是否必填</td></tr>
-              <tr><td class="p-3 font-mono text-accent">default_category</td><td class="p-3 font-mono">string</td><td class="p-3">默认内容类型（如 <code>article</code>、<code>discussion</code>、<code>video</code>、<code>release</code>）</td></tr>
-              <tr><td class="p-3 font-mono text-accent">permissions</td><td class="p-3 font-mono">string[]</td><td class="p-3">声明所需权限（未声明的能力调用将被运行时拒绝）</td></tr>
-              <tr><td class="p-3 font-mono text-accent">config_schema</td><td class="p-3 font-mono">FieldSpec[]</td><td class="p-3">动态表单字段，支持 <code>string</code> / <code>int</code> / <code>bool</code> / <code>select</code>，值通过 <code>ctx.config</code> 读取</td></tr>
+            <tbody class="divide-y divide-bord-light dark:divide-[#2f2f33] text-mute dark:text-[#a1a1a6]">
+              <tr><td class="p-3 font-mono text-accent">type</td><td class="p-3 font-mono">string</td><td class="p-3"><span data-zh>必填，全局唯一标识符（小写字母/下划线），如 <code>v2ex_hot</code></span><span data-en>Required, globally unique identifier (lowercase letters and underscores), e.g. <code>v2ex_hot</code></span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">name</td><td class="p-3 font-mono">string</td><td class="p-3"><span data-zh>显示在桌面端类型下拉框和筛选栏的名称</span><span data-en>Display name in the desktop type dropdown and filter bar</span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">version</td><td class="p-3 font-mono">string</td><td class="p-3"><span data-zh>插件版本号，如 <code>1.0.0</code></span><span data-en>Plugin version, e.g. <code>1.0.0</code></span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">requires_browser</td><td class="p-3 font-mono">boolean</td><td class="p-3"><span data-zh>是否依赖已连接的 Chrome 扩展</span><span data-en>Whether a connected Chrome extension is required</span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">url_required</td><td class="p-3 font-mono">boolean</td><td class="p-3"><span data-zh>添加订阅源时 URL 是否必填</span><span data-en>Whether a URL is required when adding a source</span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">default_category</td><td class="p-3 font-mono">string</td><td class="p-3"><span data-zh>默认内容类型（如 <code>article</code>、<code>discussion</code>、<code>video</code>、<code>release</code>）</span><span data-en>Default content type (e.g. <code>article</code>, <code>discussion</code>, <code>video</code>, <code>release</code>)</span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">permissions</td><td class="p-3 font-mono">string[]</td><td class="p-3"><span data-zh>声明所需权限（未声明的能力调用将被运行时拒绝）</span><span data-en>Requested permissions; undeclared capability calls are rejected at runtime</span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">config_schema</td><td class="p-3 font-mono">FieldSpec[]</td><td class="p-3"><span data-zh>动态表单字段，支持 <code>string</code> / <code>int</code> / <code>bool</code> / <code>select</code>，值通过 <code>ctx.config</code> 读取</span><span data-en>Dynamic form fields supporting <code>string</code> / <code>int</code> / <code>bool</code> / <code>select</code>; values are read from <code>ctx.config</code></span></td></tr>
             </tbody>
           </table>
         </div>
@@ -214,28 +235,31 @@ const writeProtocolCode = `return {
 
       <!-- 3. Permissions -->
       <section id="permissions" class="mb-16">
-        <h2 class="font-mono text-2xl font-semibold mb-4">3. 权限与安全配额</h2>
-        <p class="text-mute dark:text-[#999] mb-4 leading-relaxed">
-          插件运行在隔离沙箱内，<strong>无法访问本地文件系统、系统命令、环境变量、SQLite 数据库或用户的任何 API Key</strong>。所有外部能力均需在 <code class="font-mono">manifest.permissions</code> 中显式声明：
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4">
+          <span data-zh>3. 权限与安全配额</span><span data-en>3. Permissions &amp; safety quotas</span>
+        </h2>
+        <p class="text-mute dark:text-[#a1a1a6] mb-4 leading-relaxed">
+          <span data-zh>插件运行在隔离沙箱内，<strong>无法访问本地文件系统、系统命令、环境变量、SQLite 数据库或用户的任何 API Key</strong>。所有外部能力均需在 <code>manifest.permissions</code> 中显式声明：</span>
+          <span data-en>Plugins run in an isolated sandbox and <strong>cannot access the local filesystem, system commands, environment variables, the SQLite database, or any user API keys</strong>. Every external capability must be declared in <code>manifest.permissions</code>:</span>
         </p>
-        <div class="overflow-x-auto rounded-xl border border-bord-light dark:border-[#222]">
+        <div class="overflow-x-auto rounded-[10px] border border-bord dark:border-[#3a3a3d]">
           <table class="w-full text-left text-sm">
-            <thead class="bg-surf-light dark:bg-[#161616] font-mono text-xs text-mute dark:text-[#888]">
+            <thead class="bg-surf-elevated dark:bg-[#2c2c2e] font-mono text-xs text-mute dark:text-[#a1a1a6]">
               <tr>
-                <th class="p-3">权限标识</th>
-                <th class="p-3">允许调用的 API</th>
-                <th class="p-3">单次运行默认配额</th>
+                <th class="p-3"><span data-zh>权限标识</span><span data-en>Permission</span></th>
+                <th class="p-3"><span data-zh>允许调用的 API</span><span data-en>Allowed API</span></th>
+                <th class="p-3"><span data-zh>单次运行默认配额</span><span data-en>Default quota per run</span></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-bord-light dark:divide-[#222] text-mute dark:text-[#aaa]">
-              <tr><td class="p-3 font-mono text-accent">domain:example.com</td><td class="p-3">允许向该域名及子域名发起 HTTP 或浏览器访问（支持 <code>domain:*</code>）</td><td class="p-3">响应上限 4 MiB</td></tr>
-              <tr><td class="p-3 font-mono text-accent">browser:extract</td><td class="p-3"><code>grabby.browser.extract</code></td><td class="p-3" rowspan="4">浏览器调用合计上限 10 次 / 次抓取</td></tr>
+            <tbody class="divide-y divide-bord-light dark:divide-[#2f2f33] text-mute dark:text-[#a1a1a6]">
+              <tr><td class="p-3 font-mono text-accent">domain:example.com</td><td class="p-3"><span data-zh>允许向该域名及子域名发起 HTTP 或浏览器访问（支持 <code>domain:*</code>）</span><span data-en>Allow HTTP or browser access to this domain and its subdomains (supports <code>domain:*</code>)</span></td><td class="p-3"><span data-zh>响应上限 4 MiB</span><span data-en>Response body up to 4 MiB</span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">browser:extract</td><td class="p-3"><code>grabby.browser.extract</code></td><td class="p-3" rowspan="4"><span data-zh>浏览器调用合计上限 10 次 / 次抓取</span><span data-en>10 browser calls total per run</span></td></tr>
               <tr><td class="p-3 font-mono text-accent">browser:fetchInPage</td><td class="p-3"><code>grabby.browser.fetchInPage</code></td></tr>
               <tr><td class="p-3 font-mono text-accent">browser:intercept</td><td class="p-3"><code>grabby.browser.intercept</code></td></tr>
-              <tr><td class="p-3 font-mono text-accent">browser:readPage</td><td class="p-3"><code>grabby.browser.readPage</code>（也可统一声明 <code>browser:*</code>）</td></tr>
-              <tr><td class="p-3 font-mono text-accent">ai</td><td class="p-3"><code>grabby.ai.complete</code> / <code>grabby.ai.extractJSON</code></td><td class="p-3">上限 10 次 / 次抓取</td></tr>
-              <tr><td class="p-3 font-mono text-accent">asr</td><td class="p-3"><code>grabby.asr.transcribe</code></td><td class="p-3">上限 3 个音视频 / 次抓取</td></tr>
-              <tr><td class="p-3 font-mono text-accent">tts</td><td class="p-3"><code>grabby.tts.synthesize</code></td><td class="p-3">上限 3 次、单次 ≤ 5000 字</td></tr>
+              <tr><td class="p-3 font-mono text-accent">browser:readPage</td><td class="p-3"><code>grabby.browser.readPage</code><span data-zh>（也可统一声明 <code>browser:*</code>）</span><span data-en> (or declare <code>browser:*</code> for all of them)</span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">ai</td><td class="p-3"><code>grabby.ai.complete</code> / <code>grabby.ai.extractJSON</code></td><td class="p-3"><span data-zh>上限 10 次 / 次抓取</span><span data-en>Up to 10 calls per run</span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">asr</td><td class="p-3"><code>grabby.asr.transcribe</code></td><td class="p-3"><span data-zh>上限 3 个音视频 / 次抓取</span><span data-en>Up to 3 audio or video files per run</span></td></tr>
+              <tr><td class="p-3 font-mono text-accent">tts</td><td class="p-3"><code>grabby.tts.synthesize</code></td><td class="p-3"><span data-zh>上限 3 次、单次 ≤ 5000 字</span><span data-en>Up to 3 calls, max 5,000 characters each</span></td></tr>
             </tbody>
           </table>
         </div>
@@ -243,171 +267,265 @@ const writeProtocolCode = `return {
 
       <!-- 4. Browser SDK -->
       <section id="sdk-browser" class="mb-16">
-        <h2 class="font-mono text-2xl font-semibold mb-4">4. grabby.browser — 真实浏览器能力</h2>
-        <p class="text-mute dark:text-[#999] mb-4">
-          复用已连接的 Grabby Chrome 扩展，在真实登录态浏览器中执行只读抓取：
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4">
+          <span data-zh>4. grabby.browser — 真实浏览器能力</span>
+          <span data-en>4. grabby.browser — real browser capabilities</span>
+        </h2>
+        <p class="text-mute dark:text-[#a1a1a6] mb-4">
+          <span data-zh>复用已连接的 Grabby Chrome 扩展，在真实登录态浏览器中执行只读抓取：</span>
+          <span data-en>Reuse the connected Grabby Chrome extension to run read-only captures in a real signed-in browser:</span>
         </p>
-        <ul class="space-y-4 text-sm text-mute dark:text-[#aaa]">
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+        <ul class="space-y-4 text-sm text-mute dark:text-[#a1a1a6]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.browser.isConnected(browserName?) → boolean</div>
-            <div>检查默认浏览器或指定名称的浏览器是否在线。</div>
+            <div><span data-zh>检查默认浏览器或指定名称的浏览器是否在线。</span><span data-en>Check whether the default browser or a named browser is online.</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.browser.extract(url, opts?) → &#123; url, title, description, markdown, html, author, published, site, image &#125;</div>
-            <div>打开页面并用 Defuddle 提取干净 Markdown 与元数据。<code>opts</code> 支持 <code>browser</code>、<code>visible</code>、<code>timeoutMs</code>。</div>
+            <div><span data-zh>打开页面并用 Defuddle 提取干净 Markdown 与元数据。<code>opts</code> 支持 <code>browser</code>、<code>visible</code>、<code>timeoutMs</code>。</span><span data-en>Open a page and extract clean Markdown and metadata with Defuddle. <code>opts</code> supports <code>browser</code>, <code>visible</code>, <code>timeoutMs</code>.</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.browser.fetchInPage(pageURL, apiURL, opts?) → &#123; text, json &#125;</div>
-            <div>先打开 <code>pageURL</code> 建立真实 Cookie/Origin 上下文，再在页面内请求 <code>apiURL</code>（适合绕过服务端 IP 403 的站内 JSON 接口）。</div>
+            <div><span data-zh>先打开 <code>pageURL</code> 建立真实 Cookie/Origin 上下文，再在页面内请求 <code>apiURL</code>（适合绕过服务端 IP 403 的站内 JSON 接口）。</span><span data-en>Open <code>pageURL</code> first to establish real cookies and origin context, then request <code>apiURL</code> inside the page (useful for JSON endpoints that block server IPs with 403).</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.browser.intercept(url, &#123; urlPatterns, scrollRounds, visible, timeoutMs &#125;) → &#123; url, items &#125;</div>
-            <div>打开 SPA 页面并可选滚动，拦截匹配 <code>urlPatterns</code> 的 XHR/Fetch 响应体。</div>
+            <div><span data-zh>打开 SPA 页面并可选滚动，拦截匹配 <code>urlPatterns</code> 的 XHR/Fetch 响应体。</span><span data-en>Open an SPA page with optional scrolling and intercept XHR/Fetch response bodies matching <code>urlPatterns</code>.</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.browser.readPage(url, &#123; script &#125;) → &#123; url, title, json, text &#125;</div>
-            <div>执行扩展内置白名单只读脚本（如 <code>page.readMeta</code>、<code>page.extractJsonLd</code>、<code>bilibili.initialState</code>、<code>youtube.initialPlayerResponse</code>）。</div>
+            <div><span data-zh>执行扩展内置白名单只读脚本（如 <code>page.readMeta</code>、<code>page.extractJsonLd</code>、<code>bilibili.initialState</code>、<code>youtube.initialPlayerResponse</code>）。</span><span data-en>Run built-in allowlisted read-only extension scripts such as <code>page.readMeta</code>, <code>page.extractJsonLd</code>, <code>bilibili.initialState</code>, <code>youtube.initialPlayerResponse</code>.</span></div>
           </li>
         </ul>
       </section>
 
       <!-- 5. HTTP, Parse, Store -->
       <section id="sdk-http-parse" class="mb-16">
-        <h2 class="font-mono text-2xl font-semibold mb-4">5. HTTP、解析与增量存储</h2>
-        <ul class="space-y-4 text-sm text-mute dark:text-[#aaa]">
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4">
+          <span data-zh>5. HTTP、解析与增量存储</span><span data-en>5. HTTP, parsing &amp; incremental storage</span>
+        </h2>
+        <ul class="space-y-4 text-sm text-mute dark:text-[#a1a1a6]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.http.get(url, opts?) / post(url, opts?) / request(opts) → &#123; status, ok, body, headers &#125;</div>
-            <div>直接由 Go 宿主发起 HTTP 请求。<code>opts</code> 支持 <code>headers</code>、<code>params</code>、<code>body</code>。</div>
+            <div><span data-zh>直接由 Go 宿主发起 HTTP 请求。<code>opts</code> 支持 <code>headers</code>、<code>params</code>、<code>body</code>。</span><span data-en>Send HTTP requests directly from the Go host. <code>opts</code> supports <code>headers</code>, <code>params</code>, <code>body</code>.</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.parse.html(htmlStr) → Node（支持 .select(css) / .first(css) / .text() / .html() / .attr(name)）</div>
-            <div>基于 Go 端 <code>goquery</code> 的 CSS 选择器解析器，弥补纯 JS 沙箱无 DOM 的短板。</div>
+            <div><span data-zh>基于 Go 端 <code>goquery</code> 的 CSS 选择器解析器，弥补纯 JS 沙箱无 DOM 的短板。</span><span data-en>CSS selector parser backed by Go <code>goquery</code>, filling the gap of a DOM-less JS sandbox.</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.parse.rss(xmlStr) → &#123; title, description, link, items &#125;</div>
-            <div>一键解析任意 RSS / Atom XML。</div>
+            <div><span data-zh>一键解析任意 RSS / Atom XML。</span><span data-en>Parse any RSS or Atom XML in one call.</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.store.hasItem(url) / get(key) / set(key, value)</div>
-            <div><code>hasItem</code> 查询 URL 是否已在内容库中，可用于避免重复抓取昂贵详情；<strong>如果希望同一 URL 的计数或正文随时间更新，不要用 <code>hasItem</code> 跳过</strong>，直接返回条目即可（默认 upsert）。<code>get/set</code> 提供按订阅源隔离的持久化 KV，用于保存增量游标 <code>cursor</code> 或 <code>etag</code>。</div>
+            <div>
+              <span data-zh><code>hasItem</code> 查询 URL 是否已在内容库中，可用于避免重复抓取昂贵详情；<strong>如果希望同一 URL 的计数或正文随时间更新，不要用 <code>hasItem</code> 跳过</strong>，直接返回条目即可（默认 upsert）。<code>get/set</code> 提供按订阅源隔离的持久化 KV，用于保存增量游标 <code>cursor</code> 或 <code>etag</code>。</span>
+              <span data-en><code>hasItem</code> checks whether a URL already exists in your library, useful to skip expensive detail fetches. <strong>If counters or body content for the same URL should update over time, do not skip with <code>hasItem</code></strong>; return the item directly (upsert by default). <code>get/set</code> provide a per-source persistent KV store for incremental cursors (<code>cursor</code>) or <code>etag</code>.</span>
+            </div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.log.info(msg) / warn(msg) / error(msg)</div>
-            <div>记录插件日志（同时支持 <code>console.log/warn/error</code>），在试运行面板与服务端日志中可见。</div>
+            <div><span data-zh>记录插件日志（同时支持 <code>console.log/warn/error</code>），在试运行面板与服务端日志中可见。</span><span data-en>Write plugin logs (also supports <code>console.log/warn/error</code>), visible in the test run panel and server logs.</span></div>
           </li>
         </ul>
       </section>
 
       <!-- 6. AI, ASR, TTS -->
       <section id="sdk-ai-media" class="mb-16">
-        <h2 class="font-mono text-2xl font-semibold mb-4">6. AI、语音转文字（ASR）与文字转语音（TTS）</h2>
-        <p class="text-mute dark:text-[#999] mb-4">
-          全部走 Grabby 宿主统一代理，自动使用用户在设置页配置的多模型策略与故障转移，<strong>插件全程不接触 API Key</strong>，调用量自动计入统计：
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4">
+          <span data-zh>6. AI、语音转文字（ASR）与文字转语音（TTS）</span>
+          <span data-en>6. AI, speech-to-text (ASR) &amp; text-to-speech (TTS)</span>
+        </h2>
+        <p class="text-mute dark:text-[#a1a1a6] mb-4">
+          <span data-zh>全部走 Grabby 宿主统一代理，自动使用用户在设置页配置的多模型策略与故障转移，<strong>插件全程不接触 API Key</strong>，调用量自动计入统计：</span>
+          <span data-en>All calls go through the Grabby host proxy, automatically using the multi-model strategy and failover configured in Settings. <strong>Plugins never touch API keys</strong>, and usage is counted automatically:</span>
         </p>
-        <ul class="space-y-4 text-sm text-mute dark:text-[#aaa]">
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+        <ul class="space-y-4 text-sm text-mute dark:text-[#a1a1a6]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.ai.complete(prompt) → &#123; text, model &#125;</div>
-            <div>调用配置的 LLM 生成文本、摘要或翻译。</div>
+            <div><span data-zh>调用配置的 LLM 生成文本、摘要或翻译。</span><span data-en>Generate text, summaries, or translations with the configured LLM.</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.ai.extractJSON(prompt, jsonSchema?) → any</div>
-            <div>要求 LLM 按可选 JSON Schema 返回结构化对象，并自动解析为 JS 对象/数组，最适合清洗非结构化网页。</div>
+            <div><span data-zh>要求 LLM 按可选 JSON Schema 返回结构化对象，并自动解析为 JS 对象/数组，最适合清洗非结构化网页。</span><span data-en>Ask the LLM for a structured object matching an optional JSON Schema and parse it into a JS object/array, ideal for cleaning unstructured pages.</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.asr.isAvailable() / grabby.asr.transcribe(mediaURL, &#123; isPageURL?: boolean &#125;) → &#123; text &#125;</div>
-            <div>将音频直链（<code>isPageURL: false</code>）或视频页 URL（<code>isPageURL: true</code>，自动通过 <code>yt-dlp</code> 提取音频）转写为文字稿。</div>
+            <div><span data-zh>将音频直链（<code>isPageURL: false</code>）或视频页 URL（<code>isPageURL: true</code>，自动通过 <code>yt-dlp</code> 提取音频）转写为文字稿。</span><span data-en>Transcribe a direct audio URL (<code>isPageURL: false</code>) or a video page URL (<code>isPageURL: true</code>, audio extracted via <code>yt-dlp</code>) into text.</span></div>
           </li>
-          <li class="p-4 rounded-xl border border-bord-light dark:border-[#222]">
+          <li class="p-4 rounded-[10px] border border-bord dark:border-[#3a3a3d]">
             <div class="font-mono text-accent mb-1">grabby.tts.synthesize(text, &#123; voice?, stylePrompt? &#125;) → &#123; audio_url, duration_sec, bytes, provider, voice &#125;</div>
-            <div>将文本合成为 MP3 音频并由 Grabby 托管保存，返回可供阅读器直接播放的 <code>audio_url</code>。</div>
+            <div><span data-zh>将文本合成为 MP3 音频并由 Grabby 托管保存，返回可供阅读器直接播放的 <code>audio_url</code>。</span><span data-en>Synthesize text to MP3 hosted by Grabby and return an <code>audio_url</code> the reader can play directly.</span></div>
           </li>
         </ul>
       </section>
 
       <!-- 7. Return Format -->
       <section id="return-format" class="mb-16">
-        <h2 class="font-mono text-2xl font-semibold mb-4">7. 返回值、更新与删除</h2>
-        <p class="text-mute dark:text-[#999] mb-4 leading-relaxed">
-          每条返回的 item 都可以携带 <code class="font-mono">action</code>，控制写入内容库的行为。默认是 <code class="font-mono">upsert</code>：同一个 URL 再次抓取时会更新已有条目，而不是重复新增。
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4">
+          <span data-zh>7. 返回值、更新与删除</span><span data-en>7. Return values, updates &amp; deletes</span>
+        </h2>
+        <p class="text-mute dark:text-[#a1a1a6] mb-4 leading-relaxed">
+          <span data-zh>每条返回的 item 都可以携带 <code>action</code>，控制写入内容库的行为。默认是 <code>upsert</code>：同一个 URL 再次抓取时会更新已有条目，而不是重复新增。</span>
+          <span data-en>Each returned item can carry an <code>action</code> that controls how it is written to the library. The default is <code>upsert</code>: capturing the same URL again updates the existing item instead of inserting a duplicate.</span>
         </p>
-        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed mb-6"><code>{manifestReturnCode}</code></pre>
+        <pre class="p-5 rounded-[10px] bg-[#1c1c1e] text-[#e8e8ed] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed mb-6"><code>{manifestReturnCode}</code></pre>
 
-        <h3 class="font-mono text-xl font-semibold mb-3">action 写入协议</h3>
-        <div class="overflow-x-auto rounded-xl border border-bord-light dark:border-[#222] mb-6">
+        <h3 class="text-xl font-semibold mb-3">
+          <span data-zh>action 写入协议</span><span data-en>Action write protocol</span>
+        </h3>
+        <div class="overflow-x-auto rounded-[10px] border border-bord dark:border-[#3a3a3d] mb-6">
           <table class="w-full text-left text-sm">
-            <thead class="bg-surf-light dark:bg-[#161616] font-mono text-xs text-mute dark:text-[#888]">
+            <thead class="bg-surf-elevated dark:bg-[#2c2c2e] font-mono text-xs text-mute dark:text-[#a1a1a6]">
               <tr>
                 <th class="p-3">action</th>
-                <th class="p-3">行为</th>
-                <th class="p-3">适用场景</th>
+                <th class="p-3"><span data-zh>行为</span><span data-en>Behavior</span></th>
+                <th class="p-3"><span data-zh>适用场景</span><span data-en>Use case</span></th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-bord-light dark:divide-[#222] text-mute dark:text-[#aaa]">
+            <tbody class="divide-y divide-bord-light dark:divide-[#2f2f33] text-mute dark:text-[#a1a1a6]">
               <tr>
-                <td class="p-3 font-mono text-accent">upsert（默认）</td>
-                <td class="p-3">URL 不存在时新增；已存在时更新提供的字段并合并 metadata</td>
-                <td class="p-3">常规抓取、动态计数刷新、先写部分数据后补全</td>
+                <td class="p-3 font-mono text-accent"><span data-zh>upsert（默认）</span><span data-en>upsert (default)</span></td>
+                <td class="p-3"><span data-zh>URL 不存在时新增；已存在时更新提供的字段并合并 metadata</span><span data-en>Insert when the URL is new; update provided fields and merge metadata when it exists</span></td>
+                <td class="p-3"><span data-zh>常规抓取、动态计数刷新、先写部分数据后补全</span><span data-en>Regular captures, refreshing live counters, writing partial data then filling it in</span></td>
               </tr>
               <tr>
                 <td class="p-3 font-mono text-accent">update</td>
-                <td class="p-3">只更新已存在条目；条目不存在时跳过（不会新建）。url 必填，title / content 可以省略</td>
-                <td class="p-3">后续增量补全，例如只提交最新行情或最新点赞/收藏/评论数</td>
+                <td class="p-3"><span data-zh>只更新已存在条目；条目不存在时跳过（不会新建）。url 必填，title / content 可以省略</span><span data-en>Update an existing item only; skip if missing (never creates). url is required; title / content are optional</span></td>
+                <td class="p-3"><span data-zh>后续增量补全，例如只提交最新行情或最新点赞/收藏/评论数</span><span data-en>Incremental follow-ups, e.g. latest quotes or like/save/comment counts only</span></td>
               </tr>
               <tr>
                 <td class="p-3 font-mono text-accent">delete</td>
-                <td class="p-3">删除当前数据源中该 URL 的条目及其观测和 AI 分析记录；不会跨数据源误删</td>
-                <td class="p-3">清理下线股票、已删除帖子或失效条目</td>
+                <td class="p-3"><span data-zh>删除当前数据源中该 URL 的条目及其观测和 AI 分析记录；不会跨数据源误删</span><span data-en>Delete the item for this URL in the current source along with its observations and AI analyses; never deletes across sources</span></td>
+                <td class="p-3"><span data-zh>清理下线股票、已删除帖子或失效条目</span><span data-en>Clean up delisted stocks, deleted posts, or stale items</span></td>
               </tr>
             </tbody>
           </table>
         </div>
 
-        <p class="text-mute dark:text-[#999] mb-3 leading-relaxed">更新规则：</p>
-        <ul class="list-disc list-inside space-y-2 text-sm text-mute dark:text-[#aaa] mb-6">
-          <li>非空的 <code class="font-mono">title</code>、<code class="font-mono">summary</code>、<code class="font-mono">content</code>、<code class="font-mono">category</code>、<code class="font-mono">origin_source</code>、<code class="font-mono">published_at</code> 会覆盖旧值，内容变短也会更新；空字段保持原值。</li>
-          <li><code class="font-mono">metadata</code> 按键合并：新值覆盖旧值，<code class="font-mono">null</code> 删除该键，空字符串忽略。</li>
-          <li>更新不会改动已读、收藏、标签等用户状态；正文变化后会重新进入 AI 分析流程。</li>
-          <li>未提供 <code class="font-mono">published_at</code> 时不会把采集时间写成发布时间，工作台会按未知发布时间处理。</li>
-          <li>更新计数型 metadata（如 <code class="font-mono">liked_count</code>、<code class="font-mono">collected_count</code>、<code class="font-mono">comment_count</code>、<code class="font-mono">score</code> 等）会记录观测样本，供工作台计算增速。</li>
-          <li>只有本轮抓取结果中再次出现的 URL 才会更新；如果旧条目已经不在返回列表中，不会主动回访。</li>
+        <p class="text-mute dark:text-[#a1a1a6] mb-3 leading-relaxed">
+          <span data-zh>更新规则：</span><span data-en>Update rules:</span>
+        </p>
+        <ul class="list-disc list-inside space-y-2 text-sm text-mute dark:text-[#a1a1a6] mb-6">
+          <li>
+            <span data-zh>非空的 <code>title</code>、<code>summary</code>、<code>content</code>、<code>category</code>、<code>origin_source</code>、<code>published_at</code> 会覆盖旧值，内容变短也会更新；空字段保持原值。</span>
+            <span data-en>Non-empty <code>title</code>, <code>summary</code>, <code>content</code>, <code>category</code>, <code>origin_source</code>, <code>published_at</code> overwrite old values, including shorter content; empty fields keep their previous values.</span>
+          </li>
+          <li>
+            <span data-zh><code>metadata</code> 按键合并：新值覆盖旧值，<code>null</code> 删除该键，空字符串忽略。</span>
+            <span data-en><code>metadata</code> merges by key: new values overwrite old ones, <code>null</code> deletes the key, empty strings are ignored.</span>
+          </li>
+          <li>
+            <span data-zh>更新不会改动已读、收藏、标签等用户状态；正文变化后会重新进入 AI 分析流程。</span>
+            <span data-en>Updates never touch user state such as read, saved, or tags; changed body content re-enters AI analysis.</span>
+          </li>
+          <li>
+            <span data-zh>未提供 <code>published_at</code> 时不会把采集时间写成发布时间，工作台会按未知发布时间处理。</span>
+            <span data-en>If <code>published_at</code> is omitted, capture time is not written as publish time; Workspace treats it as unknown.</span>
+          </li>
+          <li>
+            <span data-zh>更新计数型 metadata（如 <code>liked_count</code>、<code>collected_count</code>、<code>comment_count</code>、<code>score</code> 等）会记录观测样本，供工作台计算增速。</span>
+            <span data-en>Updating counter metadata (such as <code>liked_count</code>, <code>collected_count</code>, <code>comment_count</code>, <code>score</code>) records observation samples for Workspace growth calculations.</span>
+          </li>
+          <li>
+            <span data-zh>只有本轮抓取结果中再次出现的 URL 才会更新；如果旧条目已经不在返回列表中，不会主动回访。</span>
+            <span data-en>Only URLs returned in the current capture are updated; items no longer in the returned list are not revisited.</span>
+          </li>
         </ul>
 
-        <h3 class="font-mono text-xl font-semibold mb-3">增量更新与删除示例</h3>
-        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{writeProtocolCode}</code></pre>
+        <h3 class="text-xl font-semibold mb-3">
+          <span data-zh>增量更新与删除示例</span><span data-en>Incremental update &amp; delete example</span>
+        </h3>
+        <pre class="p-5 rounded-[10px] bg-[#1c1c1e] text-[#e8e8ed] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{writeProtocolCode}</code></pre>
       </section>
 
       <!-- 8. Advanced Example -->
       <section id="advanced-example" class="mb-16">
-        <h2 class="font-mono text-2xl font-semibold mb-4">8. 综合示例（登录态浏览器 + AI + ASR/TTS）</h2>
-        <pre class="p-5 rounded-xl bg-[#0d1117] text-[#c9d1d9] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{browserAICode}</code></pre>
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4">
+          <span data-zh>8. 综合示例（登录态浏览器 + AI + ASR/TTS）</span>
+          <span data-en>8. Full example (signed-in browser + AI + ASR/TTS)</span>
+        </h2>
+        <pre class="p-5 rounded-[10px] bg-[#1c1c1e] text-[#e8e8ed] overflow-x-auto text-xs sm:text-sm font-mono leading-relaxed"><code>{browserAICode}</code></pre>
       </section>
 
       <!-- 9. Official Demo Plugins -->
       <section id="demo-plugins" class="mb-8">
-        <h2 class="font-mono text-2xl font-semibold mb-4">9. 官方示例插件目录</h2>
-        <p class="text-mute dark:text-[#999] mb-4 leading-relaxed">
-          你可以直接参考或下载仓库里的官方示例插件，复制到 Grabby 插件目录即可使用：
+        <h2 class="text-[22px] sm:text-[24px] font-semibold tracking-[-0.025em] mb-4">
+          <span data-zh>9. 官方示例插件目录</span><span data-en>9. Official example plugins</span>
+        </h2>
+        <p class="text-mute dark:text-[#a1a1a6] mb-4 leading-relaxed">
+          <span data-zh>你可以直接参考或下载仓库里的官方示例插件，复制到 Grabby 插件目录即可使用：</span>
+          <span data-en>Browse or download official example plugins from the repository and copy them into your Grabby plugin directory:</span>
         </p>
-        <div class="p-5 rounded-xl border border-bord-light dark:border-[#222] bg-surf-light/50 dark:bg-[#141414] space-y-3 text-sm">
+        <div class="p-5 rounded-[10px] border border-bord dark:border-[#3a3a3d] bg-surf-elevated dark:bg-[#2c2c2e] space-y-4 text-sm">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <div class="font-mono font-semibold text-accent">plugins/github_issues.js</div>
-              <div class="text-mute dark:text-[#aaa]">监控一个或多个 GitHub 仓库的 Issue 更新（支持状态/标签筛选、过滤 PR、可选 GitHub Token）。</div>
+              <div class="font-semibold text-accent">plugins/github_issues.js</div>
+              <div class="text-mute dark:text-[#a1a1a6]">
+                <span data-zh>监控一个或多个 GitHub 仓库的 Issue 更新（支持状态/标签筛选、过滤 PR、可选 GitHub Token）。</span>
+                <span data-en>Track issue updates across one or more GitHub repositories (state/label filters, PR exclusion, optional GitHub token).</span>
+              </div>
             </div>
             <a
               href="https://github.com/gusibi/grabby/blob/main/plugins/github_issues.js"
               target="_blank"
               rel="noopener"
-              class="font-mono text-xs px-3 py-1.5 rounded-lg border border-bord-light dark:border-[#2a2a2a] hover:border-accent hover:text-accent transition-colors"
-            >查看源码 →</a>
+              class="font-mono text-xs px-3 py-1.5 rounded-lg border border-bord dark:border-[#3a3a3d] hover:border-accent hover:text-accent transition-colors"
+            ><span data-zh>查看源码 →</span><span data-en>View source →</span></a>
           </div>
-          <div class="pt-2 border-t border-bord-light dark:border-[#222]">
+          <div class="pt-4 border-t border-bord dark:border-[#3a3a3d] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="font-semibold text-accent">plugins/hacker_news.js</div>
+              <div class="text-mute dark:text-[#a1a1a6]">
+                <span data-zh>抓取 Hacker News 热门 / 最新 / 最佳榜单，并用真实浏览器分批加载外链原文正文（带最低分、时间范围与时间预算配置）。</span>
+                <span data-en>Fetch Hacker News top / new / best stories and load external article bodies in batches with a real browser (minimum score, time range, and time budget settings).</span>
+              </div>
+            </div>
+            <a
+              href="https://github.com/gusibi/grabby/blob/main/plugins/hacker_news.js"
+              target="_blank"
+              rel="noopener"
+              class="font-mono text-xs px-3 py-1.5 rounded-lg border border-bord dark:border-[#3a3a3d] hover:border-accent hover:text-accent transition-colors"
+            ><span data-zh>查看源码 →</span><span data-en>View source →</span></a>
+          </div>
+          <div class="pt-4 border-t border-bord dark:border-[#3a3a3d] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="font-semibold text-accent">plugins/market_digest.js</div>
+              <div class="text-mute dark:text-[#a1a1a6]">
+                <span data-zh>按时段生成行情摘要：早盘美股与金价、午盘与收盘的 A 股和港股；多级备用数据源，同一时段每天只保留一张卡片。</span>
+                <span data-en>Generate timed market summaries: US pre-market and gold, midday and close for A-shares and Hong Kong stocks; multiple fallback data sources, one card per period per day.</span>
+              </div>
+            </div>
+            <a
+              href="https://github.com/gusibi/grabby/blob/main/plugins/market_digest.js"
+              target="_blank"
+              rel="noopener"
+              class="font-mono text-xs px-3 py-1.5 rounded-lg border border-bord dark:border-[#3a3a3d] hover:border-accent hover:text-accent transition-colors"
+            ><span data-zh>查看源码 →</span><span data-en>View source →</span></a>
+          </div>
+          <div class="pt-4 border-t border-bord dark:border-[#3a3a3d] flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div class="font-semibold text-accent">plugins/monid.js</div>
+              <div class="text-mute dark:text-[#a1a1a6]">
+                <span data-zh>从 YouTube、TikTok、Reddit、X、小红书和抖音收集选题；默认只允许免费运行，无浏览器、无第三方代理。</span>
+                <span data-en>Collect topics from YouTube, TikTok, Reddit, X, Xiaohongshu, and Douyin; runs free by default with no browser and no third-party proxy.</span>
+              </div>
+            </div>
+            <a
+              href="https://github.com/gusibi/grabby/blob/main/plugins/monid.js"
+              target="_blank"
+              rel="noopener"
+              class="font-mono text-xs px-3 py-1.5 rounded-lg border border-bord dark:border-[#3a3a3d] hover:border-accent hover:text-accent transition-colors"
+            ><span data-zh>查看源码 →</span><span data-en>View source →</span></a>
+          </div>
+          <div class="pt-3 border-t border-bord dark:border-[#3a3a3d]">
             <a
               href="https://github.com/gusibi/grabby/tree/main/plugins"
               target="_blank"
               rel="noopener"
               class="font-mono text-xs text-accent hover:underline"
-            >浏览全部示例插件目录（github.com/gusibi/grabby/tree/main/plugins） →</a>
+            ><span data-zh>浏览全部示例插件目录（github.com/gusibi/grabby/tree/main/plugins） →</span><span data-en>Browse all example plugins (github.com/gusibi/grabby/tree/main/plugins) →</span></a>
           </div>
         </div>
       </section>

@@ -89,6 +89,7 @@ func (h *AIHandlers) HandleQuality(c echo.Context) error {
 		Since:             since,
 		Limit:             limit,
 		Cursor:            c.QueryParam("cursor"),
+		OmitContent:       !includeContentParam(c),
 	})
 	if err != nil {
 		h.logger.Error("Failed to query quality items", zap.Error(err))
@@ -136,6 +137,7 @@ func (h *AIHandlers) HandleItems(c echo.Context) error {
 		ScoreMin:          scoreMin,
 		Limit:             limit,
 		Cursor:            c.QueryParam("cursor"),
+		OmitContent:       !includeContentParam(c),
 	})
 	if err != nil {
 		h.logger.Error("Failed to query AI items", zap.Error(err))

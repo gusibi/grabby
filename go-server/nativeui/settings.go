@@ -65,7 +65,7 @@ func (a *App) settingsView() ui.Element {
 					a.pluginsSettingsTab()
 
 				case "models":
-					a.settingsSection(tr("AI Models"), tr("Configure analysis routing and provider profiles. Save to apply changes."), func() {
+					a.settingsSection(tr("AI Models"), tr("The active provider and model are shown at the top. Expand a profile to edit its details; save to apply changes."), func() {
 						a.aiSettingsBody()
 					})
 
@@ -191,6 +191,7 @@ func (a *App) settingsView() ui.Element {
 						}))
 					})
 					a.browserTimeoutSection()
+					a.retentionSection()
 					a.settingsSection(tr("Service status"), tr("HTTP, WebSocket and MCP start with the app. Closing the window keeps it in the tray; quit from the tray to stop the server."), func() {
 						status := tr("Running")
 						if a.health.Status != "" && a.health.Status != "ok" {
@@ -271,6 +272,61 @@ func (a *App) saveWebsocketTimeout(seconds int) {
 	})
 	config.GetSettings().SetWebsocketTimeoutSeconds(clamped)
 	a.notify(fmt.Sprintf(tr("Default timeout updated to %d seconds."), clamped))
+}
+
+// retentionSection configures how many days of collected items and
+// operational history are kept. Workspace data is always preserved.
+func (a *App) retentionSection() {
+	if a.retentionDays <= 0 {
+		a.retentionDays = config.DefaultRetentionDays
+	}
+	if a.retentionInput == "" {
+		a.retentionInput = fmt.Sprintf("%d", a.retentionDays)
+	}
+	presets := []int{10, 30, 50, 90}
+	a.settingsSection(
+		tr("Data retention"),
+		tr("How long to keep collected items, fetch logs and caches. Workspace drafts, published posts and favorited items are always kept, together with the raw items they cite. Daily cleanup runs at 03:00 and on launch."),
+		func() {
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+				for _, days := range presets {
+					days := days
+					label := fmt.Sprintf("%dd", days)
+					if a.retentionDays == days {
+						primaryButton(label, false).Style(s.FontSize(12)).OnClick(a.action(func() {
+							a.saveRetentionDays(days)
+						}))
+					} else {
+						quietButton(label).Style(s.FontSize(12)).OnClick(a.action(func() {
+							a.saveRetentionDays(days)
+						}))
+					}
+				}
+				textInput(&a.retentionInput).Placeholder("30").Style(s.Width(72), s.Font("monospace"))
+				ui.Text(tr("days")).Style(s.FontSize(12), s.TextColor(textSoft()))
+				quietButton(tr("Save")).Style(s.FontSize(12)).OnClick(a.action(func() {
+					parsed, err := strconv.Atoi(strings.TrimSpace(a.retentionInput))
+					if err != nil {
+						a.notifyErr(tr("Enter a whole number between 1 and 3650 days."))
+						return
+					}
+					a.saveRetentionDays(parsed)
+				}))
+			})
+			hint(tr("Range: 1–3650 days (default 30). Older unused recommendations are cleaned up; workspace data is never deleted."))
+		},
+	)
+}
+
+func (a *App) saveRetentionDays(days int) {
+	clamped := config.ClampRetentionDays(days)
+	a.retentionDays = clamped
+	a.retentionInput = fmt.Sprintf("%d", clamped)
+	a.desktop.RetentionDays = clamped
+	a.saveDesktopPrefs(func(cfg *config.DesktopSettings) {
+		cfg.RetentionDays = clamped
+	})
+	a.notify(fmt.Sprintf(tr("Retention updated to %d days."), clamped))
 }
 
 // asrSection draws the speech-to-text card: mode, endpoint, and the local

@@ -1,20 +1,30 @@
 # Grabby
 
-Grabby is a local-first content desk for the desktop. It captures any webpage as clean Markdown using a real Chrome browser, collects RSS feeds and platforms (X, Reddit, Xiaohongshu), and uses AI to score, summarize, categorize and turn everything into a daily briefing. Data is stored locally in SQLite. It also supports MCP (Model Context Protocol) for AI agent integration.
+Grabby is a local-first creator workspace and content desk for the desktop. It captures any webpage as clean Markdown using a real Chrome browser with your login sessions, collects RSS feeds and platforms (X, Reddit, Xiaohongshu, YouTube), and turns them into a ranked topic board with AI research and drafting.
+
+The Creator Workspace clusters multi-platform stories locally with zero-token deterministic scoring (sources, heat, growth, freshness, quality, with tunable weights), freezes a daily board with 30 days of history and follow-up evidence, and helps you go from topic to publish with AI angles, sentence-cited drafts, platform-fit rewrites, reusable templates, a card studio and post-publish review. Capture, an in-app reader, scheduled AI briefings and spoken podcasts (MiMo TTS / Edge TTS) are built in. Data is stored locally in SQLite. It also supports MCP (Streamable HTTP + stdio bridge) for AI agent integration.
 
 ## Pages
 - Home: https://grabby.eztoolab.com/
+- Creator Workspace: https://grabby.eztoolab.com/workspace
 - Setup Guide: https://grabby.eztoolab.com/setup
 - API Reference: https://grabby.eztoolab.com/api
+- Plugins: https://grabby.eztoolab.com/plugins
 
 ## Key Features
-- Extract any webpage to clean Markdown via real browser rendering, with login sessions preserved
-- Full-page screenshots
-- RSS / API / web source subscriptions with scheduled collection
-- Platform collection for X, Reddit and Xiaohongshu
-- YouTube videos without captions transcribed automatically (local Whisper or cloud ASR)
+- Creator Workspace: local zero-token clustering of multi-platform topics with tunable scoring weights (Trend / Quality presets)
+- Frozen daily board: today / yesterday / date picker, multi-day unwritten topics to-do, follow-up evidence, worth-doing / irrelevant marks
+- AI classification, topic ideas, comment demand signals and drafting with sentence-level citations, verification flags and platform-fit rewrites (X / Xiaohongshu / WeChat)
+- Writing templates extracted from a leading post, a card studio canvas exporting high-resolution PNGs, save/conflict/failure recovery
+- Extract any webpage to clean Markdown via real Chrome rendering, with login sessions preserved
+- Xiaohongshu image mirroring and a managed local media proxy
+- Full-page screenshots and in-page fetch / SPA XHR interception
+- RSS / API / web and JavaScript plugin sources (official plugins: GitHub Issues, Hacker News, Market Digest, Monid)
+- Platform collection for X, Reddit, Xiaohongshu and YouTube; uncaptioned YouTube videos transcribed automatically (local Whisper or cloud ASR)
 - AI scoring, categorization, summaries and tags, with an online models.dev catalog
 - In-app reader with full-text translation and AI insight / follow-up chat
-- Scheduled AI morning / evening daily briefings, capped at 20 must-read items
-- MCP protocol support for AI agents
+- Interest profile, curation rules, custom feeds and East Asian typography
+- Scheduled AI morning / evening daily briefings (default 08:30 auto-refresh, catch-up on launch/wake)
+- Daily spoken podcast via MiMo-V2.5-TTS (9 voices), Edge TTS fallback, or custom OpenAI-compatible providers
+- HTTP API (/open/api read-only + authenticated /api), MCP tools and WebSocket protocol, independently toggleable
 - Self-contained Go desktop app with local SQLite storage

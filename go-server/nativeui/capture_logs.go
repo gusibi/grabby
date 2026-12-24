@@ -120,10 +120,8 @@ func (a *App) captureLogFilterButton(label, value string, count int) ui.Element 
 		style.Radius(8),
 		style.FontSize(13),
 		style.FontWeight(550),
-		ui.Animate(&ui.Transition{
-			Animation: ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut},
-			Colors:    true,
-		}),
+		ui.Animate(microTransition()),
+		style.Pressed(style.Scale(0.97)),
 	)
 	if selected {
 		b.Style(style.Background(style.Palette.Accent), style.TextColor(style.Palette.AccentText))
@@ -235,13 +233,15 @@ func (a *App) captureLogsDialog() {
 	c := ui.Current()
 	t := c.Theme()
 	visible, success, failed := a.captureFiltered()
-	ui.Dialog(a.dialogOpen(&a.captureLogsOpen), func(panel ui.Element) {
+	ui.DialogBase(a.dialogOpen(&a.captureLogsOpen), func(backdrop, panel ui.Element) {
 		title := tr("Capture log")
-		panel.Label(title).Style(
+		dialogBackdrop(backdrop)
+		panel.Label(title)
+		dialogChrome(panel,
 			style.Width(func() float32 { return c.Size().Get().Width - 32 }),
 			style.Height(func() float32 { return c.Size().Get().Height - 48 }),
 			style.MinWidth(0), style.MaxWidth(780), style.MaxHeight(620),
-			style.Align(style.Stretch), style.Gap(12), style.Overflow(style.Clip),
+			style.Align(style.Stretch), style.Overflow(style.Clip),
 		)
 
 		ui.Row().Style(style.Gap(12), style.Align(style.Center), style.NoShrink(true)).Children(func() {

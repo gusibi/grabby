@@ -17,7 +17,7 @@ const userInterestProfileKey = "user_interest_profile"
 // --- Custom Feeds ---
 
 func (d *Database) ListCustomFeeds() ([]curation.CustomFeed, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT id, name, icon, filter_json, sort_order, created_at, updated_at
 		FROM custom_feeds
 		ORDER BY sort_order ASC, created_at ASC
@@ -79,7 +79,7 @@ func (d *Database) DeleteCustomFeed(id string) error {
 // --- Curation Rules ---
 
 func (d *Database) ListCurationRules() ([]curation.CurationRule, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT id, name, enabled, priority, match_type, match_value, action, action_value, created_at, updated_at
 		FROM curation_rules
 		ORDER BY priority DESC, id ASC
@@ -167,7 +167,7 @@ func (d *Database) ListRecentFeedback(limit int) ([]curation.UserFeedback, error
 	if limit <= 0 {
 		limit = 30
 	}
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT f.id, f.item_id, f.action, f.target_value,
 		       COALESCE(i.title, ''), COALESCE(i.origin_source, ''), f.created_at
 		FROM user_feedback f
@@ -286,7 +286,7 @@ func (d *Database) UpdateSourceHealth(sourceID, status, errMsg string) error {
 			state = "auth_expired"
 		}
 		var prev int
-		_ = d.db.QueryRow(`SELECT COALESCE(consecutive_failures, 0) FROM sources WHERE id = ?`, sourceID).Scan(&prev)
+		_ = d.rdb.QueryRow(`SELECT COALESCE(consecutive_failures, 0) FROM sources WHERE id = ?`, sourceID).Scan(&prev)
 		next := prev + 1
 		if state != "auth_expired" && next >= 2 {
 			state = "error"
@@ -302,7 +302,7 @@ func (d *Database) UpdateSourceHealth(sourceID, status, errMsg string) error {
 
 // ListUnhealthySources returns enabled sources whose health_state is not 'ok'.
 func (d *Database) ListUnhealthySources() ([]source.Source, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT id, name, type, url, schedule, enabled, default_category, config,
 		       last_etag, last_modified, last_fetch_at, last_fetch_status,
 		       COALESCE(consecutive_failures, 0), COALESCE(health_state, 'ok'), COALESCE(health_message, ''),

@@ -169,3 +169,49 @@ func TestDesktopSettingsTogglesCapabilitiesLive(t *testing.T) {
 		t.Fatalf("rejected save changed settings: api=%v mcp=%v", settings.ServeAPI(), settings.ServeMCP())
 	}
 }
+
+func TestDesktopSettingsRetentionDays(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", dir)
+	t.Setenv("DATA_RETENTION_DAYS", "")
+
+	settings := &config.Settings{DesktopMode: true}
+	e := echo.New()
+	api := e.Group("/api")
+	registerDesktopSettings(api, Dependencies{Settings: settings}, newAdminAuth(settings))
+
+	get := func() map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/desktop/settings", nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("get status = %d", rec.Code)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := get()["retention_days"]; got != float64(config.DefaultRetentionDays) {
+		t.Fatalf("default retention_days = %v", got)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/desktop/settings", strings.NewReader(`{"retention_days":50}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("post status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var out map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out["retention_days"] != float64(50) {
+		t.Fatalf("response retention_days = %v", out["retention_days"])
+	}
+	if got := config.LoadDesktopSettings().RetentionDays; got != 50 {
+		t.Fatalf("persisted retention_days = %d", got)
+	}
+}

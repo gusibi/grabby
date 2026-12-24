@@ -288,6 +288,7 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			"api_enabled":               cfg.ServeAPI(),
 			"mcp_enabled":               cfg.ServeMCP(),
 			"websocket_timeout_seconds": cfg.WebsocketTimeout(),
+			"retention_days":            cfg.RetentionDaysValue(),
 		}
 	}
 
@@ -302,6 +303,7 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			APIEnabled              *bool   `json:"api_enabled"`
 			MCPEnabled              *bool   `json:"mcp_enabled"`
 			WebsocketTimeoutSeconds *int    `json:"websocket_timeout_seconds"`
+			RetentionDays           *int    `json:"retention_days"`
 		}
 		if err := c.Bind(&req); err != nil {
 			return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": "invalid request body"})
@@ -326,6 +328,9 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			}
 			if req.WebsocketTimeoutSeconds != nil {
 				cfg.WebsocketTimeoutSeconds = config.ClampWebsocketTimeoutSeconds(*req.WebsocketTimeoutSeconds)
+			}
+			if req.RetentionDays != nil {
+				cfg.RetentionDays = config.ClampRetentionDays(*req.RetentionDays)
 			}
 			if cfg.ExternalEnabled && cfg.APIToken == "" {
 				return missingToken

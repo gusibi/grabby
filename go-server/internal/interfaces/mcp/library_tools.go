@@ -71,6 +71,7 @@ func registerLibraryTools(mcpSvr *server.MCPServer, db *sqlite.Database, scraper
 			Q:              params.Query,
 			Cursor:         params.Cursor,
 			Limit:          params.Limit,
+			OmitContent:    false, // Chars reports content length
 		}
 		if params.Starred {
 			one := 1
@@ -234,6 +235,7 @@ func registerLibraryTools(mcpSvr *server.MCPServer, db *sqlite.Database, scraper
 			ScoreMin:    params.ScoreMin,
 			Days:        params.Days,
 			Limit:       params.Limit,
+			OmitContent: !includeContent,
 		})
 		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("feed_query failed: %s", err.Error())), nil
@@ -287,17 +289,17 @@ func registerLibraryTools(mcpSvr *server.MCPServer, db *sqlite.Database, scraper
 			includeContent = *params.IncludeContent
 		}
 
-		items, _, err := db.QueryUnifiedFeed(item.ItemsFilter{ScoreMin: scoreMin, Days: days, Limit: 100})
+		items, _, err := db.QueryUnifiedFeed(item.ItemsFilter{ScoreMin: scoreMin, Days: days, Limit: 100, OmitContent: !includeContent})
 		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("feed_daily_picks failed: %s", err.Error())), nil
 		}
 		if len(items) == 0 && !explicitDays {
 			days = 3
-			items, _, _ = db.QueryUnifiedFeed(item.ItemsFilter{ScoreMin: scoreMin, Days: days, Limit: 100})
+			items, _, _ = db.QueryUnifiedFeed(item.ItemsFilter{ScoreMin: scoreMin, Days: days, Limit: 100, OmitContent: !includeContent})
 		}
 		if len(items) == 0 && !explicitScore && scoreMin > 0 {
 			scoreMin = 0
-			items, _, _ = db.QueryUnifiedFeed(item.ItemsFilter{ScoreMin: 0, Days: days, Limit: 100})
+			items, _, _ = db.QueryUnifiedFeed(item.ItemsFilter{ScoreMin: 0, Days: days, Limit: 100, OmitContent: !includeContent})
 		}
 
 		sort.SliceStable(items, func(i, j int) bool {

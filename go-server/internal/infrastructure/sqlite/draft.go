@@ -11,7 +11,7 @@ import (
 
 func (d *Database) WorkspaceScheduled(id int64, date string) (bool, error) {
 	var done bool
-	err := d.db.QueryRow("SELECT EXISTS(SELECT 1 FROM workspace_runs WHERE workspace_id=? AND slot=?)", id, date).Scan(&done)
+	err := d.rdb.QueryRow("SELECT EXISTS(SELECT 1 FROM workspace_runs WHERE workspace_id=? AND slot=?)", id, date).Scan(&done)
 	return done, err
 }
 func (d *Database) EditDraft(workspace int64, e curation.DraftEdit) (curation.Result, error) {
@@ -27,7 +27,7 @@ func (d *Database) EditDraft(workspace int64, e curation.DraftEdit) (curation.Re
 	if len(e.Title) > 2000 || len(e.Draft) > 500000 || len(e.Link) > 4096 {
 		return r, fmt.Errorf("稿件或链接过长")
 	}
-	err := d.db.QueryRow("SELECT payload FROM workspace_results WHERE workspace_id=? AND id=?", workspace, e.ID).Scan(&raw)
+	err := d.rdb.QueryRow("SELECT payload FROM workspace_results WHERE workspace_id=? AND id=?", workspace, e.ID).Scan(&raw)
 	if err != nil || json.Unmarshal([]byte(raw), &r) != nil || !r.IsDraft() || r.Revision != e.Revision {
 		return r, fmt.Errorf("稿件不存在或已更新，请重新载入")
 	}

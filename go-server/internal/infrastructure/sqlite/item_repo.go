@@ -45,8 +45,12 @@ func (d *Database) GetScrapedItems(f ItemsFilter) ([]ScrapedItem, string, error)
 		f.Limit = 20
 	}
 
+	contentCol := "i.content"
+	if f.OmitContent {
+		contentCol = "''"
+	}
 	query := `
-		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}')
+		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, ` + contentCol + `, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}')
 		FROM scraped_items i
 		JOIN sources s ON i.source_id = s.id
 		WHERE COALESCE(i.muted, 0) = 0
@@ -122,7 +126,7 @@ func (d *Database) GetScrapedItems(f ItemsFilter) ([]ScrapedItem, string, error)
 	query += " ORDER BY COALESCE(i.published_at, i.fetched_at) DESC, i.id DESC LIMIT ?"
 	args = append(args, f.Limit+1) // fetch one extra to see if there is a next page
 
-	rows, err := d.db.Query(query, args...)
+	rows, err := d.rdb.Query(query, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -162,7 +166,7 @@ func (d *Database) GetScrapedItems(f ItemsFilter) ([]ScrapedItem, string, error)
 func (d *Database) GetScrapedItem(id int64) (*ScrapedItem, error) {
 	var item ScrapedItem
 	var pubAt sql.NullTime
-	err := d.db.QueryRow(`
+	err := d.rdb.QueryRow(`
 		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}')
 		FROM scraped_items i
 		JOIN sources s ON i.source_id = s.id
@@ -302,7 +306,7 @@ func (d *Database) UpsertScrapedItem(item ScrapedItem) (int64, bool, error) {
 
 	var existingID int64
 	var existingContent string
-	err = d.db.QueryRow("SELECT id, COALESCE(content, '') FROM scraped_items WHERE url = ?", item.URL).Scan(&existingID, &existingContent)
+	err = d.rdb.QueryRow("SELECT id, COALESCE(content, '') FROM scraped_items WHERE url = ?", item.URL).Scan(&existingID, &existingContent)
 	if err != nil {
 		return 0, false, err
 	}
@@ -347,7 +351,7 @@ func (d *Database) UpsertProviderItem(item ScrapedItem, allowCreate bool) (id in
 	var existingOrigin, existingTitle, existingSummary, existingContent, existingCategory, existingMeta string
 	var existingPub sql.NullTime
 	query := func() error {
-		return d.db.QueryRow(`
+		return d.rdb.QueryRow(`
 			SELECT id, COALESCE(origin_source, ''), title, COALESCE(summary, ''), COALESCE(content, ''),
 			       COALESCE(category, ''), published_at, COALESCE(metadata, '{}')
 			FROM scraped_items WHERE url = ?
@@ -528,7 +532,7 @@ func (d *Database) UpdateSourceItemMedia(sourceID, url, category, metadata strin
 		return nil
 	}
 	var existingRaw string
-	err := d.db.QueryRow(
+	err := d.rdb.QueryRow(
 		`SELECT COALESCE(metadata, '{}') FROM scraped_items WHERE source_id = ? AND url = ? LIMIT 1`,
 		sourceID, url,
 	).Scan(&existingRaw)
@@ -664,8 +668,12 @@ func (d *Database) QueryUnifiedFeed(f ItemsFilter) ([]ScrapedItemWithAI, string,
 		f.Limit = 100
 	}
 
+	contentCol := "i.content"
+	if f.OmitContent {
+		contentCol = "''"
+	}
 	query := `
-		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}'),
+		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, ` + contentCol + `, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}'),
 		       a.ai_category, a.ai_subcategory, a.quality_score, a.ai_summary, a.ai_comment, a.ai_tags, a.model_used, a.processed_at
 		FROM scraped_items i
 		JOIN sources s ON i.source_id = s.id
@@ -736,7 +744,7 @@ func (d *Database) QueryUnifiedFeed(f ItemsFilter) ([]ScrapedItemWithAI, string,
 	query += " ORDER BY COALESCE(i.published_at, i.fetched_at) DESC, i.id DESC LIMIT ?"
 	args = append(args, f.Limit+1)
 
-	rows, err := d.db.Query(query, args...)
+	rows, err := d.rdb.Query(query, args...)
 	if err != nil {
 		return nil, "", err
 	}
@@ -767,7 +775,7 @@ func (d *Database) QueryUnifiedFeed(f ItemsFilter) ([]ScrapedItemWithAI, string,
 
 // GetScrapedItemWithAI fetches a single item along with optional AI analysis.
 func (d *Database) GetScrapedItemWithAI(id int64) (*ScrapedItemWithAI, error) {
-	row := d.db.QueryRow(`
+	row := d.rdb.QueryRow(`
 		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category, s.category, i.published_at, i.fetched_at, i.read_status, i.starred, i.tags, COALESCE(i.metadata, '{}'),
 		       a.ai_category, a.ai_subcategory, a.quality_score, a.ai_summary, a.ai_comment, a.ai_tags, a.model_used, a.processed_at
 		FROM scraped_items i
@@ -795,96 +803,41 @@ func (d *Database) ToggleItemStarred(id int64, starred int) error {
 	return err
 }
 
-// CleanupOldData enforces the retention policy for ingested content.
-//
-//   - scraped_items fetched more than 30 days ago are deleted, except items the
-//     user starred.
-//   - the AI analyses of those deleted items are removed alongside them (done
-//     explicitly rather than relying only on ON DELETE CASCADE).
-//   - fetch_logs older than 30 days are deleted.
-//
-// AI daily reports (ai_daily_reports) and webpage extract captures
-// (extract_cache) are derived history, not raw ingested data, so they are
-// deliberately kept.
-func (d *Database) CleanupOldData() error {
-	const staleItemCond = `
-		fetched_at < datetime('now', '-30 days')
-		AND starred = 0`
-
-	tx, err := d.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-
-	// Clear AI scores first so no orphaned analyses survive even if foreign
-	// key cascades are disabled.
-	if _, err := tx.Exec(`
-		DELETE FROM ai_analyses
-		WHERE item_id IN (SELECT id FROM scraped_items WHERE ` + staleItemCond + `)
-	`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(`
-		DELETE FROM scraped_items
-		WHERE ` + staleItemCond + `
-	`); err != nil {
-		return err
-	}
-
-	// Fetch logs are operational history with no long-term value.
-	if _, err := tx.Exec(`
-		DELETE FROM fetch_logs
-		WHERE started_at < datetime('now', '-30 days')
-	`); err != nil {
-		return err
-	}
-
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-
-	// Reclaim space (VACUUM cannot run inside a transaction).
-	_, err = d.db.Exec("VACUUM")
-	return err
-}
-
 // --- Item Stats helpers ---
 
 func (d *Database) CountItems() (int, error) {
 	var count int
-	err := d.db.QueryRow("SELECT COUNT(*) FROM scraped_items").Scan(&count)
+	err := d.rdb.QueryRow("SELECT COUNT(*) FROM scraped_items").Scan(&count)
 	return count, err
 }
 
 func (d *Database) CountUnreadItems() (int, error) {
 	var count int
-	err := d.db.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE read_status = 0").Scan(&count)
+	err := d.rdb.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE read_status = 0").Scan(&count)
 	return count, err
 }
 
 func (d *Database) CountReadLaterItems() (int, error) {
 	var count int
-	err := d.db.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE read_status = 2 AND COALESCE(muted, 0) = 0").Scan(&count)
+	err := d.rdb.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE read_status = 2 AND COALESCE(muted, 0) = 0").Scan(&count)
 	return count, err
 }
 
 func (d *Database) CountStarredItems() (int, error) {
 	var count int
-	err := d.db.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE starred = 1").Scan(&count)
+	err := d.rdb.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE starred = 1").Scan(&count)
 	return count, err
 }
 
 // CountItemsSince counts the items fetched at or after t.
 func (d *Database) CountItemsSince(t time.Time) (int, error) {
 	var count int
-	err := d.db.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE datetime(fetched_at) >= datetime(?)", utcTimestamp(t)).Scan(&count)
+	err := d.rdb.QueryRow("SELECT COUNT(*) FROM scraped_items WHERE datetime(fetched_at) >= datetime(?)", utcTimestamp(t)).Scan(&count)
 	return count, err
 }
 
 func (d *Database) CountItemsByCategory() (map[string]int, error) {
-	rows, err := d.db.Query("SELECT category, COUNT(*) FROM scraped_items GROUP BY category")
+	rows, err := d.rdb.Query("SELECT category, COUNT(*) FROM scraped_items GROUP BY category")
 	if err != nil {
 		return nil, err
 	}
@@ -902,7 +855,7 @@ func (d *Database) CountItemsByCategory() (map[string]int, error) {
 }
 
 func (d *Database) CountItemsBySourceCategory() (map[string]int, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT s.category, COUNT(*) 
 		FROM scraped_items si 
 		JOIN sources s ON si.source_id = s.id 
@@ -926,7 +879,7 @@ func (d *Database) CountItemsBySourceCategory() (map[string]int, error) {
 }
 
 func (d *Database) GetDistinctSourceCategories() ([]string, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT DISTINCT s.category 
 		FROM scraped_items si 
 		JOIN sources s ON si.source_id = s.id 
@@ -947,7 +900,7 @@ func (d *Database) GetDistinctSourceCategories() ([]string, error) {
 }
 
 func (d *Database) CountItemsBySource() ([]SourceCount, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT s.id, s.name, COUNT(i.id) AS total,
 		       COALESCE(SUM(CASE WHEN i.read_status = 0 THEN 1 ELSE 0 END), 0) AS unread
 		FROM sources s
@@ -971,23 +924,110 @@ func (d *Database) CountItemsBySource() ([]SourceCount, error) {
 	return counts, rows.Err()
 }
 
+// ItemStats is the aggregate payload for GET /open/api/stats. Collecting it
+// in one repo call lets the handler use the reader pool and drops the 9
+// sequential count queries to three scans.
+type ItemStats struct {
+	TotalCount           int
+	UnreadCount          int
+	ReadLaterCount       int
+	StarredCount         int
+	TodayCount           int
+	Categories           map[string]int
+	SourceCategories     []string
+	SourceCategoryUnread map[string]int
+	SourceCounts         []SourceCount
+}
+
+func (d *Database) GetStats(dayStart time.Time) (*ItemStats, error) {
+	s := &ItemStats{Categories: map[string]int{}, SourceCategoryUnread: map[string]int{}}
+
+	// One pass over scraped_items for the five counters.
+	if err := d.rdb.QueryRow(`
+		SELECT COUNT(*),
+		       COALESCE(SUM(CASE WHEN read_status = 0 THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN read_status = 2 AND COALESCE(muted, 0) = 0 THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN starred = 1 THEN 1 ELSE 0 END), 0),
+		       COALESCE(SUM(CASE WHEN datetime(fetched_at) >= datetime(?) THEN 1 ELSE 0 END), 0)
+		FROM scraped_items
+	`, utcTimestamp(dayStart)).Scan(
+		&s.TotalCount, &s.UnreadCount, &s.ReadLaterCount, &s.StarredCount, &s.TodayCount,
+	); err != nil {
+		return nil, err
+	}
+
+	rows, err := d.rdb.Query("SELECT category, COUNT(*) FROM scraped_items GROUP BY category")
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var category string
+		var count int
+		if err := rows.Scan(&category, &count); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		s.Categories[category] = count
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, err
+	}
+	rows.Close()
+
+	// One source scan yields per-source totals plus the source-category unread
+	// map and distinct categories that previously took three separate queries.
+	rows, err = d.rdb.Query(`
+		SELECT s.id, s.name, s.category, COUNT(i.id) AS total,
+		       COALESCE(SUM(CASE WHEN i.read_status = 0 THEN 1 ELSE 0 END), 0) AS unread
+		FROM sources s
+		LEFT JOIN scraped_items i ON i.source_id = s.id
+		GROUP BY s.id, s.name, s.category
+		ORDER BY unread DESC, total DESC, s.name ASC
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	seenCategory := map[string]bool{}
+	for rows.Next() {
+		var c SourceCount
+		var sourceCategory string
+		if err := rows.Scan(&c.ID, &c.Name, &sourceCategory, &c.Total, &c.Unread); err != nil {
+			return nil, err
+		}
+		s.SourceCounts = append(s.SourceCounts, c)
+		if c.Unread > 0 {
+			s.SourceCategoryUnread[sourceCategory] += c.Unread
+		}
+		if c.Total > 0 && !seenCategory[sourceCategory] {
+			seenCategory[sourceCategory] = true
+			s.SourceCategories = append(s.SourceCategories, sourceCategory)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
 func (d *Database) GetLatestScrapedItem() (int64, string, error) {
 	var id int64
 	var title string
-	err := d.db.QueryRow("SELECT id, title FROM scraped_items ORDER BY id DESC LIMIT 1").Scan(&id, &title)
+	err := d.rdb.QueryRow("SELECT id, title FROM scraped_items ORDER BY id DESC LIMIT 1").Scan(&id, &title)
 	return id, title, err
 }
 
 func (d *Database) GetScrapedItemByURL(url string) (int64, string, error) {
 	var id int64
 	var title string
-	err := d.db.QueryRow("SELECT id, title FROM scraped_items WHERE url = ?", url).Scan(&id, &title)
+	err := d.rdb.QueryRow("SELECT id, title FROM scraped_items WHERE url = ?", url).Scan(&id, &title)
 	return id, title, err
 }
 
 func (d *Database) ItemExistsByURL(url string) (bool, error) {
 	var exists bool
-	err := d.db.QueryRow("SELECT EXISTS(SELECT 1 FROM scraped_items WHERE url = ?)", url).Scan(&exists)
+	err := d.rdb.QueryRow("SELECT EXISTS(SELECT 1 FROM scraped_items WHERE url = ?)", url).Scan(&exists)
 	return exists, err
 }
 
@@ -996,7 +1036,7 @@ func (d *Database) ItemExistsByURL(url string) (bool, error) {
 func (d *Database) GetScrapedItemFullByURL(url string) (*ScrapedItem, error) {
 	var it ScrapedItem
 	var pubAt sql.NullTime
-	err := d.db.QueryRow(`
+	err := d.rdb.QueryRow(`
 		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category,
 		       COALESCE(s.category, ''), i.published_at, i.fetched_at, i.read_status, i.starred, i.tags,
 		       COALESCE(i.metadata, '{}')
@@ -1030,7 +1070,7 @@ func (d *Database) FindScrapedItemByURLPrefix(prefix string) (*ScrapedItem, erro
 	}
 	var it ScrapedItem
 	var pubAt sql.NullTime
-	err := d.db.QueryRow(`
+	err := d.rdb.QueryRow(`
 		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category,
 		       COALESCE(s.category, ''), i.published_at, i.fetched_at, i.read_status, i.starred, i.tags,
 		       COALESCE(i.metadata, '{}')
@@ -1077,7 +1117,7 @@ func (d *Database) FindScrapedItemByVideoID(videoID string) (*ScrapedItem, error
 	}
 	canonical := "https://www.youtube.com/watch?v=" + videoID
 	var id int64
-	err := d.db.QueryRow(`
+	err := d.rdb.QueryRow(`
 		SELECT id FROM scraped_items
 		WHERE url = ? OR url = ? OR (COALESCE(metadata, '') LIKE ?)
 		ORDER BY id ASC LIMIT 1
@@ -1094,7 +1134,7 @@ func (d *Database) FindScrapedItemByVideoID(videoID string) (*ScrapedItem, error
 // ListSourceItems returns every item that belongs to a source. Used for
 // backfilling entries stored before full-text/transcript capture was enabled.
 func (d *Database) ListSourceItems(sourceID string) ([]ScrapedItem, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT i.id, i.source_id, i.origin_source, i.title, i.url, i.summary, i.content, i.category,
 		       COALESCE(s.category, ''), i.published_at, i.fetched_at, i.read_status, i.starred, i.tags,
 		       COALESCE(i.metadata, '{}')

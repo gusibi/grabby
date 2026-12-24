@@ -126,6 +126,7 @@ func (h *feedHandlers) handleFeed(c echo.Context) error {
 		Days:        days,
 		Limit:       limit,
 		Cursor:      c.QueryParam("cursor"),
+		OmitContent: !includeContent,
 	})
 	if err != nil {
 		h.deps.Logger.Error("Failed to query unified feed", zap.Error(err))
@@ -187,9 +188,10 @@ func (h *feedHandlers) handleFeedPicks(c echo.Context) error {
 
 	fetchPicks := func(d, s int) ([]item.ScrapedItemWithAI, error) {
 		rows, _, err := h.deps.DB.QueryUnifiedFeed(item.ItemsFilter{
-			ScoreMin: s,
-			Days:     d,
-			Limit:    100,
+			ScoreMin:    s,
+			Days:        d,
+			Limit:       100,
+			OmitContent: !includeContent,
 		})
 		return rows, err
 	}

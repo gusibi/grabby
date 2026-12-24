@@ -34,8 +34,8 @@ func TestWorkspaceSchedule(t *testing.T) {
 		if err != nil || len(runs) != want {
 			t.Fatalf("runs=%d want %d: %v", len(runs), want, err)
 		}
-		if want > 0 && runs[0].Metrics[itemID].Views != 800 {
-			t.Fatal("missing raw views")
+		if want > 0 && (len(runs[0].Groups) != 1 || len(runs[0].Groups[0].IDs) != 1 || runs[0].Groups[0].IDs[0] != itemID) {
+			t.Fatal("snapshot missing ranked item")
 		}
 		if want > 0 && runs[0].Trigger != "scheduled" {
 			t.Fatal("wrong trigger")

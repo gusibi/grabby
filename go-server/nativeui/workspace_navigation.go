@@ -123,6 +123,7 @@ func (d *workspaceState) navigate(tab string) {
 	}
 	from := d.currentTab()
 	d.rememberPage()
+	d.visibleLimit = 0
 	if _, seen := d.pages[tab]; !seen && tab == "topics" && from == "today" {
 		d.pages[tab] = deskPosition{item: d.pages[from].item}
 	}

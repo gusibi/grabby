@@ -216,3 +216,73 @@ func TestFetchLogMigrationFromVersion7(t *testing.T) {
 		t.Fatalf("new log details could not be read: %+v (%v)", details, err)
 	}
 }
+
+func TestDatabaseReaderPoolAndPragmas(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pool.db")
+	db, err := NewDatabase(path)
+	if err != nil {
+		t.Fatalf("NewDatabase: %v", err)
+	}
+	defer db.Close()
+
+	if db.rdb == db.db {
+		t.Fatal("file database should use a separate reader pool")
+	}
+	var mode string
+	if err := db.db.QueryRow("PRAGMA journal_mode").Scan(&mode); err != nil || mode != "wal" {
+		t.Fatalf("writer journal_mode = %q, err=%v; want wal", mode, err)
+	}
+	var syncMode int
+	if err := db.db.QueryRow("PRAGMA synchronous").Scan(&syncMode); err != nil || syncMode != 1 {
+		t.Fatalf("writer synchronous = %d, err=%v; want 1 (NORMAL)", syncMode, err)
+	}
+	var cache int
+	if err := db.rdb.QueryRow("PRAGMA cache_size").Scan(&cache); err != nil || cache != -8000 {
+		t.Fatalf("reader cache_size = %d, err=%v; want -8000", cache, err)
+	}
+
+	// A committed write on the writer is immediately visible to the reader.
+	if err := db.InsertSource(Source{ID: "pool-src", Name: "Pool", Type: "rss", URL: "https://example.com/feed", Schedule: "@hourly", Enabled: 1, Config: "{}"}); err != nil {
+		t.Fatalf("InsertSource: %v", err)
+	}
+	if src, err := db.GetSource("pool-src"); err != nil || src == nil {
+		t.Fatalf("reader did not see committed write: src=%v err=%v", src, err)
+	}
+
+	// While the writer holds an open write transaction, reader queries must
+	// still complete instead of waiting for the single writer connection.
+	tx, err := db.db.Begin()
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("INSERT INTO sources(id,name,type,url,schedule,enabled,default_category,config) VALUES('tx-src','Tx','rss','https://example.com/tx','@hourly',1,'','{}')"); err != nil {
+		t.Fatalf("tx insert: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := db.GetSources()
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("reader query failed: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("reader query blocked behind the writer transaction")
+	}
+}
+
+func TestNewDatabaseRelativePath(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	db, err := NewDatabase("grabby.db")
+	if err != nil {
+		t.Fatalf("NewDatabase with relative path: %v", err)
+	}
+	defer db.Close()
+	if _, err := db.GetSources(); err != nil {
+		t.Fatalf("reader query on relative path database: %v", err)
+	}
+}

@@ -57,7 +57,7 @@ func (d *Database) Observations(ids []int64, since time.Time) (map[int64][]curat
 		return out, nil
 	}
 	data, _ := json.Marshal(ids)
-	rows, err := d.db.Query(`SELECT item_id,stamp,counters FROM item_observations WHERE item_id IN(SELECT value FROM json_each(?)) AND stamp>=? ORDER BY item_id,stamp DESC`, string(data), since.Unix())
+	rows, err := d.rdb.Query(`SELECT item_id,stamp,counters FROM item_observations WHERE item_id IN(SELECT value FROM json_each(?)) AND stamp>=? ORDER BY item_id,stamp DESC`, string(data), since.Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func (d *Database) AttachPublicationStats(list []curation.Result) error {
 		urls = append(urls, link)
 	}
 	raw, _ := json.Marshal(urls)
-	rows, err := d.db.Query("SELECT id,url FROM scraped_items WHERE url IN(SELECT value FROM json_each(?))", string(raw))
+	rows, err := d.rdb.Query("SELECT id,url FROM scraped_items WHERE url IN(SELECT value FROM json_each(?))", string(raw))
 	if err != nil {
 		return err
 	}

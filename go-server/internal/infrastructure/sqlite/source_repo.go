@@ -29,7 +29,7 @@ func subscriptionSourceQuery(scope item.SubscriptionScope) (string, []any) {
 // --- Source CRUD ---
 
 func (d *Database) GetSources() ([]Source, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT id, name, type, url, schedule, enabled, default_category, config,
 		       last_etag, last_modified, last_fetch_at, last_fetch_status,
 		       COALESCE(consecutive_failures, 0), COALESCE(health_state, 'ok'), COALESCE(health_message, ''),
@@ -67,7 +67,7 @@ func (d *Database) GetSources() ([]Source, error) {
 func (d *Database) GetSource(id string) (*Source, error) {
 	var src Source
 	var lastFetchAt sql.NullTime
-	err := d.db.QueryRow(`
+	err := d.rdb.QueryRow(`
 		SELECT id, name, type, url, schedule, enabled, default_category, config,
 		       last_etag, last_modified, last_fetch_at, last_fetch_status, category, created_at, updated_at
 		FROM sources
@@ -231,7 +231,7 @@ func (d *Database) GetFetchLogs(sourceID string, limit int) ([]FetchLog, error) 
 	query += " ORDER BY started_at DESC, id DESC LIMIT ?"
 	args = append(args, limit)
 
-	rows, err := d.db.Query(query, args...)
+	rows, err := d.rdb.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (d *Database) GetFetchLogs(sourceID string, limit int) ([]FetchLog, error) 
 // GetFetchLog loads a single run so the detail API can return one record with
 // its per-item entries.
 func (d *Database) GetFetchLog(id int64) (*FetchLog, error) {
-	row := d.db.QueryRow(`SELECT `+fetchLogColumns+` FROM fetch_logs WHERE id = ?`, id)
+	row := d.rdb.QueryRow(`SELECT `+fetchLogColumns+` FROM fetch_logs WHERE id = ?`, id)
 	log, err := scanFetchLog(row)
 	if err == sql.ErrNoRows {
 		return nil, nil
@@ -301,7 +301,7 @@ func (d *Database) UpdateFetchLogItem(entry FetchLogItem) error {
 }
 
 func (d *Database) GetFetchLogItems(logID int64) ([]FetchLogItem, error) {
-	rows, err := d.db.Query(`
+	rows, err := d.rdb.Query(`
 		SELECT id, log_id, source_id, COALESCE(item_id, 0), COALESCE(title, ''), COALESCE(url, ''),
 		       COALESCE(category, ''), status, COALESCE(reason, ''), COALESCE(error_stage, ''),
 		       COALESCE(texts, '[]'), created_at, updated_at
@@ -352,7 +352,7 @@ func (d *Database) DeleteFetchLogItems(logID int64) error {
 // asynchronous task, so a run is not marked finished early.
 func (d *Database) CountPendingFetchLogItems(logID int64) (int, error) {
 	var n int
-	err := d.db.QueryRow("SELECT COUNT(*) FROM fetch_log_items WHERE log_id = ? AND status = 'pending'", logID).Scan(&n)
+	err := d.rdb.QueryRow("SELECT COUNT(*) FROM fetch_log_items WHERE log_id = ? AND status = 'pending'", logID).Scan(&n)
 	return n, err
 }
 

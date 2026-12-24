@@ -76,7 +76,7 @@ func (d *Database) GetTaskLogs(taskType string, targets []string, limit int) ([]
 		args = append(args, targets[0], targets[1])
 	}
 	query += " ORDER BY id DESC LIMIT ?"
-	rows, err := d.db.Query(query, append(args, limit)...)
+	rows, err := d.rdb.Query(query, append(args, limit)...)
 
 	if err != nil {
 		return nil, err

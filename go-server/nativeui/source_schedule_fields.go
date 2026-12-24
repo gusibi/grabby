@@ -150,7 +150,8 @@ func sourceScheduleFieldPicker(label string, selected *uint64, min, max int, all
 		button.OnClick(func() {
 			open.Set(!open.Peek())
 		})
-		ui.Popover(button, open, func(ui.Element) {
+		ui.PopoverBase(button, open, func(panel ui.Element) {
+			popoverChrome(panel)
 			ui.Column().Style(style.Gap(6), style.Padding(5)).Children(func() {
 				if all != 0 {
 					anyValue := *selected == all

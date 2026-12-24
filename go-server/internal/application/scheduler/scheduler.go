@@ -20,6 +20,7 @@ import (
 
 type Scheduler struct {
 	mu           sync.Mutex
+	cleanupMu    sync.Mutex
 	cron         *cron.Cron
 	db           *sqlite.Database
 	scraper      *scraping.Scraper
@@ -62,14 +63,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		}
 	}
 
-	_, err = s.cron.AddFunc("0 3 * * *", func() {
-		s.logger.Info("Starting daily database cleanup job...")
-		if err := s.db.CleanupOldData(); err != nil {
-			s.logger.Error("Database cleanup failed", zap.Error(err))
-		} else {
-			s.logger.Info("Database cleanup finished successfully")
-		}
-	})
+	_, err = s.cron.AddFunc("0 3 * * *", s.runCleanup)
 	if err != nil {
 		s.logger.Error("Failed to schedule cleanup job", zap.Error(err))
 	}
@@ -139,9 +133,38 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		return err
 	}
 	s.cron.Start()
+	// Catch up retention cleanup on launch: a desktop app that is closed at
+	// 03:00 would otherwise never run the daily job. Skip when it already ran
+	// recently so repeatedly opening the app does not rescan workspace history.
+	go s.runStartupCleanup()
 	go s.runWorkspaces(time.Now())
 	s.logger.Info("Scheduler started successfully")
 	return nil
+}
+
+const cleanupLastRunKey = "database_cleanup_last_run"
+
+func (s *Scheduler) runStartupCleanup() {
+	raw, err := s.db.GetSetting(cleanupLastRunKey, "")
+	if err == nil {
+		if at, parseErr := time.Parse(time.RFC3339, raw); parseErr == nil && time.Since(at) < 20*time.Hour {
+			return
+		}
+	}
+	s.runCleanup()
+}
+
+func (s *Scheduler) runCleanup() {
+	s.cleanupMu.Lock()
+	defer s.cleanupMu.Unlock()
+	days := config.RetentionDays()
+	s.logger.Info("Starting daily database cleanup job...", zap.Int("retention_days", days))
+	if err := s.db.CleanupOldDataWithRetention(days); err != nil {
+		s.logger.Error("Database cleanup failed", zap.Error(err))
+		return
+	}
+	_ = s.db.SaveSetting(cleanupLastRunKey, time.Now().UTC().Format(time.RFC3339))
+	s.logger.Info("Database cleanup finished successfully", zap.Int("retention_days", days))
 }
 
 func (s *Scheduler) Stop() context.Context {

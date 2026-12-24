@@ -88,10 +88,10 @@ func (a *App) deskRuns() {
 						label = tr("Scheduled snapshot")
 					}
 					deskTitle(r.At.Local().Format("2006-01-02 15:04:05") + "  ·  " + label)
-					hint(tr("%d items · %d topics", r.Count, len(r.Groups)))
+					hint(tr("%d items · %d topics", r.Count, r.TopicTotal()))
 					if i+1 < len(d.runs) {
 						old := d.runs[i+1]
-						hint(tr("Items %+d · Topics %+d", r.Count-old.Count, len(r.Groups)-len(old.Groups)))
+						hint(tr("Items %+d · Topics %+d", r.Count-old.Count, r.TopicTotal()-old.TopicTotal()))
 					}
 					var titles []string
 					for _, g := range r.Groups[:min(3, len(r.Groups))] {

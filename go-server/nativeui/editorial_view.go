@@ -54,7 +54,7 @@ func (a *App) platformCards() {
 			metric := tr("items")
 			for _, t := range d.topics {
 				for _, it := range t.items {
-					m := curation.ReadMetrics(it.Metadata, it.URL)
+					m := d.readMetrics(it)
 					if m.Platform != p {
 						continue
 					}
@@ -161,7 +161,7 @@ func (a *App) editorialEntry(i int, t deskTopic) {
 					} else if p != nil {
 						softChip(formatName(p.Format))
 					}
-					m := curation.ReadMetrics(it.Metadata, it.URL)
+					m := d.readMetrics(it)
 					label := fmt.Sprintf("%s · %s · %s", a.itemSourceLabel(it, m), tr("%d sources (%d independent) · %d items", t.sources, t.independent(), len(t.items)), timeAgo(t.latest))
 					if stats := metricText(m); stats != "" {
 						label += " · " + stats
@@ -181,7 +181,7 @@ func (a *App) editorialEntry(i int, t deskTopic) {
 			}
 			ui.Text(fmt.Sprint(t.score)).Style(s.FontWeight(700), s.FontSize(18), s.TextColor(orange()))
 		})
-	}).OnClick(a.action(func() { d.selected = i; d.detail = true }))
+	}).OnClick(a.pageAction(func() { d.selected = i; d.detail = true }))
 }
 func formatName(f string) string {
 	return map[string]string{"post": tr("Short post"), "article": tr("Full article"), "script": tr("Video script"), "outline": tr("Outline")}[f]
@@ -247,7 +247,7 @@ func (a *App) editorialDetail(t deskTopic) {
 	deskTitle(tr("Representative posts"))
 	for _, it := range t.items[:min(len(t.items), 3)] {
 		a.deskReference(it)
-		if stats := metricText(curation.ReadMetrics(it.Metadata, it.URL)); stats != "" {
+		if stats := metricText(d.readMetrics(it)); stats != "" {
 			metaLabel(stats)
 		}
 		if text := cleanSummary(it.DisplaySummary()); text != "" {

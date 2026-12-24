@@ -120,11 +120,50 @@ func (a *App) toggleProfileModel(p *ProviderProfile, model string, on bool) {
 	normalizeProfileModels(p)
 }
 
-func profileTitle(p ProviderProfile, i int) string {
-	name := p.Name
-	if name == "" {
-		name = tr("Profile %d", i+1)
+// profileDisplayName is the profile's name, falling back to its position.
+func profileDisplayName(p ProviderProfile, i int) string {
+	if name := strings.TrimSpace(p.Name); name != "" {
+		return name
 	}
+	return tr("Profile %d", i+1)
+}
+
+func providerTypeLabel(p ProviderProfile) string {
+	if provider := strings.TrimSpace(p.Provider); provider != "" {
+		return provider
+	}
+	return "custom"
+}
+
+// preferredModel picks the profile's preferred model, tolerating profiles that
+// only set a model list or a stale Model field.
+func preferredModel(p ProviderProfile) string {
+	models := p.EffectiveModels()
+	if len(models) == 0 {
+		return ""
+	}
+	if p.Model != "" && hasProfileModel(models, p.Model) {
+		return p.Model
+	}
+	return models[0]
+}
+
+// profileModelSummary is the one-line model hint under a profile's name.
+func profileModelSummary(p ProviderProfile) string {
+	models := p.EffectiveModels()
+	model := preferredModel(p)
+	if model == "" {
+		return tr("No model selected")
+	}
+	summary := displayModel(model)
+	if len(models) > 1 {
+		summary += fmt.Sprintf(" +%d", len(models)-1)
+	}
+	return summary
+}
+
+func profileTitle(p ProviderProfile, i int) string {
+	name := profileDisplayName(p, i)
 	if p.Provider != "" {
 		return fmt.Sprintf("%s · %s", name, p.Provider)
 	}
@@ -537,57 +576,168 @@ func (a *App) aiStatsPanel() {
 	)
 }
 
-func (a *App) savedAnalysisRoute() {
-	saved := a.aiSettings
-	if saved == nil {
-		return
+// activeModelRoute is the saved configuration that analysis will use next.
+type activeModelRoute struct {
+	Enabled      bool
+	Found        bool
+	Profile      ProviderProfile
+	ProfileIndex int
+	Model        string
+	Strategy     string
+	Fallback     bool
+}
+
+func firstEligibleProfileByPriority(profiles []ProviderProfile) (int, *ProviderProfile) {
+	best := -1
+	for i := range profiles {
+		p := &profiles[i]
+		if p.Disabled || len(p.EffectiveModels()) == 0 {
+			continue
+		}
+		if best < 0 || p.Priority < profiles[best].Priority {
+			best = i
+		}
 	}
-	route := tr("No eligible profile")
-	switch saved.Strategy {
-	case "round-robin":
-		route = tr("Round robin")
-	case "failover":
-		route = tr("Failover")
-	default:
-		route = tr("Uses available profiles by priority")
-		for i, p := range saved.Profiles {
-			if p.ID == saved.ActiveProfileID && !p.Disabled && len(p.EffectiveModels()) > 0 {
-				route = profileTitle(p, i) + " / " + displayModel(p.EffectiveModels()[0])
+	if best < 0 {
+		return -1, nil
+	}
+	return best, &profiles[best]
+}
+
+func activeModelRouteFor(saved *AISettings) activeModelRoute {
+	r := activeModelRoute{Strategy: "single"}
+	if saved == nil {
+		return r
+	}
+	r.Enabled = saved.Enabled
+	if s := strings.TrimSpace(saved.Strategy); s != "" {
+		r.Strategy = s
+	}
+	idx := -1
+	var chosen *ProviderProfile
+	if r.Strategy == "round-robin" || r.Strategy == "failover" {
+		idx, chosen = firstEligibleProfileByPriority(saved.Profiles)
+	} else {
+		for i := range saved.Profiles {
+			p := &saved.Profiles[i]
+			if p.Disabled || len(p.EffectiveModels()) == 0 {
+				continue
+			}
+			if p.ID == saved.ActiveProfileID {
+				idx, chosen = i, p
 				break
 			}
 		}
-	}
-	eligible := false
-	for _, p := range saved.Profiles {
-		if !p.Disabled && len(p.EffectiveModels()) > 0 {
-			eligible = true
-			break
+		if chosen == nil {
+			idx, chosen = firstEligibleProfileByPriority(saved.Profiles)
+			r.Fallback = chosen != nil && saved.ActiveProfileID != ""
 		}
 	}
-	if !eligible {
-		route = tr("No eligible profile")
+	if chosen == nil {
+		return r
 	}
-	if !saved.Enabled {
-		route = tr("Automatic analysis is off")
-	}
+	r.Found = true
+	r.Profile = *chosen
+	r.ProfileIndex = idx
+	r.Model = preferredModel(*chosen)
+	return r
+}
 
-	ui.Column().Style(style.Padding(12, 14), style.Gap(5), style.Radius(8), style.Background(bgSubtle())).Children(func() {
-		ui.Text(tr("Saved analysis routing")).Style(style.FontSize(11), style.TextColor(textSoft()))
-		ui.Text(route).Style(style.FontSize(13), style.FontWeight(650), style.MaxLines(3))
-		if a.aiUsage == nil {
-			hint(tr("Analysis usage is unavailable."))
-		} else if call := a.aiUsage.LatestAnalysis; call != nil {
-			label := call.ConnectionID
-			for i, p := range saved.Profiles {
-				if p.ID == call.ConnectionID {
-					label = profileTitle(p, i)
-					break
-				}
+// activeModelCard answers "which provider and model is in use right now"
+// before any of the configuration details.
+func (a *App) activeModelCard(d *AISettings) {
+	route := activeModelRouteFor(d)
+	ui.Column().Style(style.Padding(14, 16), style.Gap(12), style.Radius(12), style.Background(bgSubtle())).Children(func() {
+		ui.Row().Style(style.Gap(12), style.Align(style.Center)).Children(func() {
+			initial := "AI"
+			if route.Found {
+				initial = profileDisplayName(route.Profile, route.ProfileIndex)
 			}
-			hint(tr("Last successful analysis: %s / %s · %s", label, call.ModelID, call.CreatedAt.Local().Format("2006-01-02 15:04:05")))
-		} else {
-			hint(tr("No successful analysis call recorded."))
+			itemMonogram(initial, 42)
+			ui.Column().Style(style.Gap(3), style.Grow(1), style.MinWidth(0)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
+					ui.Text(tr("Current model")).Style(style.FontSize(11), style.FontWeight(600), style.TextColor(textFaint()), style.LetterSpacing(0.4))
+					if !d.Enabled {
+						softChip(tr("Automatic analysis is off"))
+					}
+					switch route.Strategy {
+					case "round-robin":
+						softChip(tr("Round robin"))
+					case "failover":
+						softChip(tr("Failover"))
+					}
+				})
+				if !route.Found {
+					ui.Text(tr("No eligible profile")).Style(style.FontSize(15), style.FontWeight(650))
+					hint(tr("Add a provider profile and choose a model to start AI analysis."))
+					return
+				}
+				ui.Text(displayModel(route.Model)).Style(style.FontSize(19), style.FontWeight(700), style.LetterSpacing(-0.3), style.MaxLines(2))
+				ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
+					ui.Text(profileDisplayName(route.Profile, route.ProfileIndex)).Style(style.FontSize(12.5), style.FontWeight(600), style.MaxLines(1))
+					softChip(providerTypeLabel(route.Profile))
+					if base := strings.TrimSpace(route.Profile.BaseURL); base != "" {
+						ui.Text(base).Style(style.FontSize(11), style.TextColor(textSoft()), style.MaxLines(1))
+					}
+				})
+				// Choosing the profile here is the one primary decision; the
+				// per-profile details stay tucked away below.
+				if (route.Strategy == "single" || route.Strategy == "") && len(d.Profiles) > 1 {
+					labels := make([]string, len(d.Profiles))
+					selected := labels[0]
+					for i, p := range d.Profiles {
+						labels[i] = profileTitle(p, i)
+						if p.ID == d.ActiveProfileID {
+							selected = labels[i]
+						}
+					}
+					if d.ActiveProfileID == "" {
+						selected = labels[0]
+					}
+					ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+						ui.Text(tr("Active profile")).Style(style.FontSize(11.5), style.TextColor(textSoft()))
+						selectInput(&selected, labels).Style(style.Width(240)).OnChange(a.action(func() {
+							for i, label := range labels {
+								if label == selected {
+									d.ActiveProfileID = d.Profiles[i].ID
+									break
+								}
+							}
+						}))
+					})
+				}
+			})
+		})
+		if route.Found && route.Fallback {
+			hint(tr("Preferred profile is unavailable; falling back to the next eligible profile."))
 		}
+		switch route.Strategy {
+		case "round-robin":
+			hint(tr("Cycles through enabled models in priority order."))
+		case "failover":
+			hint(tr("Uses the first available model in priority order. Lower numbers come first."))
+		}
+		if a.aiUsage != nil {
+			if call := a.aiUsage.LatestAnalysis; call != nil {
+				label := call.ConnectionID
+				for i, p := range d.Profiles {
+					if p.ID == call.ConnectionID {
+						label = profileTitle(p, i)
+						break
+					}
+				}
+				hint(tr("Last successful analysis: %s / %s · %s", label, displayModel(call.ModelID), call.CreatedAt.Local().Format("2006-01-02 15:04:05")))
+			}
+		}
+		ui.Box().Style(style.Height(1), style.Background(style.Palette.Border))
+		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+			enabled := d.Enabled
+			switchInput(&enabled).OnChange(a.action(func() {
+				d.Enabled = enabled
+			}))
+			ui.Text(tr("Analyze new items automatically")).Style(style.FontSize(12.5))
+			ui.Text(map[bool]string{true: tr("On"), false: tr("Off")}[enabled]).Style(style.FontSize(11), style.TextColor(textSoft()))
+		})
 	})
 }
 
@@ -596,93 +746,135 @@ func (a *App) savedAnalysisRoute() {
 func (a *App) aiSettingsBody() {
 	d := a.ensureAIDraft()
 	ui.Column().Style(style.Gap(14)).Children(func() {
-		ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
-			enabled := d.Enabled
-			switchInput(&enabled).OnChange(a.action(func() {
-				d.Enabled = enabled
-			}))
-			ui.Text(tr("Analyze new items automatically")).Style(style.FontSize(12.5))
-			ui.Text(map[bool]string{true: tr("On"), false: tr("Off")}[enabled]).Style(style.FontSize(11), style.TextColor(textSoft()))
-			ui.Spacer().Style(style.Grow(1))
-		})
-		a.savedAnalysisRoute()
-		ui.Form(func() {
-			ui.Field(tr("Strategy"), func() {
-				labels := []string{tr("Prefer one profile"), tr("Round robin"), tr("Failover")}
-				ids := []string{"single", "round-robin", "failover"}
-				index := 0
-				for i, id := range ids {
-					if d.Strategy == id {
-						index = i
-						break
-					}
-				}
-				label := labels[index]
-				selectInput(&label, labels).Style(style.Width(220)).OnChange(a.action(func() {
-					for i, choice := range labels {
-						if label == choice {
-							d.Strategy = ids[i]
-							break
-						}
-					}
-				}))
-			})
-		})
-		switch d.Strategy {
-		case "round-robin":
-			hint(tr("Cycles through enabled models in priority order."))
-		case "failover":
-			hint(tr("Uses the first available model in priority order. Lower numbers come first."))
-		default:
-			hint(tr("Tries the preferred profile first, then falls back to other enabled profiles."))
-		}
+		a.activeModelCard(d)
 
-		if len(d.Profiles) == 0 {
-			ui.Row().Style(style.Gap(8)).Children(func() {
-				quietButton(tr("Add profile")).OnClick(a.action(func() { a.addProfile() }))
-				quietButton(tr("Import existing config")).OnClick(a.action(func() { a.importAIConfig() }))
-			})
-			return
-		}
-
-		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
+		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
 			ui.Text(tr("Provider profiles")).Style(style.FontSize(13), style.FontWeight(650))
+			ui.Spacer().Style(style.Grow(1))
 			quietButton(tr("Add")).OnClick(a.action(func() { a.addProfile() }))
 			quietButton(tr("Import")).OnClick(a.action(func() { a.importAIConfig() }))
 		})
-		ui.Column().Style(style.Gap(4)).Children(func() {
-			for i, profile := range d.Profiles {
-				ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
-					button := softChip
-					if i == a.aiProfileIndex {
-						button = accentChip
+		if len(d.Profiles) == 0 {
+			ui.Column().Style(style.Padding(14, 16), style.Radius(12), style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Background(bgSubtle())).Children(func() {
+				hint(tr("Add a provider profile and choose a model to start AI analysis."))
+			})
+		} else {
+			ui.Column().Style(style.BorderWidth(1), style.BorderColor(style.Palette.Border), style.Radius(12), style.Overflow(style.Clip)).Children(func() {
+				for i := range d.Profiles {
+					if i > 0 {
+						ui.Box().Style(style.Height(1), style.Background(style.Palette.Border))
 					}
-					button(profileTitle(profile, i)).OnClick(a.action(func() {
-						a.aiProfileIndex = i
-						a.resetModelPicker()
-					}))
-					if profile.Disabled {
-						ui.Text(tr("Disabled")).Style(style.FontSize(11), style.TextColor(textSoft()))
-					} else if len(profile.EffectiveModels()) == 0 {
-						ui.Text(tr("No model selected")).Style(style.FontSize(11), style.TextColor(textSoft()))
-					} else {
-						ui.Text(tr("Priority %d · %d models", profile.Priority, len(profile.EffectiveModels()))).Style(style.FontSize(11), style.TextColor(textSoft()))
-					}
-					if (d.Strategy == "" || d.Strategy == "single") && profile.ID == d.ActiveProfileID {
-						ui.Text(tr("Preferred profile")).Style(style.FontSize(11), style.TextColor(style.Palette.Accent))
-					}
+					a.profileListItem(d, i)
+				}
+			})
+		}
+
+		ui.Column().Style(style.Padding(10, 0, 0, 0), style.Gap(8), style.BorderWidth(1, 0, 0, 0), style.BorderColor(style.Palette.Border)).Children(func() {
+			collapsibleInput(tr("Advanced settings"), &a.aiAdvancedOpen, func() {
+				ui.Form(func() {
+					ui.Field(tr("Strategy"), func() {
+						labels := []string{tr("Prefer one profile"), tr("Round robin"), tr("Failover")}
+						ids := []string{"single", "round-robin", "failover"}
+						index := 0
+						for i, id := range ids {
+							if d.Strategy == id {
+								index = i
+								break
+							}
+						}
+						label := labels[index]
+						selectInput(&label, labels).Style(style.Width(220)).OnChange(a.action(func() {
+							for i, choice := range labels {
+								if label == choice {
+									d.Strategy = ids[i]
+									break
+								}
+							}
+						}))
+					})
+					ui.Field(tr("Quality threshold"), func() {
+						threshold := float64(d.QualityThreshold)
+						numberStepper(&threshold, 1, 10, 1, tr(" pts"), func() {
+							d.QualityThreshold = int(threshold)
+						})
+					})
 				})
-			}
+				switch d.Strategy {
+				case "round-robin":
+					hint(tr("Cycles through enabled models in priority order."))
+				case "failover":
+					hint(tr("Uses the first available model in priority order. Lower numbers come first."))
+				default:
+					hint(tr("Tries the preferred profile first, then falls back to other enabled profiles."))
+				}
+			})
 		})
-		p := a.currentProfile()
-		if p == nil {
+	})
+}
+
+// profileListItem is one collapsed provider row; clicking it expands the
+// editor in place so the list stays scannable.
+func (a *App) profileListItem(d *AISettings, i int) {
+	p := &d.Profiles[i]
+	expanded := a.aiProfileOpen && i == a.aiProfileIndex
+	single := d.Strategy == "" || d.Strategy == "single"
+	preferred := single && p.ID == d.ActiveProfileID
+
+	row := ui.ButtonBase().Label(profileTitle(*p, i)).Style(
+		style.Padding(12, 14), style.Cursor(style.CursorPointer), ui.Animate(microTransition()),
+	)
+	if expanded {
+		row.Style(style.Background(bgSubtle()))
+	} else {
+		row.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
+	}
+	row.OnClick(a.action(func() {
+		if a.aiProfileIndex == i {
+			a.aiProfileOpen = !a.aiProfileOpen
 			return
 		}
+		a.aiProfileIndex = i
+		a.aiProfileOpen = true
+		a.resetModelPicker()
+	}))
+	row.Children(func() {
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Gap(12), style.Align(style.Center)).Children(func() {
+			itemMonogram(profileDisplayName(*p, i), 34)
+			ui.Column().Style(style.Gap(2), style.Grow(1), style.MinWidth(0)).Children(func() {
+				ui.Row().Style(style.Gap(6), style.Align(style.Center), style.Wrap(true)).Children(func() {
+					ui.Text(profileDisplayName(*p, i)).Style(style.FontSize(13.5), style.FontWeight(600), style.MaxLines(1))
+					if preferred {
+						accentChip(tr("In use"))
+					}
+					if p.Disabled {
+						softChip(tr("Disabled"))
+					}
+				})
+				summary := providerTypeLabel(*p) + " · " + profileModelSummary(*p)
+				ui.Text(summary).Style(style.FontSize(11.5), style.TextColor(textSoft()), style.MaxLines(1))
+			})
+			icon := iconChevronR
+			if expanded {
+				icon = iconChevronD
+			}
+			ui.Icon(icon).Style(style.Width(14), style.Height(14), style.TextColor(textSoft()))
+		})
+	})
+
+	if expanded {
+		a.profileEditor(d, i)
+	}
+}
+
+func (a *App) profileEditor(d *AISettings, i int) {
+	p := &d.Profiles[i]
+	ui.Column().Style(style.Padding(2, 14, 16, 14), style.Gap(12), style.Background(bgSubtle())).Children(func() {
 		ui.Row().Style(style.Gap(8), style.Align(style.Center), style.Wrap(true)).Children(func() {
-			ui.Text(tr("Editing %s", profileTitle(*p, a.aiProfileIndex))).Style(style.FontSize(13), style.FontWeight(650), style.MaxLines(2))
+			ui.Text(tr("Editing %s", profileTitle(*p, i))).Style(style.FontSize(12.5), style.FontWeight(650), style.MaxLines(2))
+			ui.Spacer().Style(style.Grow(1))
 			if (d.Strategy == "" || d.Strategy == "single") && p.ID != d.ActiveProfileID {
 				unavailable := p.Disabled || len(p.EffectiveModels()) == 0
-				quietButtonDisabled(tr("Set as preferred"), unavailable).OnClick(a.action(func() {
+				quietButtonDisabled(tr("Use this profile"), unavailable).OnClick(a.action(func() {
 					if unavailable {
 						return
 					}
@@ -693,9 +885,9 @@ func (a *App) aiSettingsBody() {
 		})
 		ui.Form(func() {
 			ui.Field(tr("Name"), func() {
-				textInput(&p.Name).Placeholder(profileTitle(*p, a.aiProfileIndex)).Style(style.MaxWidth(420))
+				textInput(&p.Name).Placeholder(profileTitle(*p, i)).Style(style.MaxWidth(420))
 			})
-			ui.Field("Provider", func() {
+			ui.Field(tr("Provider"), func() {
 				providers := []string{"openai", "anthropic", "gemini", "custom", "ollama", "lmstudio"}
 				cur := p.Provider
 				selectInput(&cur, providers).Style(style.MaxWidth(240)).OnChange(a.action(func() {
@@ -703,14 +895,14 @@ func (a *App) aiSettingsBody() {
 					a.resetModelPicker()
 				}))
 			})
-			ui.Field("Base URL", func() {
+			ui.Field(tr("Base URL"), func() {
 				placeholder := tr("Leave empty to use the official endpoint")
 				if cp := a.catalogProviderFor(p); cp != nil && cp.API != "" {
 					placeholder = cp.API
 				}
 				textInput(&p.BaseURL).Placeholder(placeholder).Style(style.Font("monospace"), style.MaxWidth(420))
 			})
-			ui.Field("API Key", func() {
+			ui.Field(tr("API Key"), func() {
 				textInput(&p.APIKey).Password(true).Placeholder("sk-…").Style(style.MaxWidth(420))
 			})
 			ui.Field(tr("Model"), func() {
@@ -736,13 +928,6 @@ func (a *App) aiSettingsBody() {
 					p.Disabled = disabled
 				}))
 			})
-			ui.Field(tr("Quality threshold"), func() {
-				threshold := float64(d.QualityThreshold)
-				numberStepper(&threshold, 1, 10, 1, tr(" pts"), func() {
-					d.QualityThreshold = int(threshold)
-				})
-			})
-
 		})
 
 		// The page has one primary save at the bottom; this section only offers
@@ -779,6 +964,7 @@ func (a *App) addProfile() {
 	}
 	d.Profiles = append(d.Profiles, p)
 	a.aiProfileIndex = len(d.Profiles) - 1
+	a.aiProfileOpen = true
 	if d.ActiveProfileID == "" {
 		d.ActiveProfileID = p.ID
 	}
@@ -813,6 +999,7 @@ func (a *App) removeProfile() {
 					d.ActiveProfileID = d.Profiles[0].ID
 				}
 			}
+			a.aiProfileOpen = false
 			a.resetModelPicker()
 		})
 		return nil
@@ -852,6 +1039,7 @@ func (a *App) persistAIDraft(d *AISettings) {
 				return
 			}
 			a.aiDraft = nil
+			a.aiProfileOpen = false
 			a.aiTestMsg = ""
 			a.toasts = append(a.toasts, toastMsg{Text: tr("AI settings saved")})
 			a.reloadView("ai")
@@ -913,6 +1101,7 @@ func (a *App) importAIConfig() {
 		}
 		a.post(func() {
 			a.aiDraft = nil
+			a.aiProfileOpen = false
 			a.reloadView("ai")
 			a.reloadView("settings")
 		})

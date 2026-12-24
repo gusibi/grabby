@@ -20,7 +20,7 @@ func newTemplateID() string {
 // WorkspaceTemplates returns custom templates for wsID (plus global custom
 // templates with workspace_id=0), followed by the curated builtin templates.
 func (d *Database) WorkspaceTemplates(wsID int64) ([]curation.PostTemplate, error) {
-	rows, err := d.db.Query(
+	rows, err := d.rdb.Query(
 		`SELECT payload FROM workspace_templates WHERE workspace_id IN (?, 0) ORDER BY created_at DESC`,
 		wsID,
 	)
@@ -62,7 +62,7 @@ func (d *Database) GetWorkspaceTemplate(wsID int64, id string) (*curation.PostTe
 		}
 	}
 	var raw string
-	err := d.db.QueryRow(
+	err := d.rdb.QueryRow(
 		`SELECT payload FROM workspace_templates WHERE id = ? AND workspace_id IN (?, 0)`,
 		id, wsID,
 	).Scan(&raw)

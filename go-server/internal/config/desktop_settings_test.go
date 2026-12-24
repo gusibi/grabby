@@ -71,3 +71,48 @@ func TestWebsocketTimeoutDefaultsClampingAndRoundTrip(t *testing.T) {
 		t.Fatalf("expected updated runtime timeout 120s, got %v", got)
 	}
 }
+
+func TestRetentionDaysDefaultsClampingAndRoundTrip(t *testing.T) {
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", t.TempDir())
+	t.Setenv("DATA_RETENTION_DAYS", "")
+
+	loaded := LoadDesktopSettings()
+	if got := loaded.RetentionDaysValue(); got != DefaultRetentionDays {
+		t.Fatalf("expected default %d, got %d", DefaultRetentionDays, got)
+	}
+	if got := ClampRetentionDays(0); got != DefaultRetentionDays {
+		t.Fatalf("expected zero to default %d, got %d", DefaultRetentionDays, got)
+	}
+	if got := ClampRetentionDays(-5); got != DefaultRetentionDays {
+		t.Fatalf("expected negative to default %d, got %d", DefaultRetentionDays, got)
+	}
+	if got := ClampRetentionDays(1); got != MinRetentionDays {
+		t.Fatalf("expected min %d, got %d", MinRetentionDays, got)
+	}
+	if got := ClampRetentionDays(99999); got != MaxRetentionDays {
+		t.Fatalf("expected max %d, got %d", MaxRetentionDays, got)
+	}
+
+	if _, err := UpdateDesktopSettings(func(s *DesktopSettings) error {
+		s.RetentionDays = 50
+		return nil
+	}); err != nil {
+		t.Fatalf("UpdateDesktopSettings failed: %v", err)
+	}
+	if got := LoadDesktopSettings().RetentionDaysValue(); got != 50 {
+		t.Fatalf("expected persisted 50, got %d", got)
+	}
+	if got := RetentionDays(); got != 50 {
+		t.Fatalf("expected RetentionDays 50, got %d", got)
+	}
+	t.Setenv("DATA_RETENTION_DAYS", "10")
+	if got := RetentionDays(); got != 50 {
+		t.Fatalf("desktop setting should win over env, got %d", got)
+	}
+
+	// A headless install with no desktop settings file falls back to the env.
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", t.TempDir())
+	if got := RetentionDays(); got != 10 {
+		t.Fatalf("expected DATA_RETENTION_DAYS fallback 10, got %d", got)
+	}
+}
