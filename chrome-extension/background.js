@@ -411,9 +411,27 @@ async function handleCaptureCommand(data) {
 async function handleExtractCommand(data) {
     let targetTabId = null;
     let shouldCloseTab = false;
+    let xInterceptScriptId = '';
+    let xInterceptHost = '';
+    let xArticleMedia = null;
 
     try {
         logger.log('extract', 'info', '开始处理内容提取指令', { message_id: data.message_id, url: data.url });
+
+        const extractingXArticle = !!data.url && isXArticleUrl(data.url);
+        if (extractingXArticle) {
+            // X Articles put inline images in the GraphQL TweetResultByRestId payload
+            // (`media_entities`); the current web client leaves <img> unhydrated in the
+            // DOM at extraction time, so hijack the response before navigating.
+            try {
+                const reg = await ensureInterceptScriptsRegistered(data.url, { exactHost: true });
+                xInterceptScriptId = reg.scriptId;
+                xInterceptHost = reg.host;
+                await setInterceptPatterns(reg.host, ['TweetResultByRestId'], 180000);
+            } catch (e) {
+                logger.log('extract', 'warn', 'X 文章媒体捕获注册失败', { error: e.message });
+            }
+        }
 
         // 如果指定了URL，先导航到新标签页（默认后台静默打开，不抢焦点）
         if (data.url) {
@@ -424,11 +442,33 @@ async function handleExtractCommand(data) {
             logger.log('extract', 'info', 'URL导航完成', { tabId: targetTabId });
         }
 
+        if (extractingXArticle) {
+            const deadline = Date.now() + 8000;
+            const captures = [];
+            while (Date.now() < deadline) {
+                const batch = await flushCaptures(targetTabId);
+                if (batch.length) captures.push(...batch);
+                if (Object.keys(extractXArticleMediaMap(captures)).length > 0) break;
+                await sleep(300);
+            }
+            const mediaMap = extractXArticleMediaMap(captures);
+            if (Object.keys(mediaMap).length > 0) {
+                xArticleMedia = mediaMap;
+                logger.log('extract', 'info', 'X 文章媒体映射已捕获', {
+                    url: data.url, mediaCount: Object.keys(mediaMap).length
+                });
+            } else {
+                logger.log('extract', 'warn', '未捕获到 X 文章媒体映射', { url: data.url, captures: captures.length });
+            }
+        }
+
         // 执行内容提取（用导航返回的 tabId，避免用户切走标签页导致提取错误页面）
         const extractOptions = {
             extractImages: data.extractImages !== false,
             extractLinks: data.extractLinks !== false,
-            customSelectors: data.selectors || null
+            customSelectors: data.selectors || null,
+            xArticleMedia: xArticleMedia || undefined,
+            xArticleMediaAlt: data.xArticleMediaAlt || 'Image'
         };
 
         logger.log('extract', 'info', '准备执行内容提取', { tabId: targetTabId, ...extractOptions });
@@ -458,6 +498,12 @@ async function handleExtractCommand(data) {
         });
         logger.log('extract', 'error', '错误信息已发送到服务器');
     } finally {
+        if (xInterceptScriptId) {
+            await unregisterInterceptScripts(xInterceptScriptId);
+        }
+        if (xInterceptHost) {
+            await clearInterceptPatterns(xInterceptHost);
+        }
         // 如果是新打开的标签页，提取完成后自动关闭
         if (shouldCloseTab && targetTabId !== null) {
             try {
@@ -653,6 +699,51 @@ function flushCaptures(tabId) {
             resolve(resp.captures || []);
         });
     });
+}
+
+// X Article URLs (x.com/<user>/article/<id> or x.com/i/article/<id>)
+function isXArticleUrl(rawUrl) {
+    return /^https?:\/\/(?:www\.|mobile\.)?(?:x|twitter)\.com\/(?:i\/article\/\d+|[A-Za-z0-9_]+\/article\/\d+)/i.test(
+        String(rawUrl || '')
+    );
+}
+
+// Walk a captured GraphQL body and collect article media_id -> original image URL.
+// X sends article images in `article.article_results.result.media_entities` of
+// TweetResultByRestId; each entry has media_id + media_info.original_img_url.
+function extractXArticleMediaMapFromJson(payload, out) {
+    if (!payload || typeof payload !== 'object') return;
+    if (Array.isArray(payload)) {
+        for (const item of payload) extractXArticleMediaMapFromJson(item, out);
+        return;
+    }
+    if (Array.isArray(payload.media_entities)) {
+        for (const ent of payload.media_entities) {
+            if (!ent || typeof ent !== 'object') continue;
+            const mediaId = String(ent.media_id || '');
+            const info = ent.media_info || {};
+            let url = typeof info.original_img_url === 'string' ? info.original_img_url : '';
+            if (mediaId && url && !out[mediaId]) {
+                url += (url.includes('?') ? '&' : '?') + 'name=orig';
+                out[mediaId] = url;
+            }
+        }
+    }
+    for (const value of Object.values(payload)) {
+        extractXArticleMediaMapFromJson(value, out);
+    }
+}
+
+function extractXArticleMediaMap(captures) {
+    const out = {};
+    for (const item of captures || []) {
+        const body = item && typeof item.body === 'string' ? item.body : '';
+        if (!body || !body.includes('media_entities')) continue;
+        try {
+            extractXArticleMediaMapFromJson(JSON.parse(body), out);
+        } catch (_) {}
+    }
+    return out;
 }
 
 function sleep(ms) {

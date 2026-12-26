@@ -35,6 +35,33 @@
             .join('\n\n');
     }
 
+    // X Articles render inline images as media anchors. On the current X web client
+    // the image nodes are lazy/unhydrated when Defuddle runs, so the markdown keeps
+    // only an empty link: "[\n\n](https://x.com/<user>/article/<id>/media/<mediaId>)".
+    // Replace those with real images resolved from X's TweetResultByRestId payload.
+    const X_MEDIA_PLACEHOLDER_RE =
+        /(?<!!)\[([^\[\]]{0,200}?)\]\(\s*(https?:\/\/(?:x|twitter)\.com\/(?:[A-Za-z0-9_]+|i)\/article\/\d+\/media\/(\d+))\s*\)/gi;
+    const X_MEDIA_GENERIC_ALTS = new Set([
+        '', '查看原图', 'view image', 'view original image', 'view original image on x'
+    ]);
+
+    function recoverXArticleMedia(markdown, mediaMap, fallbackAlt = 'Image') {
+        const text = String(markdown || '');
+        if (!text || !mediaMap || typeof mediaMap !== 'object') {
+            return { content: text, changed: 0 };
+        }
+        let changed = 0;
+        const content = text.replace(X_MEDIA_PLACEHOLDER_RE, (match, rawAlt, _url, mediaId) => {
+            const imageUrl = mediaMap[mediaId];
+            if (!imageUrl) return match;
+            const altText = String(rawAlt || '').trim();
+            const alt = X_MEDIA_GENERIC_ALTS.has(altText.toLowerCase()) ? fallbackAlt : altText;
+            changed += 1;
+            return `![${alt}](${imageUrl})`;
+        });
+        return { content, changed };
+    }
+
     class ContentExtractor {
         constructor() {
             this.extractionRules = [];
@@ -392,6 +419,21 @@
                     extracted.markdown = fallback;
                     extracted.textLength = fallback.length;
                     extracted.wordCount = fallback.length;
+                }
+            }
+
+            // X Article inline media: restore images from X's own article payload
+            // (media_id -> pbs.twimg.com URL), collected by background handleExtractCommand.
+            if (options && options.xArticleMedia) {
+                const recovered = recoverXArticleMedia(
+                    extracted.content || '',
+                    options.xArticleMedia,
+                    options.xArticleMediaAlt || 'Image'
+                );
+                if (recovered.changed > 0) {
+                    extracted.content = recovered.content;
+                    extracted.markdown = recovered.content;
+                    extracted.textLength = recovered.content.length;
                 }
             }
             return extracted;
