@@ -64,6 +64,7 @@ func (br *BrowserRegistry) load() error {
 				ConnectID: connectID,
 				Name:      name,
 				Banned:    b.Banned,
+				Paused:    b.Paused,
 			}
 		}
 	}
@@ -161,6 +162,36 @@ func (br *BrowserRegistry) Unban(connectID string) error {
 	return br.save()
 }
 
+// Pause rejects new connections for a browser until Resume is called, while
+// keeping its registration so the extension can reconnect without changing its
+// connection id.
+func (br *BrowserRegistry) Pause(connectID string) error {
+	br.mu.Lock()
+	defer br.mu.Unlock()
+
+	reg, ok := br.browsers[connectID]
+	if !ok {
+		return errors.New("browser registration not found")
+	}
+
+	reg.Paused = true
+	return br.save()
+}
+
+// Resume allows a paused browser to connect again.
+func (br *BrowserRegistry) Resume(connectID string) error {
+	br.mu.Lock()
+	defer br.mu.Unlock()
+
+	reg, ok := br.browsers[connectID]
+	if !ok {
+		return errors.New("browser registration not found")
+	}
+
+	reg.Paused = false
+	return br.save()
+}
+
 // RemoveOffline forgets a registration if it has no active connection.
 func (br *BrowserRegistry) RemoveOffline(connectID string, isOnline func(string) bool) error {
 	br.mu.Lock()
@@ -203,7 +234,7 @@ func (br *BrowserRegistry) Validate(connectID, name string) bool {
 	if !ok {
 		return false
 	}
-	return reg.Name == name && !reg.Banned
+	return reg.Name == name && !reg.Banned && !reg.Paused
 }
 
 func (br *BrowserRegistry) GetName(connectID string) (string, bool) {

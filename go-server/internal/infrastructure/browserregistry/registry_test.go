@@ -91,3 +91,31 @@ func TestBrowserRegistryReloadsFromFile(t *testing.T) {
 		t.Fatalf("registry file was not written: %v", err)
 	}
 }
+
+func TestBrowserRegistryPauseRejectsUntilResumed(t *testing.T) {
+	registry := newTestRegistry(t)
+	if _, err := registry.Register("browser-1", "chrome-office"); err != nil {
+		t.Fatalf("Register() error = %v", err)
+	}
+	if err := registry.Pause("browser-1"); err != nil {
+		t.Fatalf("Pause() error = %v", err)
+	}
+	if registry.Validate("browser-1", "chrome-office") {
+		t.Fatal("paused browser should not be able to connect")
+	}
+
+	reloaded, err := NewBrowserRegistry(registry.path)
+	if err != nil {
+		t.Fatalf("NewBrowserRegistry() error = %v", err)
+	}
+	if reloaded.Validate("browser-1", "chrome-office") {
+		t.Fatal("paused state was not persisted")
+	}
+
+	if err := reloaded.Resume("browser-1"); err != nil {
+		t.Fatalf("Resume() error = %v", err)
+	}
+	if !reloaded.Validate("browser-1", "chrome-office") {
+		t.Fatal("resumed browser should be able to connect")
+	}
+}

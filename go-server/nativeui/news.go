@@ -94,6 +94,18 @@ func (a *App) news() ui.Element {
 								ui.Text(orDefault(cap.Title, cap.URL)).Style(style.FontSize(12.5), style.FontWeight(550), style.MaxLines(1))
 								ui.Text(cap.URL).Style(style.FontSize(10.5), style.TextColor(textSoft()), style.Font("monospace"), style.MaxLines(1))
 							})
+							capturedAt := cap.UpdatedAt
+							if capturedAt.IsZero() {
+								capturedAt = cap.CreatedAt
+							}
+							if !capturedAt.IsZero() {
+								local := capturedAt.Local()
+								ui.Text(local.Format("01-02 15:04")).Tooltip(local.Format("2006-01-02 15:04:05")).Style(
+									style.FontSize(11),
+									style.TextColor(textSoft()),
+									style.NoShrink(true),
+								)
+							}
 							softChip(fmt.Sprintf(tr("%d characters"), cap.Chars))
 							if cap.URL != "" {
 								quietButton(tr("Open")).Style(style.FontSize(11)).OnClick(a.action(func() { _ = openExternal(cap.URL) }))
@@ -191,17 +203,29 @@ func (a *App) platformCapture() {
 					ui.Text(tr("Parameters")).Style(style.FontSize(11), style.TextColor(textSoft()))
 					textInput(&a.adapterValue).Placeholder(tr(info.Hint))
 				})
+				connected := a.browserConnected()
 				btnLabel := tr("Run capture")
 				if a.adapterBusy {
 					btnLabel = tr("Capturing…")
 				}
-				b := primaryButton(btnLabel, a.adapterBusy)
+				b := primaryButton(btnLabel, a.adapterBusy || !connected)
+				if !connected {
+					b.Tooltip(tr("Connect the Chrome extension first"))
+				}
 				b.OnClick(a.action(func() {
-					if a.adapterBusy {
+					if a.adapterBusy || !a.browserConnected() {
 						return
 					}
 					a.runCapture()
 				}))
+				if !connected {
+					ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+						hint(tr("Platform captures need the Chrome extension. Connect it first."))
+						quietButton(tr("Open browser devices")).Style(style.FontSize(11)).OnClick(a.action(func() {
+							a.navigate("devices")
+						}))
+					})
+				}
 			})
 			if a.adapterResult != "" {
 				ui.Divider()

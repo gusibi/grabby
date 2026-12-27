@@ -12,6 +12,39 @@ import (
 	domainitem "go-server/internal/domain/item"
 )
 
+var (
+	ruleMatchTypes = []string{"keyword", "source_id", "author", "domain"}
+	ruleActionIDs  = []string{"mute", "vip", "tag", "boost"}
+)
+
+// Label lists are built per frame so they follow the interface language chosen
+// at runtime rather than freezing at package init.
+func ruleMatchLabels() []string {
+	return []string{tr("Keyword"), tr("Source ID"), tr("Author"), tr("Domain")}
+}
+
+func ruleActionNames() []string {
+	return []string{tr("Mute (skip AI)"), tr("VIP (must-read)"), tr("Auto-tag"), tr("Boost score")}
+}
+
+func ruleMatchLabel(id string) string {
+	for i, v := range ruleMatchTypes {
+		if v == id {
+			return ruleMatchLabels()[i]
+		}
+	}
+	return id
+}
+
+func ruleActionLabel(id string) string {
+	for i, v := range ruleActionIDs {
+		if v == id {
+			return ruleActionNames()[i]
+		}
+	}
+	return id
+}
+
 // --- Sidebar Custom Channels ---
 
 func (a *App) sidebarChannels() {
@@ -45,12 +78,14 @@ func (a *App) sidebarChannels() {
 					a.openCustomFeed(feed)
 				}))
 				{
-					del := ui.ButtonBase().Style(style.Padding(1, 5), style.Radius(5), style.TextColor(textFaint()), style.Cursor(style.CursorPointer)).Children(func() {
+					del := ui.ButtonBase().Label(tr("Delete channel %s", feed.Name)).
+						Tooltip(tr("Delete channel %s (undo available)", feed.Name)).
+						Style(style.Padding(1, 5), style.Radius(5), style.TextColor(textFaint()), style.Cursor(style.CursorPointer)).Children(func() {
 						ui.Text("×").Style(style.FontSize(12), style.FontWeight(600))
 					})
 					del.Style(style.Hover(style.TextColor(style.Palette.Danger)))
 					del.OnClick(a.action(func() {
-						a.deleteCustomFeed(feed.ID)
+						a.deleteCustomFeed(feed)
 					}))
 				}
 			})
@@ -152,17 +187,32 @@ func (a *App) saveFeedDialog() {
 	})
 }
 
-func (a *App) deleteCustomFeed(id string) {
-	a.runAsync(tr("Channel deleted"), func() error {
-		if err := a.client.deleteCustomFeed(id); err != nil {
+func (a *App) deleteCustomFeed(feed CustomFeed) {
+	a.runAsync("", func() error {
+		if err := a.client.deleteCustomFeed(feed.ID); err != nil {
 			return err
 		}
 		feeds, _ := a.client.listCustomFeeds()
 		a.post(func() {
 			a.customFeeds = feeds
-			if a.activeCustomFeedID == id {
+			if a.activeCustomFeedID == feed.ID {
 				a.activeCustomFeedID = ""
 			}
+			a.toasts = append(a.toasts, toastMsg{
+				Text:   tr("Channel deleted"),
+				Action: tr("Undo"),
+				OnAction: func() {
+					a.runAsync(tr("Channel restored"), func() error {
+						_, err := a.client.saveCustomFeed(feed)
+						if err == nil {
+							if feeds, listErr := a.client.listCustomFeeds(); listErr == nil {
+								a.post(func() { a.customFeeds = feeds })
+							}
+						}
+						return err
+					})
+				},
+			})
 		})
 		return nil
 	})
@@ -305,13 +355,30 @@ func (a *App) submitItemFeedback(it Item, action string) {
 	} else if action == "dislike" {
 		msg = tr("Hidden from stream")
 	}
-	a.runAsync(msg, func() error {
+	success := msg
+	if action == "dislike" {
+		success = "" // the undo toast replaces the plain success toast
+	}
+	a.runAsync(success, func() error {
 		if err := a.client.submitFeedback(it.ID, action, ""); err != nil {
 			return err
 		}
 		if action == "dislike" {
 			a.post(func() {
 				a.removeItemLocally(it.ID)
+				a.toasts = append(a.toasts, toastMsg{
+					Text:   msg,
+					Action: tr("Undo"),
+					OnAction: func() {
+						a.runAsync(tr("Restored to stream"), func() error {
+							if err := a.client.submitFeedback(it.ID, "undo_dislike", ""); err != nil {
+								return err
+							}
+							a.post(a.refreshContentAfterWrite)
+							return nil
+						})
+					},
+				})
 			})
 		}
 		return nil
@@ -346,14 +413,30 @@ func (a *App) markAllRead(view string) {
 	if view == "today" && since == "" {
 		since = startOfToday()
 	}
-	a.runAsync(tr("Marked remaining items as read"), func() error {
-		if _, err := a.client.markReadBatch(f, since); err != nil {
+	a.runAsync("", func() error {
+		ids, err := a.client.markReadBatchIDs(f, since)
+		if err != nil {
 			return err
 		}
 		a.post(func() {
 			a.refreshContentAfterWrite()
 			if a.view == view {
 				a.reloadItems(view)
+			}
+			if len(ids) > 0 {
+				a.toasts = append(a.toasts, toastMsg{
+					Text:   tr("Marked %d items as read", len(ids)),
+					Action: tr("Undo"),
+					OnAction: func() {
+						a.runAsync(tr("Restored to unread"), func() error {
+							if err := a.client.setItemsReadStatus(ids, false); err != nil {
+								return err
+							}
+							a.post(a.refreshContentAfterWrite)
+							return nil
+						})
+					},
+				})
 			}
 		})
 		return nil
@@ -372,9 +455,6 @@ func (a *App) itemQuickActions(it Item) {
 		itemActionButton(iconThumbUp, tr("Like"), textFaint()).OnClick(a.action(func() {
 			a.submitItemFeedback(it, "like")
 		}))
-		itemActionButton(iconThumbDown, tr("Dislike"), textFaint()).OnClick(a.action(func() {
-			a.submitItemFeedback(it, "dislike")
-		}))
 		starLabel, starColor := tr("Star"), textFaint()
 		if it.Starred == 1 {
 			starLabel, starColor = tr("Unstar"), style.Hex("#e5a83b")
@@ -382,6 +462,14 @@ func (a *App) itemQuickActions(it Item) {
 		itemActionButton(starIcon(it.Starred == 1), starLabel, starColor).OnClick(a.action(func() {
 			a.toggleStar(it)
 		}))
+		// Dislike hides the item from the stream, so keep it apart from the
+		// reversible triage actions and say so on hover.
+		verticalDivider().Style(style.Height(16), style.Margin(0, 3))
+		itemActionButton(iconThumbDown, tr("Hide from stream"), textFaint()).
+			Tooltip(tr("Hide this item from the stream (undo available)")).
+			OnClick(a.action(func() {
+				a.submitItemFeedback(it, "dislike")
+			}))
 	})
 }
 
@@ -510,35 +598,21 @@ func (a *App) interestsSettingsTab() {
 	})
 
 	a.settingsSection(tr("Curation Rules"), tr("Deterministic rules evaluated before AI: mute noisy keywords to save tokens, or mark VIP sources as must-read."), func() {
-		matchTypes := []string{"keyword", "source_id", "author", "domain"}
-		matchLabels := []string{tr("Keyword"), tr("Source ID"), tr("Author"), tr("Domain")}
 		if a.newRuleMatchType == "" {
-			a.newRuleMatchType = "keyword"
+			a.newRuleMatchType = ruleMatchTypes[0]
 		}
-		matchLabel := matchLabels[0]
-		for i, v := range matchTypes {
-			if v == a.newRuleMatchType {
-				matchLabel = matchLabels[i]
-			}
-		}
-
-		actions := []string{"mute", "vip", "tag", "boost"}
-		actionLabels := []string{tr("Mute (skip AI)"), tr("VIP (must-read)"), tr("Auto-tag"), tr("Boost score")}
 		if a.newRuleAction == "" {
-			a.newRuleAction = "mute"
+			a.newRuleAction = ruleActionIDs[0]
 		}
-		actionLabel := actionLabels[0]
-		for i, v := range actions {
-			if v == a.newRuleAction {
-				actionLabel = actionLabels[i]
-			}
-		}
+		matchLabel := ruleMatchLabel(a.newRuleMatchType)
+		actionLabel := ruleActionLabel(a.newRuleAction)
 
 		ui.Row().Style(style.Gap(8), style.Align(style.Center)).Children(func() {
+			matchLabels, actionLabels := ruleMatchLabels(), ruleActionNames()
 			selectInput(&matchLabel, matchLabels).Style(style.MaxWidth(130)).OnChange(a.action(func() {
 				for i, l := range matchLabels {
 					if l == matchLabel {
-						a.newRuleMatchType = matchTypes[i]
+						a.newRuleMatchType = ruleMatchTypes[i]
 					}
 				}
 			}))
@@ -546,7 +620,7 @@ func (a *App) interestsSettingsTab() {
 			selectInput(&actionLabel, actionLabels).Style(style.MaxWidth(150)).OnChange(a.action(func() {
 				for i, l := range actionLabels {
 					if l == actionLabel {
-						a.newRuleAction = actions[i]
+						a.newRuleAction = ruleActionIDs[i]
 					}
 				}
 			}))
@@ -590,19 +664,36 @@ func (a *App) interestsSettingsTab() {
 						ui.Divider()
 					}
 					ui.Row().Style(style.Padding(10, 14), style.Gap(10), style.Align(style.Center)).Children(func() {
-						accentChip(strings.ToUpper(rule.Action))
-						softChip(rule.MatchType)
+						accentChip(ruleActionLabel(rule.Action))
+						softChip(ruleMatchLabel(rule.MatchType))
 						ui.Text(rule.MatchValue).Style(style.FontSize(12.5), style.FontWeight(550), style.Grow(1), style.MaxLines(1))
 						if rule.ActionValue != "" {
 							softChip(rule.ActionValue)
 						}
 						quietButton(tr("Delete")).Style(style.FontSize(11), style.TextColor(style.Palette.Danger)).OnClick(a.action(func() {
-							a.runAsync(tr("Rule deleted"), func() error {
+							a.runAsync("", func() error {
 								if err := a.client.deleteCurationRule(rule.ID); err != nil {
 									return err
 								}
 								rules, _ := a.client.listCurationRules()
-								a.post(func() { a.curationRules = rules })
+								a.post(func() {
+									a.curationRules = rules
+									a.toasts = append(a.toasts, toastMsg{
+										Text:   tr("Rule deleted"),
+										Action: tr("Undo"),
+										OnAction: func() {
+											a.runAsync(tr("Rule restored"), func() error {
+												_, err := a.client.createCurationRule(rule)
+												if err == nil {
+													if rules, listErr := a.client.listCurationRules(); listErr == nil {
+														a.post(func() { a.curationRules = rules })
+													}
+												}
+												return err
+											})
+										},
+									})
+								})
 								return nil
 							})
 						}))

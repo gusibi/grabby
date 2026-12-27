@@ -226,11 +226,11 @@ func registerBuiltinProviders(s *Scraper, reg *ingestion.Registry) {
 		desc: ingestion.ProviderDescriptor{
 			Type:            "twitter",
 			Name:            "X (Twitter)",
-			Description:     "Subscribe to your X timeline, likes, or keyword search via your logged-in browser.",
+			Description:     "Subscribe to your X timeline, likes, keyword search, or a user profile. Prefers the free FxEmbed API when configured and falls back to your logged-in browser.",
 			RequiresBrowser: true,
 			DefaultCategory: "tweet",
 			URLRequired:     false,
-			URLPlaceholder:  "https://x.com/home (optional)",
+			URLPlaceholder:  "https://x.com/home (timeline), /search, /likes, x.com/<user>, or a status URL",
 			ConfigSchema: []ingestion.FieldSpec{
 				{
 					Key:     "kind",

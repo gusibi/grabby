@@ -74,7 +74,7 @@ func fixtureApp() *App {
 	a.health = Health{Status: "ok", BrowserConnected: true, BrowserCount: 1}
 	a.stats = Stats{
 		TotalCount: 1515, UnreadCount: 128, StarredCount: 41, TodayCount: 128,
-		Categories:       map[string]int{"科技": 4},
+		Categories:       map[string]int{"科技": 4, "article": 8, "podcast": 2, "youtube": 1},
 		SourceCategories: []string{"新闻", "播客"},
 	}
 	first := Item{
@@ -987,6 +987,40 @@ func TestOfflineBrowserDeleteOpensConfirmation(t *testing.T) {
 	}
 }
 
+func TestBrowserStatusOpensDevicesPage(t *testing.T) {
+	a := fixtureApp()
+	a.view, a.reader.Open = "today", false
+	a.browsers = []Browser{{ConnID: "conn-1", Name: "Chrome", Online: true}}
+	a.syncBrowserHealth()
+	tester := ui.NewTester(a.View, 1280, 1600)
+	tester.Frame()
+	if err := tester.Click(tr("Browsers")); err != nil {
+		t.Fatalf("click browser status: %v", err)
+	}
+	if a.view != "devices" {
+		t.Fatalf("view = %q, want devices", a.view)
+	}
+	for _, text := range []string{
+		"1 个浏览器插件已注册 · 1 个在线",
+		"本机服务：ws://localhost:5041/ws_browser",
+		"断开连接",
+		"暂停",
+		"封禁",
+	} {
+		if !tester.HasText(text) {
+			t.Fatalf("browser devices page is missing %q: %q", text, tester.Texts())
+		}
+	}
+	a.applyLocalBrowserAction("pause", "conn-1")
+	if a.browsers[0].Online || !a.browsers[0].Paused {
+		t.Fatalf("paused browser state = %+v", a.browsers[0])
+	}
+	a.applyLocalBrowserAction("resume", "conn-1")
+	if a.browsers[0].Paused {
+		t.Fatalf("resumed browser state = %+v", a.browsers[0])
+	}
+}
+
 func TestBrowserOnlineCountAndImmediateActionUpdates(t *testing.T) {
 	a := fixtureApp()
 	a.view = "devices"
@@ -1081,5 +1115,47 @@ func TestHeaderDragsWindow(t *testing.T) {
 	}
 	if tester.WindowDrags() != 1 {
 		t.Fatalf("header button drag triggered a window drag (total %d)", tester.WindowDrags())
+	}
+}
+
+func TestFxEmbedSectionRendersAndSaves(t *testing.T) {
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", t.TempDir())
+	t.Setenv("FXEMBED_API_BASE", "")
+	a := fixtureApp()
+	a.view, a.settingsTab, a.reader.Open = "settings", "general", false
+	tester := ui.NewTester(a.View, 1280, 1600)
+	tester.Frame()
+	for _, text := range []string{
+		"X / 推特抓取",
+		"使用 FxEmbed（免费 API）",
+		"免费的 FxTwitter API · 无需密钥",
+		"API 地址",
+		"恢复默认",
+		"公共接口：https://api.fxtwitter.com，也支持自建实例。",
+		"未开启、额度受限或抓取失败时，会自动改用浏览器插件。首页时间线和点赞仍使用浏览器插件。",
+	} {
+		if !tester.HasText(text) {
+			t.Fatalf("fxembed section is missing %q", text)
+		}
+	}
+	field, ok := tester.AccessByRole(ui.RoleTextField, "https://api.fxtwitter.com")
+	if !ok {
+		t.Fatal("fxembed API base URL field missing")
+	}
+	if field.Bounds.W < 300 {
+		t.Fatalf("API base URL field is too narrow: %+v", field.Bounds)
+	}
+	a.fxEmbedEnabled = true
+	a.fxEmbedAPIBase = "https://fx.example.com/"
+	a.saveFxEmbed(true, a.fxEmbedAPIBase)
+	if a.fxEmbedAPIBase != "https://fx.example.com" {
+		t.Fatalf("normalized base = %q", a.fxEmbedAPIBase)
+	}
+	cfg := config.LoadDesktopSettings()
+	if !cfg.FxEmbedEnabled || cfg.FxEmbedAPIBase != "https://fx.example.com" {
+		t.Fatalf("persisted fxembed settings = %+v", cfg)
+	}
+	if got := config.FxEmbedSettings(); !got.Enabled || got.APIBase != "https://fx.example.com" {
+		t.Fatalf("effective fxembed settings = %+v", got)
 	}
 }

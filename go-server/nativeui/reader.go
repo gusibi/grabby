@@ -50,15 +50,25 @@ func (a *App) readerPane() {
 				a.readerToolbar(compact)
 			})
 		})
-		ui.DynamicOn(func() string {
-			a.viewRevision.Get()
-			return a.readerContentKey()
-		}, func(key string) {
-			ui.Column().Style(
-				style.Grow(1), style.MinWidth(0), style.MinHeight(0),
-				ui.Animate(pageTransition()), contentEnter,
-			).Children(func() {
-				a.readerContent()
+		ui.Row().Style(style.Grow(1), style.MinWidth(0), style.MinHeight(0), style.Align(style.Stretch)).Children(func() {
+			ui.DynamicOn(func() string {
+				a.viewRevision.Get()
+				return a.readerContentKey()
+			}, func(key string) {
+				ui.Column().Style(
+					style.Grow(1), style.MinWidth(0), style.MinHeight(0),
+					ui.Animate(pageTransition()), contentEnter,
+				).Children(func() {
+					a.readerContent()
+				})
+			})
+			ui.DynamicOn(func() bool {
+				a.pageRevision.Get()
+				return a.chat.Open && a.reader.Item != nil
+			}, func(open bool) {
+				if open {
+					a.readerChatPane()
+				}
 			})
 		})
 	})

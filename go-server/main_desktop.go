@@ -254,7 +254,6 @@ func main() {
 				{Label: open, Click: func(*mygo.MenuItem, *mygo.Window) { openMainWindow() }},
 				mygo.Separator(),
 				{Label: version, Disabled: true},
-				{Label: "API " + apiAddr, Disabled: true},
 				mygo.Separator(),
 				{Label: quit, Click: func(*mygo.MenuItem, *mygo.Window) { mygo.App.Quit() }},
 			})

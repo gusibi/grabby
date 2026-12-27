@@ -215,3 +215,63 @@ func TestDesktopSettingsRetentionDays(t *testing.T) {
 		t.Fatalf("persisted retention_days = %d", got)
 	}
 }
+
+func TestDesktopSettingsFxEmbed(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", dir)
+	t.Setenv("FXEMBED_API_BASE", "")
+
+	settings := &config.Settings{DesktopMode: true}
+	e := echo.New()
+	api := e.Group("/api")
+	registerDesktopSettings(api, Dependencies{Settings: settings}, newAdminAuth(settings))
+
+	get := func() map[string]any {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/desktop/settings", nil)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("get status = %d", rec.Code)
+		}
+		var out map[string]any
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	post := func(body string) (int, map[string]any) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/desktop/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		var out map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return rec.Code, out
+	}
+
+	snap := get()
+	if snap["fxembed_enabled"] != false || snap["fxembed_api_base"] != config.DefaultFxEmbedAPIBase {
+		t.Fatalf("default fxembed snapshot = %v / %v", snap["fxembed_enabled"], snap["fxembed_api_base"])
+	}
+
+	code, _ := post(`{"fxembed_enabled":true,"fxembed_api_base":"not-a-url"}`)
+	if code != http.StatusBadRequest {
+		t.Fatalf("invalid base status = %d, want 400", code)
+	}
+	if cfg := config.FxEmbedSettings(); cfg.Enabled {
+		t.Fatalf("rejected update changed settings: %+v", cfg)
+	}
+
+	code, out := post(`{"fxembed_enabled":true,"fxembed_api_base":"https://fx.example.com/"}`)
+	if code != http.StatusOK {
+		t.Fatalf("save fxembed status = %d body=%v", code, out)
+	}
+	if out["fxembed_enabled"] != true || out["fxembed_api_base"] != "https://fx.example.com" {
+		t.Fatalf("response snapshot = %v", out)
+	}
+	if cfg := config.FxEmbedSettings(); !cfg.Enabled || cfg.APIBase != "https://fx.example.com" {
+		t.Fatalf("persisted fxembed = %+v", cfg)
+	}
+}

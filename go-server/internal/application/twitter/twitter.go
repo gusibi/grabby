@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -71,11 +72,26 @@ type Sender interface {
 
 var _ Sender = (*browserws.WebSocketManager)(nil)
 
+// senderUnavailable catches both a nil interface and a typed nil pointer
+// (e.g. a nil *WebSocketManager passed from a headless caller).
+func senderUnavailable(wm Sender) bool {
+	if wm == nil {
+		return true
+	}
+	v := reflect.ValueOf(wm)
+	return v.Kind() == reflect.Ptr && v.IsNil()
+}
+
 // Options controls a fetch.
 type Options struct {
 	Browser      string
 	Limit        int
 	ScrollRounds int
+	// FxEmbed is the optional free FxEmbed/FxTwitter API client. When set,
+	// operations it supports (search / profile / single status) try it before
+	// the browser extension and fall back to the browser on any failure,
+	// including rate limiting. Home timeline and likes stay browser-only.
+	FxEmbed *FxEmbedClient
 }
 
 func (o Options) scrollRounds(def int) int {
@@ -103,6 +119,8 @@ type FetchResult struct {
 
 // FetchStats captures the parse pipeline counters for one intercept run.
 type FetchStats struct {
+	Provider        string
+	FallbackReason  string
 	Captures        int
 	MatchedOps      int
 	TruncatedBodies int
@@ -124,8 +142,110 @@ func SearchDetailed(ctx context.Context, wm Sender, logger *zap.Logger, query st
 	if strings.TrimSpace(query) == "" {
 		return FetchResult{}, fmt.Errorf("query is required")
 	}
+	limit := opts.limit(40)
+	var fxFallback *fxEmbedFallback
+	if opts.FxEmbed != nil {
+		res, err := opts.FxEmbed.Search(ctx, query, limit)
+		if err == nil && len(res.Tweets) > 0 {
+			return res, nil
+		}
+		fxFallback = newFxEmbedFallback("search", err)
+		logFxEmbedFallback(logger, fxFallback)
+	}
+	res, err := searchViaBrowser(ctx, wm, logger, query, opts, limit)
+	return finishWithFallback(res, err, fxFallback)
+}
+
+func searchViaBrowser(ctx context.Context, wm Sender, logger *zap.Logger, query string, opts Options, limit int) (FetchResult, error) {
 	pageURL := "https://x.com/search?q=" + url.QueryEscape(query) + "&f=top"
-	return runIntercept(ctx, wm, logger, opts.Browser, pageURL, []string{"SearchTimeline"}, opts.scrollRounds(5), opts.limit(40))
+	return runIntercept(ctx, wm, logger, opts.Browser, pageURL, []string{"SearchTimeline"}, opts.scrollRounds(5), limit)
+}
+
+// ProfileDetailed reads a user's recent posts, preferring FxEmbed when
+// configured and falling back to the browser extension.
+func ProfileDetailed(ctx context.Context, wm Sender, logger *zap.Logger, handle string, opts Options) (FetchResult, error) {
+	handle = strings.TrimPrefix(strings.TrimSpace(handle), "@")
+	if handle == "" {
+		return FetchResult{}, fmt.Errorf("handle is required")
+	}
+	limit := opts.limit(40)
+	var fxFallback *fxEmbedFallback
+	if opts.FxEmbed != nil {
+		res, err := opts.FxEmbed.ProfileStatuses(ctx, handle, limit)
+		if err == nil && len(res.Tweets) > 0 {
+			return res, nil
+		}
+		fxFallback = newFxEmbedFallback("profile", err)
+		logFxEmbedFallback(logger, fxFallback)
+	}
+	pageURL := "https://x.com/" + url.PathEscape(handle)
+	res, err := runIntercept(ctx, wm, logger, opts.Browser, pageURL, []string{"UserTweets", "UserTweetsAndReplies"}, opts.scrollRounds(5), limit)
+	return finishWithFallback(res, err, fxFallback)
+}
+
+// StatusDetailed reads one post by id, preferring FxEmbed when configured and
+// falling back to the browser extension.
+func StatusDetailed(ctx context.Context, wm Sender, logger *zap.Logger, id string, opts Options) (FetchResult, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return FetchResult{}, fmt.Errorf("status id is required")
+	}
+	limit := opts.limit(1)
+	var fxFallback *fxEmbedFallback
+	if opts.FxEmbed != nil {
+		res, err := opts.FxEmbed.Status(ctx, id)
+		if err == nil && len(res.Tweets) > 0 {
+			return res, nil
+		}
+		fxFallback = newFxEmbedFallback("status", err)
+		logFxEmbedFallback(logger, fxFallback)
+	}
+	pageURL := "https://x.com/i/status/" + url.PathEscape(id)
+	res, err := runIntercept(ctx, wm, logger, opts.Browser, pageURL, []string{"TweetResultByRestId", "TweetDetail"}, 1, limit)
+	return finishWithFallback(res, err, fxFallback)
+}
+
+type fxEmbedFallback struct {
+	op  string
+	err error
+}
+
+func newFxEmbedFallback(op string, err error) *fxEmbedFallback {
+	return &fxEmbedFallback{op: op, err: err}
+}
+
+func (f *fxEmbedFallback) describe() string {
+	if f == nil {
+		return ""
+	}
+	if f.err != nil {
+		return f.err.Error()
+	}
+	return "FxEmbed 未返回推文"
+}
+
+func logFxEmbedFallback(logger *zap.Logger, fallback *fxEmbedFallback) {
+	if logger == nil || fallback == nil {
+		return
+	}
+	logger.Warn("fxembed failed; falling back to browser extension",
+		zap.String("op", fallback.op),
+		zap.String("reason", fallback.describe()),
+	)
+}
+
+func finishWithFallback(res FetchResult, err error, fallback *fxEmbedFallback) (FetchResult, error) {
+	if err != nil {
+		if fallback != nil {
+			return FetchResult{}, fmt.Errorf("FxEmbed 抓取失败（%s），浏览器扩展回退也失败：%w", fallback.describe(), err)
+		}
+		return FetchResult{}, err
+	}
+	if fallback != nil {
+		res.Stats.Provider = "browser_fallback"
+		res.Stats.FallbackReason = fallback.describe()
+	}
+	return res, nil
 }
 
 // Timeline reads the home timeline. kind is "for_you" or "following".
@@ -177,6 +297,9 @@ func LikesDetailed(ctx context.Context, wm Sender, logger *zap.Logger, opts Opti
 	limit := opts.limit(60)
 	opNames := []string{"Likes", "likesQuery"}
 
+	if senderUnavailable(wm) {
+		return FetchResult{}, fmt.Errorf("browser not available: browser extension is not connected")
+	}
 	if _, err := wm.ResolveBrowserConnID(opts.Browser); err != nil {
 		return FetchResult{}, fmt.Errorf("browser not available: %w", err)
 	}
@@ -260,6 +383,9 @@ func LikesDetailed(ctx context.Context, wm Sender, logger *zap.Logger, opts Opti
 const likesSSRMarker = "favorites_by_time_timeline_v2"
 
 func fetchEmbeddedLikes(ctx context.Context, wm Sender, logger *zap.Logger, browser, pageURL string, limit int) ([]Tweet, FetchStats, error) {
+	if senderUnavailable(wm) {
+		return nil, FetchStats{}, fmt.Errorf("browser not available: browser extension is not connected")
+	}
 	connID, err := wm.ResolveBrowserConnID(browser)
 	if err != nil {
 		return nil, FetchStats{}, fmt.Errorf("browser not available: %w", err)
@@ -387,6 +513,9 @@ func extractEmbeddedTimelineJSON(html, marker string) []string {
 // runIntercept sends one intercept command, filters captures by operation name,
 // parses tweets, dedupes, and truncates to limit.
 func runIntercept(ctx context.Context, wm Sender, logger *zap.Logger, browser, pageURL string, opNames []string, scrollRounds, limit int) (FetchResult, error) {
+	if senderUnavailable(wm) {
+		return FetchResult{}, fmt.Errorf("browser not available: browser extension is not connected")
+	}
 	connID, err := wm.ResolveBrowserConnID(browser)
 	if err != nil {
 		return FetchResult{}, fmt.Errorf("browser not available: %w", err)

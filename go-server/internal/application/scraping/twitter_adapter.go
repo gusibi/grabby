@@ -42,16 +42,20 @@ type TwitterConfig struct {
 // and AI analysis pipeline.
 type TwitterAdapter struct {
 	scraper *Scraper
-	// fetchFn allows tests to stub the browser-backed twitter fetch.
+	// fetchFn allows tests to stub the twitter fetch.
 	fetchFn func(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error)
 	// fetchArticleFn allows tests to stub full-article extraction (for X Articles and external links).
 	fetchArticleFn func(ctx context.Context, targetURL string, preferBrowser bool) (title string, body string, err error)
+	// fxEmbedFn resolves the configured free FxEmbed/FxTwitter API client.
+	// Tests override it to point at an httptest server.
+	fxEmbedFn func() *twitter.FxEmbedClient
 }
 
 func NewTwitterAdapter(s *Scraper) *TwitterAdapter {
 	a := &TwitterAdapter{scraper: s}
 	a.fetchFn = a.fetchFromBrowser
 	a.fetchArticleFn = a.fetchArticleContent
+	a.fxEmbedFn = twitter.ConfiguredFxEmbed
 	return a
 }
 
@@ -380,13 +384,23 @@ func buildTwitterScrapedItem(src source.Source, t twitter.Tweet, tweetURL, itemC
 // twitterStatsNote summarizes the X intercept pipeline for the fetch log. It
 // stays empty for stubbed/non-browser fetches that have no stats.
 func twitterStatsNote(s twitter.FetchStats) string {
-	if s.Captures == 0 && s.MatchedOps == 0 && s.RawTweets == 0 && s.Tweets == 0 {
+	if s.Captures == 0 && s.MatchedOps == 0 && s.RawTweets == 0 && s.Tweets == 0 && s.Provider == "" && s.FallbackReason == "" {
 		return ""
 	}
-	parts := []string{
+	var parts []string
+	switch s.Provider {
+	case "fxembed":
+		parts = append(parts, "来源 FxEmbed")
+	case "browser_fallback":
+		parts = append(parts, "来源 浏览器扩展（FxEmbed 回退）")
+	}
+	if s.FallbackReason != "" {
+		parts = append(parts, "FxEmbed 失败原因："+truncateSummary(s.FallbackReason, 120))
+	}
+	parts = append(parts,
 		fmt.Sprintf("拦截响应 %d 个", s.Captures),
 		fmt.Sprintf("匹配 %d 个", s.MatchedOps),
-	}
+	)
 	if s.ParseErrors > 0 {
 		parts = append(parts, fmt.Sprintf("解析失败 %d 个", s.ParseErrors))
 	}
@@ -461,7 +475,19 @@ func (a *TwitterAdapter) fetchArticleContent(ctx context.Context, targetURL stri
 }
 
 func (a *TwitterAdapter) fetchFromBrowser(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error) {
-	if a.scraper == nil || a.scraper.wsManager == nil {
+	fxEmbed := a.fxEmbed()
+	var wm twitter.Sender
+	var logger *zap.Logger
+	if a.scraper != nil {
+		logger = a.scraper.logger
+		if a.scraper.wsManager != nil {
+			wm = a.scraper.wsManager
+		}
+	}
+
+	mode, query, kind := resolveTwitterSourceTarget(src.URL, cfg.Kind)
+	browserOnly := mode == "timeline" || mode == "likes"
+	if wm == nil && (fxEmbed == nil || browserOnly) {
 		return twitter.FetchResult{}, fmt.Errorf("未连接浏览器扩展，无法抓取推特时间线")
 	}
 
@@ -469,17 +495,28 @@ func (a *TwitterAdapter) fetchFromBrowser(ctx context.Context, src source.Source
 		Browser:      cfg.Browser,
 		Limit:        cfg.MaxItems,
 		ScrollRounds: cfg.ScrollRounds,
+		FxEmbed:      fxEmbed,
 	}
 
-	mode, query, kind := resolveTwitterSourceTarget(src.URL, cfg.Kind)
 	switch mode {
 	case "search":
-		return twitter.SearchDetailed(ctx, a.scraper.wsManager, a.scraper.logger, query, opts)
+		return twitter.SearchDetailed(ctx, wm, logger, query, opts)
 	case "likes":
-		return twitter.LikesDetailed(ctx, a.scraper.wsManager, a.scraper.logger, opts)
+		return twitter.LikesDetailed(ctx, wm, logger, opts)
+	case "profile":
+		return twitter.ProfileDetailed(ctx, wm, logger, query, opts)
+	case "status":
+		return twitter.StatusDetailed(ctx, wm, logger, query, opts)
 	default:
-		return twitter.TimelineDetailed(ctx, a.scraper.wsManager, a.scraper.logger, kind, opts)
+		return twitter.TimelineDetailed(ctx, wm, logger, kind, opts)
 	}
+}
+
+func (a *TwitterAdapter) fxEmbed() *twitter.FxEmbedClient {
+	if a == nil || a.fxEmbedFn == nil {
+		return nil
+	}
+	return a.fxEmbedFn()
 }
 
 func (a *TwitterAdapter) archiveTweets(tweets []twitter.Tweet, archiveSrc string) {
@@ -541,7 +578,7 @@ func parseTwitterConfig(raw string) TwitterConfig {
 }
 
 // resolveTwitterSourceTarget maps a user-entered X/Twitter URL into the
-// browser adapter mode ("timeline", "search", or "likes").
+// adapter mode: "timeline", "search", "likes", "profile", or "status".
 func resolveTwitterSourceTarget(rawURL, defaultKind string) (mode, query, kind string) {
 	kind = strings.TrimSpace(defaultKind)
 	if kind == "" {
@@ -551,19 +588,67 @@ func resolveTwitterSourceTarget(rawURL, defaultKind string) (mode, query, kind s
 	if err != nil {
 		return "timeline", "", kind
 	}
-	path := strings.ToLower(strings.TrimRight(u.Path, "/"))
+	trimmedPath := strings.Trim(u.Path, "/")
+	lowerPath := strings.ToLower(trimmedPath)
 	switch {
-	case path == "/search":
+	case lowerPath == "search":
 		if q := strings.TrimSpace(u.Query().Get("q")); q != "" {
 			return "search", q, kind
 		}
-	case path == "/i/history/likes" || strings.HasSuffix(path, "/likes"):
+	case lowerPath == "i/history/likes" || strings.HasSuffix(lowerPath, "/likes"):
 		return "likes", "", kind
 	}
+
+	segments := strings.Split(trimmedPath, "/")
+	for i := 0; i+1 < len(segments); i++ {
+		if strings.EqualFold(segments[i], "status") && isNumericTweetID(segments[i+1]) {
+			return "status", segments[i+1], kind
+		}
+	}
+	if handle, ok := twitterProfileHandle(trimmedPath); ok {
+		return "profile", handle, kind
+	}
+
 	if qKind := strings.ToLower(strings.TrimSpace(u.Query().Get("kind"))); qKind == "following" || qKind == "latest" || qKind == "for_you" {
 		kind = qKind
 	}
 	return "timeline", "", kind
+}
+
+func isNumericTweetID(raw string) bool {
+	if raw == "" || len(raw) > 20 {
+		return false
+	}
+	for _, r := range raw {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+// twitterProfileHandle recognizes a single-segment profile URL such as
+// https://x.com/alice, excluding X's reserved navigation routes.
+func twitterProfileHandle(trimmedPath string) (string, bool) {
+	if trimmedPath == "" || strings.Contains(trimmedPath, "/") {
+		return "", false
+	}
+	handle := strings.TrimPrefix(trimmedPath, "@")
+	if handle == "" || len(handle) > 15 {
+		return "", false
+	}
+	for _, r := range handle {
+		if !(r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+			return "", false
+		}
+	}
+	switch strings.ToLower(handle) {
+	case "home", "search", "explore", "notifications", "messages", "i", "settings",
+		"compose", "login", "logout", "signup", "intent", "share", "tos", "privacy",
+		"download", "lists", "bookmarks", "communities", "jobs", "premium", "verified", "x":
+		return "", false
+	}
+	return handle, true
 }
 
 func twitterArchiveSource(rawURL string) string {

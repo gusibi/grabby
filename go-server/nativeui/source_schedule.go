@@ -6,6 +6,7 @@ import (
 	"math/bits"
 	"strconv"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -199,11 +200,14 @@ func sourceScheduleFields(expression *string, byField *bool) {
 		if draft.mode < scheduleCustom && schedule.zonePrefix == "" {
 			draft.renderFields(set, popovers)
 		}
+		if parsed != nil {
+			hint(tr("Next fetch: %s", parsed.Next(time.Now()).Format("2006-01-02 15:04")))
+		}
 	})
 	ui.Field(tr("Cron expression"), func() {
 		ui.TextInput(raw).OnChange(save).Placeholder(defaultSourceSchedule).
 			Style(s.Font("monospace"), s.MaxWidth(420))
-	})
+	}).Description(tr("Advanced: edit the raw schedule directly. The controls above stay in sync."))
 	ui.Show(func() bool {
 		_, err := parseSourceSchedule(raw.Get())
 		return err != nil

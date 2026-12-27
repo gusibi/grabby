@@ -43,6 +43,8 @@ func RegisterBrowserHandlers(api *echo.Group, deps Dependencies) {
 	api.POST("/browsers/kick", h.kick)
 	api.POST("/browsers/ban", h.ban)
 	api.POST("/browsers/unban", h.unban)
+	api.POST("/browsers/pause", h.pause)
+	api.POST("/browsers/resume", h.resume)
 	api.POST("/browsers/delete", h.delete)
 
 	api.POST("/extract", h.extract)
@@ -120,6 +122,7 @@ func (h *browserHandlers) list(c echo.Context) error {
 			Name:   reg.Name,
 			Online: h.deps.WSManager.HasConnection(reg.ConnectID),
 			Banned: reg.Banned,
+			Paused: reg.Paused,
 		})
 	}
 	return c.JSON(http.StatusOK, dto.BrowserListResponse{Browsers: list, Count: len(list)})
@@ -177,6 +180,30 @@ func (h *browserHandlers) unban(c echo.Context) error {
 		return nil
 	}
 	if err := h.deps.BrowserRegistry.Unban(connID); err != nil {
+		return detailErr(c, http.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(http.StatusOK, map[string]any{"success": true})
+}
+
+func (h *browserHandlers) pause(c echo.Context) error {
+	connID, ok := bindConnID(c)
+	if !ok {
+		return nil
+	}
+	// Mark paused before disconnecting so a reconnect attempt is rejected.
+	if err := h.deps.BrowserRegistry.Pause(connID); err != nil {
+		return detailErr(c, http.StatusInternalServerError, err.Error())
+	}
+	_ = h.deps.WSManager.Kick(connID)
+	return c.JSON(http.StatusOK, map[string]any{"success": true})
+}
+
+func (h *browserHandlers) resume(c echo.Context) error {
+	connID, ok := bindConnID(c)
+	if !ok {
+		return nil
+	}
+	if err := h.deps.BrowserRegistry.Resume(connID); err != nil {
 		return detailErr(c, http.StatusInternalServerError, err.Error())
 	}
 	return c.JSON(http.StatusOK, map[string]any{"success": true})

@@ -174,7 +174,10 @@ var scrollSmooth = ui.Animation{Duration: 220 * time.Millisecond, Ease: easeStan
 // dot instead of shaking or flashing.
 func toastViewport() {
 	ui.ToastViewportBase(func(v ui.Element) {
-		v.Style(
+		// The viewport spans the bottom edge even when no toast is showing;
+		// let clicks reach the sidebar and page underneath it. Toasts
+		// themselves remain interactive.
+		v.PassThrough(true).Style(
 			style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0),
 			style.Padding(16, 16, 18, 16), style.Align(style.Center), style.Gap(8),
 		)

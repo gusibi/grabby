@@ -39,7 +39,7 @@ func registerTwitterTools(mcpSvr *server.MCPServer, wm *browserws.WebSocketManag
 		if err != nil {
 			return mcp.NewToolResultError("invalid arguments"), nil
 		}
-		tweets, err := twitter.Search(ctx, wm, logger, p.Query, twitter.Options{Browser: p.Browser, Limit: p.Limit})
+		tweets, err := twitter.Search(ctx, wm, logger, p.Query, twitter.Options{Browser: p.Browser, Limit: p.Limit, FxEmbed: twitter.ConfiguredFxEmbed()})
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -58,7 +58,7 @@ func registerTwitterTools(mcpSvr *server.MCPServer, wm *browserws.WebSocketManag
 		if err != nil {
 			return mcp.NewToolResultError("invalid arguments"), nil
 		}
-		tweets, err := twitter.Timeline(ctx, wm, logger, p.Kind, twitter.Options{Browser: p.Browser, Limit: p.Limit})
+		tweets, err := twitter.Timeline(ctx, wm, logger, p.Kind, twitter.Options{Browser: p.Browser, Limit: p.Limit, FxEmbed: twitter.ConfiguredFxEmbed()})
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
@@ -76,7 +76,7 @@ func registerTwitterTools(mcpSvr *server.MCPServer, wm *browserws.WebSocketManag
 		if err != nil {
 			return mcp.NewToolResultError("invalid arguments"), nil
 		}
-		tweets, err := twitter.Likes(ctx, wm, logger, twitter.Options{Browser: p.Browser, Limit: p.Limit})
+		tweets, err := twitter.Likes(ctx, wm, logger, twitter.Options{Browser: p.Browser, Limit: p.Limit, FxEmbed: twitter.ConfiguredFxEmbed()})
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}

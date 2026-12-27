@@ -240,6 +240,10 @@ type App struct {
 	// retentionDays is how long collected content and history are kept.
 	retentionDays  int
 	retentionInput string
+	// fxEmbedEnabled / fxEmbedAPIBase mirror the free FxEmbed/FxTwitter API
+	// preference; the server reads the same desktop settings per request.
+	fxEmbedEnabled bool
+	fxEmbedAPIBase string
 	// consentAsk is shown when the user enables AI without having agreed to
 	// send content to their model provider yet.
 	consentAsk bool
@@ -362,6 +366,7 @@ type App struct {
 	settingsTab string
 
 	tokenDraft      string
+	tokenPrevious   string
 	externalDraft   bool
 	apiEnabledDraft bool
 	mcpEnabledDraft bool
@@ -457,6 +462,8 @@ func (a *App) Start(win *mygo.Window) {
 	a.wsTimeoutInput = fmt.Sprintf("%d", a.wsTimeoutSeconds)
 	a.retentionDays = cfg.RetentionDaysValue()
 	a.retentionInput = fmt.Sprintf("%d", a.retentionDays)
+	a.fxEmbedEnabled = cfg.FxEmbedEnabled
+	a.fxEmbedAPIBase = config.NormalizeFxEmbedAPIBase(cfg.FxEmbedAPIBase)
 	a.applyLanguage()
 	// Keep MyGO's own menus and controls on the same language the interface
 	// files choose, even when the choice came from desktop-settings.json rather
@@ -1231,11 +1238,13 @@ func (a *App) headerActions() {
 			iconTextButton(iconCheck, tr("Refresh")).OnClick(a.action(func() {
 				a.reloadView("settings")
 			}))
-			// The page is longer than a window, so the commit action sits in
-			// the header where it stays in reach from any section. Saving
-			// before the settings load would push defaults over the server's.
-			ready := a.aiDraft != nil || a.aiSettings != nil
-			primaryButton(tr("Save settings"), a.aiBusy || !ready).OnClick(a.action(a.saveAIDraft))
+			// One commit point for the AI draft, shown only on the tabs that
+			// edit it. Other settings tabs save their own forms directly.
+			switch a.settingsTab {
+			case "models", "reading", "prompts":
+				ready := a.aiDraft != nil || a.aiSettings != nil
+				primaryButton(tr("Save AI settings"), a.aiBusy || !ready).OnClick(a.action(a.saveAIDraft))
+			}
 		}
 	})
 }
@@ -1794,7 +1803,6 @@ func (a *App) dialogs() {
 		a.sourceLogsDialog()
 	})
 	a.captureLogsDialog()
-	a.readerChatDialog()
 	a.consentDialog()
 	a.onboardingDialog()
 	a.commandPalette()

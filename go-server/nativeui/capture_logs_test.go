@@ -24,10 +24,31 @@ func TestCaptureLogsDialogRender(t *testing.T) {
 	}}
 	tester := ui.NewTester(a.View, 1180, 780)
 	tester.Frame()
-	for _, want := range []string{"抓取日志", "网页提取", "Example article", "提取网页正文成功"} {
+	for _, want := range []string{"抓取日志", "1 条抓取记录", "网页提取", "Example article", "提取网页正文成功"} {
 		if !tester.HasText(want) {
 			t.Fatalf("capture log dialog missing %q", want)
 		}
+	}
+	if tester.HasText("%d 条抓取记录") {
+		t.Fatal("capture log count placeholder was not formatted")
+	}
+}
+
+func TestNewsPageCaptureRowsShowTimestamp(t *testing.T) {
+	a := fixtureApp()
+	a.view, a.reader.Open = "news", false
+	when := time.Date(2026, 12, 27, 9, 5, 0, 0, time.Local)
+	a.captures = []ExtractRecord{{
+		URL:       "https://example.com/a",
+		Title:     "Example article",
+		Chars:     42,
+		CreatedAt: when.Add(-time.Hour),
+		UpdatedAt: when,
+	}}
+	tester := ui.NewTester(a.View, 1180, 900)
+	tester.Frame()
+	if !tester.HasText("12-27 09:05") {
+		t.Fatalf("recent page captures missing timestamp: %q", tester.Texts())
 	}
 }
 

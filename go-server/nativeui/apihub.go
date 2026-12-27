@@ -128,6 +128,9 @@ func (a *App) tokenPanel(base string) {
 			}
 			quietButton(label).Style(style.FontSize(11)).OnClick(a.action(func() { a.tokenReveal = !a.tokenReveal }))
 			quietButton(tr("Generate")).Style(style.FontSize(11)).OnClick(a.action(func() {
+				if a.tokenDraft == "" || a.tokenDraft == a.desktop.APIToken {
+					a.tokenPrevious = a.tokenDraft
+				}
 				a.tokenDraft = randomToken()
 				a.tokenReveal = true
 			}))
@@ -146,6 +149,17 @@ func (a *App) tokenPanel(base string) {
 				a.saveDesktop()
 			}))
 		})
+		if a.desktop.APIToken != "" && a.tokenDraft != "" && a.tokenDraft != a.desktop.APIToken {
+			ui.Row().Style(style.Gap(10), style.Align(style.Center)).Children(func() {
+				ui.Text(tr("Saving a new token disconnects existing clients using the old one.")).
+					Style(style.FontSize(10.5), style.TextColor(style.Palette.Warning), style.Grow(1))
+				quietButton(tr("Undo")).Style(style.FontSize(11)).OnClick(a.action(func() {
+					a.tokenDraft = orDefault(a.tokenPrevious, a.desktop.APIToken)
+					a.tokenPrevious = ""
+					a.tokenReveal = false
+				}))
+			})
+		}
 		if a.externalDraft && a.tokenDraft == "" {
 			ui.Text(tr("Set a token before allowing LAN access.")).Style(style.FontSize(10.5), style.TextColor(style.Palette.Danger))
 		}
@@ -192,6 +206,7 @@ func (a *App) saveDesktop() {
 			a.settingsBusy = false
 			a.desktop = d
 			a.tokenDraft = d.APIToken
+			a.tokenPrevious = ""
 			a.externalDraft = d.ExternalEnabled
 			a.apiEnabledDraft = d.APIEnabled
 			a.mcpEnabledDraft = d.MCPEnabled

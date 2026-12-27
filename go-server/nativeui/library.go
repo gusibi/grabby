@@ -82,8 +82,16 @@ func (a *App) contentTypeRow(view string) {
 	if f == nil {
 		return
 	}
-	types := []struct{ id, label string }{
+	allTypes := []struct{ id, label string }{
 		{"", tr("All types")}, {"article", tr("Article")}, {"podcast", tr("Podcast")}, {"youtube", tr("Video")}, {"tweet", tr("Tweet")},
+	}
+	// Only show type pills that match content actually in the library, plus the
+	// active filter so a selected pill never vanishes beneath the user.
+	types := allTypes[:1]
+	for _, ty := range allTypes[1:] {
+		if a.stats.Categories[ty.id] > 0 || f.ContentType == ty.id {
+			types = append(types, ty)
+		}
 	}
 	sourceLabels, sourceIDs := a.sourceFilterOptions(f.SourceID)
 	ui.Row().Style(style.Gap(5), style.Wrap(true), style.Align(style.Center)).Children(func() {
@@ -103,16 +111,18 @@ func (a *App) contentTypeRow(view string) {
 			}))
 			verticalDivider().Style(style.Height(14))
 		}
-		ui.Text(tr("Type")).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.LetterSpacing(0.3), style.Padding(0, 5, 0, 3))
-		for _, ty := range types {
-			ty := ty
-			on := f.ContentType == ty.id
-			pill(ty.label, on).OnClick(a.action(func() {
-				if f.ContentType != ty.id {
-					f.ContentType = ty.id
-					a.reloadItems(view)
-				}
-			}))
+		if len(types) > 1 {
+			ui.Text(tr("Type")).Style(style.FontSize(10.5), style.TextColor(textFaint()), style.LetterSpacing(0.3), style.Padding(0, 5, 0, 3))
+			for _, ty := range types {
+				ty := ty
+				on := f.ContentType == ty.id
+				pill(ty.label, on).OnClick(a.action(func() {
+					if f.ContentType != ty.id {
+						f.ContentType = ty.id
+						a.reloadItems(view)
+					}
+				}))
+			}
 		}
 		if view != "subscriptions" && len(a.stats.SourceCategories) > 0 {
 			verticalDivider().Style(style.Height(14))

@@ -231,6 +231,13 @@ func (d *Database) UpdateItemTags(id int64, tags string) error {
 
 // MarkItemsReadBatch marks unread items matching optional scope filters as read (1).
 func (d *Database) MarkItemsReadBatch(sourceID, sourceCategory string, since time.Time, scope item.SubscriptionScope) (int64, error) {
+	ids, err := d.MarkItemsReadBatchIDs(sourceID, sourceCategory, since, scope)
+	return int64(len(ids)), err
+}
+
+// MarkItemsReadBatchIDs marks unread items matching the scope as read and
+// returns their IDs so the UI can offer a one-tap undo.
+func (d *Database) MarkItemsReadBatchIDs(sourceID, sourceCategory string, since time.Time, scope item.SubscriptionScope) ([]int64, error) {
 	where := []string{"read_status = 0", "COALESCE(muted, 0) = 0"}
 	args := []any{}
 	if sources, scopeArgs := subscriptionSourceQuery(scope); sources != "" {
@@ -249,13 +256,67 @@ func (d *Database) MarkItemsReadBatch(sourceID, sourceCategory string, since tim
 		where = append(where, "fetched_at >= ?")
 		args = append(args, utcTimestamp(since))
 	}
-	query := "UPDATE scraped_items SET read_status = 1 WHERE " + strings.Join(where, " AND ")
-	res, err := d.db.Exec(query, args...)
+	cond := strings.Join(where, " AND ")
+	rows, err := d.rdb.Query("SELECT id FROM scraped_items WHERE "+cond, args...)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	n, _ := res.RowsAffected()
-	return n, nil
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		_ = rows.Close()
+		return nil, err
+	}
+	_ = rows.Close()
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	if err := d.SetItemsReadStatus(ids, true); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+// SetItemsReadStatus sets read_status for an explicit set of item IDs. Used
+// both by batch read and by its undo.
+func (d *Database) SetItemsReadStatus(ids []int64, read bool) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	v := 0
+	if read {
+		v = 1
+	}
+	const chunk = 400
+	for start := 0; start < len(ids); start += chunk {
+		end := min(start+chunk, len(ids))
+		part := ids[start:end]
+		placeholders := make([]string, len(part))
+		args := make([]any, 0, len(part)+1)
+		args = append(args, v)
+		for i, id := range part {
+			placeholders[i] = "?"
+			args = append(args, id)
+		}
+		if _, err := d.db.Exec("UPDATE scraped_items SET read_status = ? WHERE id IN ("+strings.Join(placeholders, ",")+")", args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// DeleteUserFeedback removes a feedback entry of the given action so an
+// explicit undo can restore the item's original state.
+func (d *Database) DeleteUserFeedback(itemID int64, action string) error {
+	_, err := d.db.Exec(`DELETE FROM user_feedback WHERE item_id = ? AND action = ?`, itemID, action)
+	return err
 }
 
 // --- Source Health Tracking ---

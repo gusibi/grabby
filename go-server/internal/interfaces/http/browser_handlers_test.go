@@ -77,3 +77,43 @@ func TestDeleteOfflineBrowserRegistration(t *testing.T) {
 		t.Fatalf("could not register a fresh device: %+v (%v)", reg, err)
 	}
 }
+
+func TestPauseAndResumeBrowserRegistration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "browsers.json")
+	registry, err := browserregistry.NewBrowserRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Register("paused-id", "chrome-paused"); err != nil {
+		t.Fatal(err)
+	}
+	logger := zap.NewNop()
+	manager := browserws.NewWebSocketManager(logger)
+	e := echo.New()
+	RegisterBrowserHandlers(e.Group("/api"), Dependencies{BrowserRegistry: registry, WSManager: manager, Logger: logger})
+
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"/api/browsers/pause", true},
+		{"/api/browsers/resume", false},
+	} {
+		req := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{"conn_id":"paused-id"}`))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		w := httptest.NewRecorder()
+		e.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s returned %d (%s)", tc.path, w.Code, w.Body)
+		}
+		w = httptest.NewRecorder()
+		e.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/browsers", nil))
+		var out dto.BrowserListResponse
+		if err := json.NewDecoder(w.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Browsers) != 1 || out.Browsers[0].Paused != tc.want {
+			t.Fatalf("after %s list = %+v, paused want %v", tc.path, out.Browsers, tc.want)
+		}
+	}
+}

@@ -2,6 +2,7 @@ package nativeui
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -88,13 +89,11 @@ func (a *App) settingsView() ui.Element {
 							hint(tr("Variables: {{.Date}}, {{.Time}}, {{.Weekday}}, {{.TypeLabel}}, {{.Title}}, {{.NewsBody}}"))
 						})
 					})
-					a.settingsSection(tr("Digest schedule"), tr("Generates the morning and evening digests automatically. Timing changes apply after restarting the app."), func() {
-						autoSave := func() { a.saveAIDraft() }
+					a.settingsSection(tr("Digest schedule"), tr("Generates the morning and evening digests automatically. Click “Save AI settings” to apply timing changes immediately."), func() {
 						ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
 							m := d.MorningReportEnabled
 							switchInput(&m).OnChange(a.action(func() {
 								d.MorningReportEnabled = m
-								autoSave()
 							}))
 							ui.Text(tr("Morning")).Style(s.FontSize(12), s.Width(50))
 							textInput(&d.MorningReportTime).Style(s.Width(90), s.Font("monospace"))
@@ -103,7 +102,6 @@ func (a *App) settingsView() ui.Element {
 							e := d.EveningReportEnabled
 							switchInput(&e).OnChange(a.action(func() {
 								d.EveningReportEnabled = e
-								autoSave()
 							}))
 							ui.Text(tr("Evening")).Style(s.FontSize(12), s.Width(50))
 							textInput(&d.EveningReportTime).Style(s.Width(90), s.Font("monospace"))
@@ -126,10 +124,13 @@ func (a *App) settingsView() ui.Element {
 							ui.Text(tr("Allow sending content to the AI provider")).Style(s.FontSize(12.5))
 						})
 						hint(tr("Turning this off also disables AI processing. Local capture and reading are unaffected; turn it back on under AI Models."))
-						ui.Row().Style(s.Gap(8)).Children(func() {
+						ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 							quietButtonDisabled(map[bool]string{true: tr("Exporting…"), false: tr("Export all data")}[a.dataBusy], a.dataBusy).
 								OnClick(a.action(func() { go a.exportAllData() }))
+							ui.Spacer().Style(s.Grow(1))
 							quietButtonDisabled(tr("Delete all content"), a.dataBusy).
+								Style(s.TextColor(s.Palette.Danger)).
+								Tooltip(tr("Permanently deletes all captured content; sources and AI settings are kept")).
 								OnClick(a.action(a.wipeAllData))
 						})
 						hint(tr("The export includes the library, AI analysis and digests, with API keys removed. Deleting clears content and capture logs but keeps sources and AI settings."))
@@ -152,11 +153,15 @@ func (a *App) settingsView() ui.Element {
 						})
 						hint(tr("When reporting, attach the diagnostics bundle and list the steps to reproduce."))
 					})
-					a.settingsSection(tr("Keyboard shortcuts"), tr("Available from the menu bar and anywhere in the window."), func() {
+					a.settingsSection(tr("Keyboard shortcuts"), tr("Work anywhere in the window, outside text fields."), func() {
 						rows := [][2]string{
+							{"⌘K", tr("Open the command palette")},
 							{"⌘F", tr("Search")},
 							{"⌘R", tr("Refresh this page")},
-							{"⌘1 … ⌘9", tr("Switch pages: Today, Library, Sources, News, AI Analysis, Digest, Browsers, API Hub, Settings")},
+							{"⌘1 … ⌘9", tr("Switch pages: Today, Library, Workspace, Read Later, AI Digest, Capture, AI Analysis, API Access, Settings")},
+							{"J / K", tr("Move to the next / previous item")},
+							{"O / E", tr("Open the selected item / mark it read")},
+							{"S / L / X", tr("Star / save for later / hide from stream")},
 							{"Esc", tr("Close a dialog / go back to the list")},
 						}
 						for _, row := range rows {
@@ -191,6 +196,7 @@ func (a *App) settingsView() ui.Element {
 						}))
 					})
 					a.browserTimeoutSection()
+					a.fxEmbedSection()
 					a.retentionSection()
 					a.settingsSection(tr("Service status"), tr("HTTP, WebSocket and MCP start with the app. Closing the window keeps it in the tray; quit from the tray to stop the server."), func() {
 						status := tr("Running")
@@ -274,6 +280,84 @@ func (a *App) saveWebsocketTimeout(seconds int) {
 	a.notify(fmt.Sprintf(tr("Default timeout updated to %d seconds."), clamped))
 }
 
+// fxEmbedSection configures the free FxEmbed/FxTwitter API preference. When
+// enabled, X scraping tries the API first and falls back to the browser
+// extension on quota limits or failures.
+func (a *App) fxEmbedSection() {
+	if a.fxEmbedAPIBase == "" {
+		a.fxEmbedAPIBase = config.DefaultFxEmbedAPIBase
+	}
+	a.settingsSection(
+		tr("X / Twitter"),
+		tr("Prefer the free FxEmbed (FxTwitter) API for X posts when configured; fall back to the browser extension whenever it is not configured, rate-limited, or failing."),
+		func() {
+			ui.Row().Style(s.Gap(12), s.Align(s.Center)).Children(func() {
+				enabled := a.fxEmbedEnabled
+				switchInput(&enabled).OnChange(a.action(func() {
+					a.fxEmbedEnabled = enabled
+				}))
+				ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Text(tr("Use FxEmbed (free API)")).Style(s.FontSize(13), s.FontWeight(600))
+						if a.fxEmbedEnabled {
+							accentChip(tr("Enabled"))
+						} else {
+							softChip(tr("Off"))
+						}
+					})
+					ui.Text(tr("Free FxTwitter API · no key required")).Style(s.FontSize(11.5), s.TextColor(textSoft()))
+				})
+			})
+			ui.Column().Style(
+				s.Padding(12, 14), s.Gap(8), s.Radius(10),
+				s.Background(bgSubtle()), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			).Children(func() {
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					ui.Text(tr("API base URL")).Style(s.FontSize(11.5), s.FontWeight(550), s.TextColor(textSoft()))
+					ui.Spacer().Style(s.Grow(1))
+					quietButton(tr("Restore default")).Style(s.FontSize(11.5)).OnClick(a.action(func() {
+						a.fxEmbedAPIBase = config.DefaultFxEmbedAPIBase
+					}))
+				})
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					textInput(&a.fxEmbedAPIBase).Placeholder(config.DefaultFxEmbedAPIBase).
+						Style(s.Font("monospace"), s.Grow(1), s.MinWidth(0))
+					primaryButton(tr("Save"), false).Style(s.FontSize(12)).OnClick(a.action(func() {
+						base := config.NormalizeFxEmbedAPIBase(a.fxEmbedAPIBase)
+						if !validHTTPURL(base) {
+							a.notifyErr(tr("Enter a valid http:// or https:// API address."))
+							return
+						}
+						a.saveFxEmbed(a.fxEmbedEnabled, base)
+					}))
+				})
+				hint(tr("Public endpoint: %s. Self-hosted instances work too.", config.DefaultFxEmbedAPIBase))
+			})
+			hint(tr("When off, rate-limited, or failing, Grabby automatically falls back to the browser extension. Home timeline and likes still use the browser extension."))
+		},
+	)
+}
+
+func validHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return (scheme == "http" || scheme == "https") && u.Host != ""
+}
+
+func (a *App) saveFxEmbed(enabled bool, base string) {
+	base = config.NormalizeFxEmbedAPIBase(base)
+	a.fxEmbedEnabled = enabled
+	a.fxEmbedAPIBase = base
+	a.saveDesktopPrefs(func(cfg *config.DesktopSettings) {
+		cfg.FxEmbedEnabled = enabled
+		cfg.FxEmbedAPIBase = base
+	})
+	a.notify(tr("FxEmbed settings saved."))
+}
+
 // retentionSection configures how many days of collected items and
 // operational history are kept. Workspace data is always preserved.
 func (a *App) retentionSection() {
@@ -351,20 +435,24 @@ func (a *App) asrSection(d *AISettings) {
 					}
 				}))
 			})
-			ui.Field("Provider", func() {
-				textInput(&d.ASRProvider).Placeholder("groq / openai / custom").Style(s.MaxWidth(420))
-			})
-			ui.Field("Base URL", func() {
-				textInput(&d.ASRBaseURL).Style(s.Font("monospace"), s.MaxWidth(420))
-			})
-			ui.Field("API Key", func() {
-				textInput(&d.ASRAPIKey).Password(true).Style(s.MaxWidth(420))
-			})
-			ui.Field(tr("Model"), func() {
-				textInput(&d.ASRModel).Style(s.Font("monospace"), s.MaxWidth(420))
-			})
+			if d.ASRMode == "" || d.ASRMode == "auto" || d.ASRMode == "cloud" {
+				ui.Field("Provider", func() {
+					textInput(&d.ASRProvider).Placeholder("groq / openai / custom").Style(s.MaxWidth(420))
+				})
+				ui.Field("Base URL", func() {
+					textInput(&d.ASRBaseURL).Style(s.Font("monospace"), s.MaxWidth(420))
+				})
+				ui.Field("API Key", func() {
+					textInput(&d.ASRAPIKey).Password(true).Style(s.MaxWidth(420))
+				})
+				ui.Field(tr("Model"), func() {
+					textInput(&d.ASRModel).Style(s.Font("monospace"), s.MaxWidth(420))
+				})
+			} else if d.ASRMode == "disabled" {
+				hint(tr("Transcription is off. Videos without captions will keep their summary only."))
+			}
 		})
-		if a.asrEnv != nil {
+		if (d.ASRMode == "" || d.ASRMode == "auto" || d.ASRMode == "local") && a.asrEnv != nil {
 			ui.Row().Style(s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(func() {
 				state := tr("Local not ready")
 				if a.asrEnv.LocalReady {
@@ -390,34 +478,30 @@ func (a *App) asrSection(d *AISettings) {
 					}
 				}
 			})
-			if cmd := a.asrEnv.InstallCommand; cmd != "" {
-				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.Text(cmd).Style(s.Font("monospace"), s.FontSize(10), s.TextColor(textSoft()), s.Grow(1), s.MaxLines(1))
-					quietButton(tr("Copy command")).Style(s.FontSize(12)).OnClick(a.action(func() { a.copyText(cmd) }))
-				})
-			}
 		}
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			if a.asrInstalling {
-				ui.Spinner()
-			}
-			quietButtonDisabled(tr("Install local transcription tools"), a.asrInstalling).Style(s.FontSize(12)).OnClick(a.action(func() {
-				a.asrInstalling = true
-				a.runAsync(tr("Transcription tools installed"), func() error {
-					env, err := a.client.installASR()
-					if env == nil {
-						env, _ = a.client.asrEnv()
-					}
-					a.post(func() {
-						a.asrInstalling = false
-						if env != nil {
-							a.asrEnv = env
+		if d.ASRMode == "" || d.ASRMode == "auto" || d.ASRMode == "local" {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				if a.asrInstalling {
+					ui.Spinner()
+				}
+				quietButtonDisabled(tr("Install local transcription tools"), a.asrInstalling).Style(s.FontSize(12)).OnClick(a.action(func() {
+					a.asrInstalling = true
+					a.runAsync(tr("Transcription tools installed"), func() error {
+						env, err := a.client.installASR()
+						if env == nil {
+							env, _ = a.client.asrEnv()
 						}
+						a.post(func() {
+							a.asrInstalling = false
+							if env != nil {
+								a.asrEnv = env
+							}
+						})
+						return err
 					})
-					return err
-				})
-			}))
-		})
+				}))
+			})
+		}
 	})
 }
 
@@ -428,7 +512,6 @@ func (a *App) ttsSection(d *AISettings) {
 			enabled := d.TTSEnabled
 			switchInput(&enabled).OnChange(a.action(func() {
 				d.TTSEnabled = enabled
-				a.saveAIDraft()
 			}))
 			ui.Text(tr("Auto-generate podcast audio after daily digest")).Style(s.FontSize(12.5))
 		})
@@ -468,15 +551,21 @@ func (a *App) ttsSection(d *AISettings) {
 					}
 				}))
 			})
-			ui.Field("Base URL", func() {
-				textInput(&d.TTSBaseURL).Placeholder("https://api.xiaomimimo.com/v1").Style(s.Font("monospace"), s.MaxWidth(420))
-			})
-			ui.Field("API Key", func() {
-				textInput(&d.TTSAPIKey).Password(true).Placeholder(tr("Required for Xiaomi MiMo / OpenAI; leave blank for Edge TTS")).Style(s.MaxWidth(420))
-			})
-			ui.Field(tr("Model"), func() {
-				textInput(&d.TTSModel).Placeholder("mimo-v2.5-tts").Style(s.Font("monospace"), s.MaxWidth(420))
-			})
+			if d.TTSProvider != "edge" {
+				ui.Field("Base URL", func() {
+					textInput(&d.TTSBaseURL).Placeholder("https://api.xiaomimimo.com/v1").Style(s.Font("monospace"), s.MaxWidth(420))
+				})
+				ui.Field("API Key", func() {
+					placeholder := tr("Required for Xiaomi MiMo / OpenAI")
+					if d.TTSProvider == "auto" || d.TTSProvider == "xiaomi" || d.TTSProvider == "" {
+						placeholder = tr("Leave blank to fall back to Edge TTS")
+					}
+					textInput(&d.TTSAPIKey).Password(true).Placeholder(placeholder).Style(s.MaxWidth(420))
+				})
+				ui.Field(tr("Model"), func() {
+					textInput(&d.TTSModel).Placeholder("mimo-v2.5-tts").Style(s.Font("monospace"), s.MaxWidth(420))
+				})
+			}
 			ui.Field(tr("Voice"), func() {
 				switch d.TTSProvider {
 				case "auto", "xiaomi", "":
@@ -547,12 +636,13 @@ func (a *App) ttsSection(d *AISettings) {
 					textInput(&d.TTSVoice).Placeholder("mimo_default / alloy").Style(s.MaxWidth(420))
 				}
 			})
-			ui.Field(tr("Style Prompt"), func() {
-				textInput(&d.TTSStylePrompt).Placeholder(tr("Optional tone/style instruction for Xiaomi MiMo TTS")).Style(s.MaxWidth(420))
-			})
+			if d.TTSProvider == "auto" || d.TTSProvider == "xiaomi" || d.TTSProvider == "" {
+				ui.Field(tr("Style Prompt"), func() {
+					textInput(&d.TTSStylePrompt).Placeholder(tr("Optional tone/style instruction for Xiaomi MiMo TTS")).Style(s.MaxWidth(420))
+				})
+			}
 		})
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			primaryButton(tr("Save TTS settings"), false).OnClick(a.action(func() { a.saveAIDraft() }))
 			if a.ttsTesting {
 				ui.Spinner()
 			}
@@ -600,38 +690,40 @@ func (a *App) r2PublishSection(d *AISettings) {
 			enabled := d.R2Enabled
 			switchInput(&enabled).OnChange(a.action(func() {
 				d.R2Enabled = enabled
-				a.saveAIDraft()
 			}))
 			ui.Text(tr("Auto-publish digest & podcast to Cloudflare R2")).Style(s.FontSize(12.5))
 		})
-		ui.Form(func() {
-			ui.Field("R2 Account ID", func() {
-				textInput(&d.R2AccountID).Style(s.Font("monospace"), s.MaxWidth(420))
+		if d.R2Enabled {
+			ui.Form(func() {
+				ui.Field("R2 Account ID", func() {
+					textInput(&d.R2AccountID).Style(s.Font("monospace"), s.MaxWidth(420))
+				})
+				ui.Field("R2 Bucket", func() {
+					textInput(&d.R2BucketName).Placeholder("grabby").Style(s.Font("monospace"), s.MaxWidth(420))
+				})
+				ui.Field("Access Key ID", func() {
+					textInput(&d.R2AccessKeyID).Style(s.Font("monospace"), s.MaxWidth(420))
+				})
+				ui.Field("Secret Access Key", func() {
+					textInput(&d.R2SecretAccessKey).Password(true).Style(s.MaxWidth(420))
+				})
+				ui.Field(tr("R2 Public URL"), func() {
+					textInput(&d.R2PublicBaseURL).Placeholder("https://assets.yourdomain.com").Style(s.Font("monospace"), s.MaxWidth(420))
+				})
+				ui.Field(tr("Podcast Site URL"), func() {
+					textInput(&d.PodcastSiteURL).Placeholder("https://daily.yourdomain.com").Style(s.Font("monospace"), s.MaxWidth(420))
+				})
+				ui.Field(tr("Podcast Title"), func() {
+					textInput(&d.PodcastTitle).Placeholder("Grabby News 每日播客").Style(s.MaxWidth(420))
+				})
+				ui.Field(tr("Podcast Author"), func() {
+					textInput(&d.PodcastAuthor).Placeholder("Grabby AI").Style(s.MaxWidth(420))
+				})
 			})
-			ui.Field("R2 Bucket", func() {
-				textInput(&d.R2BucketName).Placeholder("grabby").Style(s.Font("monospace"), s.MaxWidth(420))
-			})
-			ui.Field("Access Key ID", func() {
-				textInput(&d.R2AccessKeyID).Style(s.Font("monospace"), s.MaxWidth(420))
-			})
-			ui.Field("Secret Access Key", func() {
-				textInput(&d.R2SecretAccessKey).Password(true).Style(s.MaxWidth(420))
-			})
-			ui.Field(tr("R2 Public URL"), func() {
-				textInput(&d.R2PublicBaseURL).Placeholder("https://assets.yourdomain.com").Style(s.Font("monospace"), s.MaxWidth(420))
-			})
-			ui.Field(tr("Podcast Site URL"), func() {
-				textInput(&d.PodcastSiteURL).Placeholder("https://daily.yourdomain.com").Style(s.Font("monospace"), s.MaxWidth(420))
-			})
-			ui.Field(tr("Podcast Title"), func() {
-				textInput(&d.PodcastTitle).Placeholder("Grabby News 每日播客").Style(s.MaxWidth(420))
-			})
-			ui.Field(tr("Podcast Author"), func() {
-				textInput(&d.PodcastAuthor).Placeholder("Grabby AI").Style(s.MaxWidth(420))
-			})
-		})
+		} else {
+			hint(tr("Turn on auto-publish above to configure R2 credentials and podcast site details."))
+		}
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
-			primaryButton(tr("Save R2 settings"), false).OnClick(a.action(func() { a.saveAIDraft() }))
 			if a.r2Testing {
 				ui.Spinner()
 			}

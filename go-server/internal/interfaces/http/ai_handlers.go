@@ -18,6 +18,7 @@ import (
 	appai "go-server/internal/application/ai"
 	"go-server/internal/application/podcast"
 	"go-server/internal/application/render"
+	"go-server/internal/application/scheduler"
 	"go-server/internal/domain/ai"
 	"go-server/internal/domain/item"
 	"go-server/internal/domain/source"
@@ -35,7 +36,11 @@ type AIHandlers struct {
 	podcastManager *podcast.Manager
 	catalog        *catalog.Service
 	logger         *zap.Logger
+	scheduler      *scheduler.Scheduler
 }
+
+// SetScheduler wires the scheduler so AI setting changes reload digest jobs live.
+func (h *AIHandlers) SetScheduler(s *scheduler.Scheduler) { h.scheduler = s }
 
 // NewAIHandlers creates a new AIHandlers instance.
 func NewAIHandlers(db *sqlite.Database, aiEngine *appai.AIEngine, dailyManager *appai.AIDailyManager, podcastManager *podcast.Manager, catalogSvc *catalog.Service, logger *zap.Logger) *AIHandlers {
@@ -594,9 +599,16 @@ func (h *AIHandlers) HandleSaveSettings(c echo.Context) error {
 }
 
 // persistSettings normalizes, stores and reloads one AI settings document. It is
-// shared by the settings endpoint and the config importer.
+// shared by the settings endpoint and the config importer. Digest jobs are
+// re-registered here so schedule changes take effect without a restart.
 func (h *AIHandlers) persistSettings(req ai.AISettings) error {
-	return appai.PersistSettings(h.db, h.aiEngine, req)
+	if err := appai.PersistSettings(h.db, h.aiEngine, req); err != nil {
+		return err
+	}
+	if h.scheduler != nil {
+		h.scheduler.ReloadDigestJobs()
+	}
+	return nil
 }
 
 // HandleTestConnection tests the AI connection. When the request carries a
@@ -1224,6 +1236,7 @@ func (h *AIHandlers) HandleTaskLogs(c echo.Context) error {
 // RegisterAIHandlers wires the AI read/generate/settings endpoints.
 func RegisterAIHandlers(openAPI, api *echo.Group, deps Dependencies) {
 	h := NewAIHandlers(deps.DB, deps.AIEngine, deps.DailyManager, deps.PodcastManager, deps.Catalog, deps.Logger)
+	h.SetScheduler(deps.Scheduler)
 	openAPI.GET("/ai/quality", h.HandleQuality)
 	openAPI.GET("/ai/categories", h.HandleCategories)
 	openAPI.GET("/ai/items", h.HandleItems)

@@ -2,10 +2,11 @@ package nativeui
 
 import "github.com/egoist/mygo/ui"
 
-// shortcutViews preserves the Cmd/Ctrl+1..9 navigation bindings.
+// shortcutViews follows the sidebar's navigation order so ⌘1…⌘9 matches
+// what the user sees on screen.
 var shortcutViews = []string{
-	"today", "library", "sources", "news", "ai",
-	"daily", "devices", "apihub", "settings",
+	"today", "library", "workspace", "readlater", "daily",
+	"news", "ai", "apihub", "settings",
 }
 
 var shortcutViewKeys = []ui.Key{

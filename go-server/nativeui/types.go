@@ -258,6 +258,7 @@ type Browser struct {
 	Name   string `json:"name"`
 	Online bool   `json:"online"`
 	Banned bool   `json:"banned"`
+	Paused bool   `json:"paused,omitempty"`
 }
 
 type BrowserList struct {
@@ -509,6 +510,8 @@ type DesktopSettings struct {
 	APIEnabled        bool   `json:"api_enabled"`
 	MCPEnabled        bool   `json:"mcp_enabled"`
 	RetentionDays     int    `json:"retention_days"`
+	FxEmbedEnabled    bool   `json:"fxembed_enabled"`
+	FxEmbedAPIBase    string `json:"fxembed_api_base"`
 }
 
 type ASToolStatus struct {

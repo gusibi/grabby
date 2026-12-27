@@ -2,6 +2,7 @@ package nativeui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -23,14 +24,15 @@ type updateState struct {
 	progress   float64 // 0..1; negative draws an indeterminate bar
 	upToDate   bool
 	releaseURL string
+	available  string // a newer version found, waiting for the user's go-ahead
+	cancel     func() // cancels an in-flight check or download
 }
 
-// updateSection is the “About & updates” card. Checking, downloading, verifying
-// and installing all happen without further prompts: that is the point of the
-// feature, because the alternative is another unsigned DMG the user has to
-// authorise in System Settings.
+// updateSection is the “About & updates” card. Checking only reports what is
+// available; downloading and restarting happens only after the user asks for
+// it, and an in-flight check or download can be canceled at any time.
 func (a *App) updateSection() {
-	a.settingsSection(tr("About & updates"), tr("When a new version is found, Grabby downloads and verifies it, then replaces the current version and restarts — no trip through System Settings."), func() {
+	a.settingsSection(tr("About & updates"), tr("Check for a new version, then choose when to download and restart. The download is verified by SHA-256 before replacing the app."), func() {
 		keyValue(tr("Current version"), displayVersionText(updater.DisplayVersion()))
 
 		switch {
@@ -38,10 +40,26 @@ func (a *App) updateSection() {
 			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 				ui.Spinner()
 				ui.Text(a.update.message).Style(s.FontSize(12.5), s.TextColor(textSoft()))
+				if a.update.phase != "installing" && a.update.cancel != nil {
+					quietButton(tr("Cancel")).Style(s.FontSize(12)).OnClick(a.action(a.cancelUpdate))
+				}
 			})
 			if a.update.phase == "downloading" {
 				ui.ProgressBar(a.update.progress).Style(s.Width(320))
 			}
+		case a.update.available != "":
+			ui.Column().Style(s.Gap(8)).Children(func() {
+				ui.Text(tr("Version v%s is available", a.update.available)).Style(s.FontSize(13), s.FontWeight(600))
+				ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+					primaryButton(tr("Download & install"), false).OnClick(a.action(func() { a.checkForUpdates(true) }))
+					quietButton(tr("Later")).OnClick(a.action(func() {
+						a.setUpdate(func(u *updateState) {
+							u.available = ""
+							u.message = tr("Update postponed. Check again anytime.")
+						})
+					}))
+				})
+			})
 		case a.update.err != "":
 			ui.Text(a.update.err).Style(s.FontSize(12), s.TextColor(s.Palette.Danger), s.LineHeight(1.5))
 		case a.update.message != "":
@@ -53,7 +71,7 @@ func (a *App) updateSection() {
 			if a.update.err != "" {
 				label = tr("Retry")
 			}
-			quietButtonDisabled(label, a.update.busy).OnClick(a.action(a.checkForUpdates))
+			quietButtonDisabled(label, a.update.busy).OnClick(a.action(func() { a.checkForUpdates(false) }))
 			if a.update.releaseURL != "" {
 				quietButton(tr("View release notes")).Style(s.FontSize(12)).OnClick(a.action(func() {
 					_ = openExternal(a.update.releaseURL)
@@ -64,17 +82,38 @@ func (a *App) updateSection() {
 	})
 }
 
-func (a *App) checkForUpdates() {
+// checkForUpdates checks for a new version. When install is false it only
+// reports availability; when true it proceeds to download and restart.
+func (a *App) checkForUpdates(install bool) {
 	if a.update.busy {
 		return
 	}
+	// Create the context before the goroutine starts so Cancel works from the
+	// very first frame, even before the first HTTP request is made.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	a.update = updateState{
-		busy:     true,
-		phase:    "checking",
-		message:  tr("Checking for updates…"),
-		progress: -1,
+		busy:      true,
+		phase:     "checking",
+		message:   tr("Checking for updates…"),
+		progress:  -1,
+		available: "",
+		err:       "",
+		cancel:    cancel,
 	}
-	go a.runUpdate()
+	go a.runUpdate(ctx, cancel, install)
+}
+
+func (a *App) cancelUpdate() {
+	if a.update.cancel != nil {
+		a.update.cancel()
+	}
+	a.setUpdate(func(u *updateState) {
+		u.busy = false
+		u.phase = ""
+		u.cancel = nil
+		u.err = ""
+		u.message = tr("Update canceled")
+	})
 }
 
 // setUpdate changes update state on the UI thread. All writes to a.update
@@ -92,19 +131,20 @@ func (a *App) updateFailed(msg string) {
 	a.setUpdate(func(u *updateState) {
 		u.busy = false
 		u.phase = ""
+		u.cancel = nil
 		u.err = msg
 	})
 }
 
-func (a *App) runUpdate() {
-	// The overall limit is generous because international downloads can be
-	// slow; a dead connection is cut off by the updater's stall timeout.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+func (a *App) runUpdate(ctx context.Context, cancel context.CancelFunc, install bool) {
 	defer cancel()
 
 	client := updater.New()
 	rel, err := client.Latest(ctx)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return // cancelUpdate already drew the state
+		}
 		a.updateFailed(tr("Could not check for updates: %s", err.Error()))
 		return
 	}
@@ -114,6 +154,7 @@ func (a *App) runUpdate() {
 		a.setUpdate(func(u *updateState) {
 			u.busy = false
 			u.phase = ""
+			u.cancel = nil
 			u.upToDate = true
 			u.latest = latest
 			u.releaseURL = rel.HTMLURL
@@ -127,9 +168,23 @@ func (a *App) runUpdate() {
 		a.setUpdate(func(u *updateState) {
 			u.busy = false
 			u.phase = ""
+			u.cancel = nil
 			u.latest = latest
 			u.releaseURL = rel.HTMLURL
 			u.message = tr("Version v%s is out. This is a development build, so it won't replace itself — download and install it manually.", latest)
+		})
+		return
+	}
+
+	if !install {
+		a.setUpdate(func(u *updateState) {
+			u.busy = false
+			u.phase = ""
+			u.cancel = nil
+			u.available = latest
+			u.latest = latest
+			u.releaseURL = rel.HTMLURL
+			u.message = ""
 		})
 		return
 	}
@@ -159,12 +214,16 @@ func (a *App) runUpdate() {
 		})
 	})
 	if err != nil {
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return
+		}
 		a.updateFailed(tr("Update failed: %s", err.Error()))
 		return
 	}
 
 	a.setUpdate(func(u *updateState) {
 		u.phase = "installing"
+		u.cancel = nil
 		u.progress = 1
 		u.message = tr("Download complete. Restarting to install v%s…", latest)
 	})

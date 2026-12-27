@@ -252,7 +252,7 @@ func (a *App) captureLogsDialog() {
 				style.Grow(1),
 				style.MinWidth(0),
 			)
-			ui.Text(trn(len(a.captureLogs), "%d capture", "%d captures")).Style(
+			ui.Textf(trn(len(a.captureLogs), "%d capture", "%d captures"), len(a.captureLogs)).Style(
 				style.FontSize(13),
 				style.TextColor(textSoft()),
 				style.NoShrink(true),

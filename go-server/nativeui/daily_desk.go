@@ -231,12 +231,12 @@ func (a *App) dailyHeader() {
 	if d.showRules {
 		cardSurface(12).Style(s.Padding(12, 14), s.Gap(6), s.Background(bgSubtle())).Children(func() {
 			deskRow(func() {
-				ui.Text(tr("How Today’s picks are selected (0 Token local scoring)")).Style(s.FontSize(13), s.FontWeight(650), s.Grow(1))
+				ui.Text(tr("How Today’s picks are selected")).Style(s.FontSize(13), s.FontWeight(650), s.Grow(1))
 				quietButton(tr("Dismiss")).Style(s.FontSize(11)).OnClick(a.action(func() { d.showRules = false }))
 			})
-			hint(tr("1. Eligibility: Excludes ignored, done, and already-drafted topics (unless a newer report arrived after your draft). Adopted topics get +30 priority, then the Top 5 enter Today’s picks."))
-			hint(tr("2. Score breakdown: Independent voices/sources (4 for 1, +9 each additional, max 40) + Spread velocity (counter per hour since publication, 0–30) + Platform heat (0–12) + 1h/6h Growth momentum (0–50) + Cross-platform resonance (0–28) + Freshness (0–36, halves every 12h) + Benchmark account (+12) + AI Quality tiebreaker (0–4)."))
-			hint(tr("3. Why single-source posts appear: If many people discuss the same launch using different titles or languages, run “AI cluster” in Setup → Operations & logs to merge them into one multi-source hotspot; growth momentum activates after 2+ fetches of the same post."))
+			hint(tr("Grabby ranks local signals for you — independent sources, how fast a topic is spreading, platform heat, and freshness. No AI tokens are spent on ranking."))
+			hint(tr("Ignored, done and already-drafted topics stay out unless a newer report arrived after your draft. Adopted topics move up, and the Top 5 become Today’s picks."))
+			hint(tr("A single-source post means coverage is still thin or its spread is accelerating. As more sources pick it up, Grabby groups the coverage and boosts the broader signal."))
 		})
 	}
 }

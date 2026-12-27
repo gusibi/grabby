@@ -188,8 +188,10 @@ func (a *App) startReaderChatStream(itemID int64, s *ChatSession) {
 	}()
 }
 
-func (a *App) readerChatDialog() {
-	c := ui.Current()
+// readerChatPane is the non-modal AI side panel beside the article. The
+// article, the list and the rest of the window stay usable while a question is
+// being answered, so asking a follow-up never interrupts reading.
+func (a *App) readerChatPane() {
 	if !a.chat.Open || a.reader.Item == nil {
 		return
 	}
@@ -200,30 +202,12 @@ func (a *App) readerChatDialog() {
 		a.chats[it.ID] = s
 	}
 
-	windowSize := c.Size().Get()
-	winW, winH := windowSize.Width, windowSize.Height
-	w := float32(760)
-	if winW-120 < w {
-		w = winW - 120
-	}
-	if w < 380 {
-		w = 380
-	}
-	h := float32(700)
-	if winH-120 < h {
-		h = winH - 120
-	}
-	if h < 420 {
-		h = 420
-	}
-
-	ui.DialogBase(a.dialogOpen(&a.chat.Open), func(backdrop, panel ui.Element) {
-		backdrop.Style(style.Background(style.Hex("#000000").Alpha(0.48)))
-		panel.Style(style.Width(w), style.Height(h), style.Radius(16), style.Overflow(style.Clip),
-			style.Background(style.Palette.Surface), style.BorderWidth(1), style.BorderColor(style.Palette.Border),
-			style.Shadow(style.BoxShadow{Y: 24, Blur: 70, Spread: -18, Color: style.Hex("#000000").Alpha(0.55)}),
-			ui.Animate(overlayTransition()), overlayEnter)
-		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+	ui.Column().Style(
+		style.Width(400), style.MinWidth(320), style.NoShrink(true),
+		style.Background(style.Palette.Surface), style.BorderColor(style.Palette.Border), style.BorderWidth(1, 0, 0, 0),
+		style.MinHeight(0),
+	).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinHeight(0)).Children(func() {
 			ui.Dynamic(func() { a.chatRevision.Get(); a.readerChatHeader(it, s) })
 			ui.Divider()
 			ui.Dynamic(func() { a.chatRevision.Get(); a.readerChatTranscript(s) })

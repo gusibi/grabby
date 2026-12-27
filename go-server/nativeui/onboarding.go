@@ -199,7 +199,7 @@ func (a *App) onboardingExtension() {
 }
 
 func (a *App) onboardingConnection() {
-	hint(tr("The extension connects to ws://localhost:%d/ws_browser. If that port is taken, the app picks the next free one and shows it below.", a.port()))
+	hint(tr("The extension connects to Grabby on this computer automatically — no address to copy. Keep Chrome running while you capture."))
 
 	online := a.onlineBrowserCount()
 	connected := a.browserConnected()
@@ -220,7 +220,7 @@ func (a *App) onboardingConnection() {
 			}))
 		})
 	})
-	hint(tr("If it doesn't connect, check that the extension is enabled, Chrome is running, and the port in the extension settings matches the one shown here."))
+	hint(tr("If it doesn't connect, check that the extension is enabled and Chrome is running, then press “Check again”."))
 	ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
 		quietButton(tr("Back")).OnClick(a.action(func() { a.onboardingStep = 1 }))
 		next := tr("Continue")

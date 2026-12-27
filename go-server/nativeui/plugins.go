@@ -190,7 +190,8 @@ func (a *App) pluginsSettingsTab() {
 								}))
 							}
 							quietButton(tr("Delete")).Style(s.FontSize(11), s.TextColor(s.Palette.Danger)).OnClick(a.action(func() {
-								a.runAsync(tr("Plugin deleted"), func() error {
+								name := orDefault(pl.Manifest.Name, pl.Type)
+								a.ask(tr("Delete plugin"), tr("“%s” and its files will be removed. This cannot be undone.", name), tr("Delete"), func() error {
 									if err := a.client.deletePlugin(pl.Type); err != nil {
 										return err
 									}

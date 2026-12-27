@@ -902,18 +902,22 @@ func (a *App) profileEditor(d *AISettings, i int) {
 				}
 				textInput(&p.BaseURL).Placeholder(placeholder).Style(style.Font("monospace"), style.MaxWidth(420))
 			})
-			ui.Field(tr("API Key"), func() {
-				textInput(&p.APIKey).Password(true).Placeholder("sk-…").Style(style.MaxWidth(420))
-			})
+			if p.Provider != "ollama" && p.Provider != "lmstudio" {
+				ui.Field(tr("API Key"), func() {
+					textInput(&p.APIKey).Password(true).Placeholder("sk-…").Style(style.MaxWidth(420))
+				})
+			}
 			ui.Field(tr("Model"), func() {
 				a.modelPicker(p)
 			})
-			ui.Field(tr("Requests per minute"), func() {
-				rpm := float64(p.RequestsPerMinute)
-				numberStepper(&rpm, 0, 120, 1, tr(" req"), func() {
-					p.RequestsPerMinute = int(rpm)
+			if p.Provider != "ollama" && p.Provider != "lmstudio" {
+				ui.Field(tr("Requests per minute"), func() {
+					rpm := float64(p.RequestsPerMinute)
+					numberStepper(&rpm, 0, 120, 1, tr(" req"), func() {
+						p.RequestsPerMinute = int(rpm)
+					})
 				})
-			})
+			}
 			if d.Strategy == "failover" || d.Strategy == "round-robin" {
 				ui.Field(tr("Priority"), func() {
 					priority := float64(p.Priority)

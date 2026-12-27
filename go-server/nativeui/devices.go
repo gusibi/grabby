@@ -1,9 +1,9 @@
 package nativeui
 
 import (
-	"fmt"
 	"slices"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -55,6 +55,19 @@ func (a *App) applyLocalBrowserAction(action, connID string) {
 				a.browsers[i].Banned = false
 			}
 		}
+	case "pause":
+		for i := range a.browsers {
+			if a.browsers[i].ConnID == connID {
+				a.browsers[i].Online = false
+				a.browsers[i].Paused = true
+			}
+		}
+	case "resume":
+		for i := range a.browsers {
+			if a.browsers[i].ConnID == connID {
+				a.browsers[i].Paused = false
+			}
+		}
 	case "delete":
 		a.browsers = slices.DeleteFunc(a.browsers, func(device Browser) bool {
 			return device.ConnID == connID
@@ -101,8 +114,15 @@ func (a *App) devicesView() ui.Element {
 						label = tr("Extension connected")
 					}
 					ui.Text(label).Style(s.FontSize(14), s.FontWeight(650))
-					ui.Textf(tr("%d registered · %d online · ws://localhost:%d/ws_browser"), len(a.browsers), online, a.port()).
-						Style(s.FontSize(11), s.TextColor(textSoft()), s.Font("monospace"))
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						ui.Textf(tr("%d registered · %d online"), len(a.browsers), online).
+							Style(s.FontSize(11), s.TextColor(textSoft()))
+						if port := a.port(); port > 0 {
+							ui.Box().Style(s.Width(3), s.Height(3), s.Radius(2), s.Background(s.Palette.TextMuted))
+							ui.Textf(tr("Service: ws://localhost:%d/ws_browser"), port).
+								Style(s.FontSize(11), s.TextColor(textSoft()), s.Font("monospace"), s.MaxLines(1))
+						}
+					})
 				})
 			})
 
@@ -122,9 +142,13 @@ func (a *App) devicesView() ui.Element {
 				})
 				ui.Column().Style(s.Padding(18, 20), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Radius(14), s.Gap(12)).Children(func() {
 					ui.Text(tr("Connections & routing")).Style(s.FontSize(15.5), s.FontWeight(650), s.LetterSpacing(-0.2))
-					hint(tr("The extension picks its browser by connection name. With several online, captures use the first one unless the request names a browser."))
-					keyValue("WebSocket", fmt.Sprintf("ws://localhost:%d/ws_browser", a.port()))
-					keyValue(tr("Extension"), tr("Load the chrome-extension folder and enter the same address in its options."))
+					hint(tr("The extension connects to Grabby on this computer automatically — no address to copy. With several browsers online, captures use the first one unless the request names a browser."))
+					ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+						quietButton(tr("Open the Chrome Web Store")).OnClick(a.action(func() {
+							_ = mygo.Shell.OpenExternal(chromeStoreURL)
+						}))
+						quietButton(tr("Check again")).OnClick(a.action(a.checkBrowserConnection))
+					})
 					if a.desktop.APIToken != "" {
 						keyValue("Token", tr("Enabled (the extension and CLI must send it)"))
 					}
@@ -149,6 +173,9 @@ func (a *App) deviceRow(b Browser) {
 				if !b.Online {
 					softChip(state)
 				}
+				if b.Paused {
+					softChip(tr("Paused browser"))
+				}
 				if b.Banned {
 					dangerChip(tr("Blocked"))
 				}
@@ -158,6 +185,15 @@ func (a *App) deviceRow(b Browser) {
 		if b.Online {
 			quietButton(tr("Disconnect")).Style(s.FontSize(11)).OnClick(a.action(func() {
 				a.runAsync("", func() error { return a.performBrowserAction("kick", b.ConnID, tr("Disconnected")) })
+			}))
+		}
+		if b.Paused {
+			quietButton(tr("Resume")).Style(s.FontSize(11)).OnClick(a.action(func() {
+				a.runAsync("", func() error { return a.performBrowserAction("resume", b.ConnID, tr("Browser resumed")) })
+			}))
+		} else if !b.Banned {
+			quietButton(tr("Pause")).Style(s.FontSize(11)).OnClick(a.action(func() {
+				a.runAsync("", func() error { return a.performBrowserAction("pause", b.ConnID, tr("Browser paused")) })
 			}))
 		}
 		if b.Banned {
@@ -185,19 +221,12 @@ func (a *App) deviceRow(b Browser) {
 func (a *App) connectionHelp() {
 	ui.Column().Style(s.Padding(20, 22), s.Gap(10)).Children(func() {
 		ui.Text(tr("No browsers connected yet")).Style(s.FontSize(16), s.FontWeight(650))
-		hint(tr("Captures run in your real browser through the Chrome extension, with your signed-in sessions. Once it connects, the browser appears here."))
-		for i, step := range []string{
-			tr("Open Chrome's Extensions page and turn on Developer mode."),
-			tr("Choose “Load unpacked” and point it at the chrome-extension folder in this repository."),
-			tr("Click the Grabby icon → Settings and enter ws://localhost:%d/ws_browser.", a.port()),
-			tr("Tick “Connect automatically on startup” and save."),
-		} {
-			ui.Row().Style(s.Gap(8)).Children(func() {
-				ui.Box().Style(s.Width(18), s.Height(18), s.Radius(9), s.Background(s.Palette.Accent.Alpha(0.12)), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(fmt.Sprint(i+1)).Style(s.FontSize(9.5), s.FontWeight(700), s.TextColor(s.Palette.Accent))
-				})
-				ui.Text(step).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Grow(1))
-			})
-		}
+		hint(tr("Captures run in your real browser through the Chrome extension, with your signed-in sessions. Install it from the Chrome Web Store and it connects to Grabby automatically — no address to copy. Once connected, the browser appears here."))
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			primaryButton(tr("Open the Chrome Web Store"), false).OnClick(a.action(func() {
+				_ = mygo.Shell.OpenExternal(chromeStoreURL)
+			}))
+			quietButton(tr("Check again")).OnClick(a.action(a.checkBrowserConnection))
+		})
 	})
 }

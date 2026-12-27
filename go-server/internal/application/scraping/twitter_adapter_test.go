@@ -3,6 +3,8 @@ package scraping
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +26,11 @@ func TestResolveTwitterSourceTarget(t *testing.T) {
 		{"https://twitter.com/home", "following", "timeline", "", "following"},
 		{"https://x.com/search?q=ai+agents&f=top", "", "search", "ai agents", "for_you"},
 		{"https://x.com/i/history/likes", "", "likes", "", "for_you"},
+		{"https://x.com/alice", "", "profile", "alice", "for_you"},
+		{"https://x.com/@alice/", "", "profile", "alice", "for_you"},
+		{"https://x.com/alice/status/123456", "", "status", "123456", "for_you"},
+		{"https://x.com/i/status/987654", "", "status", "987654", "for_you"},
+		{"https://x.com/explore", "", "timeline", "", "for_you"},
 	}
 	for _, tc := range cases {
 		mode, q, kind := resolveTwitterSourceTarget(tc.url, tc.defKind)
@@ -483,4 +490,100 @@ func TestTwitterAdapterArticleFailureKeepsBaseAndContinues(t *testing.T) {
 	requireTextStatus(t, good, "article", "stored")
 	plain := findLogItem(rows, "/status/7103")
 	requireTextStatus(t, plain, "content", "stored")
+}
+
+func TestTwitterAdapterUsesFxEmbedForProfileWithoutBrowser(t *testing.T) {
+	db, _ := newBenchmarkDB(t)
+	s := newFastScraper(db)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/2/profile/alice/statuses" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":200,"results":[{
+			"type":"status","id":"8801","text":"profile post from fxembed",
+			"created_at":"Wed Nov 25 10:00:00 +0000 2026",
+			"likes":120,"reposts":8,"replies":4,"quotes":1,"views":5000,
+			"author":{"screen_name":"alice","name":"Alice"}
+		}],"cursor":{"bottom":null}}`))
+	}))
+	defer srv.Close()
+	s.twitter.fxEmbedFn = func() *twitter.FxEmbedClient { return twitter.NewFxEmbedClient(srv.URL) }
+
+	src := source.Source{
+		ID: "x-profile", Name: "X profile", Type: "twitter",
+		URL: "https://x.com/alice", Config: `{"max_items":10}`,
+	}
+	insertTestSource(t, db, src)
+
+	added, err := s.ScrapeSource(context.Background(), src)
+	if err != nil {
+		t.Fatalf("ScrapeSource failed: %v", err)
+	}
+	if added != 1 {
+		t.Fatalf("added = %d, want 1", added)
+	}
+	stored, err := db.GetScrapedItemFullByURL("https://x.com/alice/status/8801")
+	if err != nil || stored == nil {
+		t.Fatalf("stored tweet not found: %v", err)
+	}
+	if !strings.Contains(stored.Content, "profile post from fxembed") || !strings.Contains(stored.Content, "点赞 120") {
+		t.Errorf("unexpected content: %q", stored.Content)
+	}
+	run := latestFetchLog(t, db, src.ID)
+	if !strings.Contains(run.Summary, "来源 FxEmbed") {
+		t.Errorf("summary should mention FxEmbed: %q", run.Summary)
+	}
+}
+
+func TestTwitterAdapterReportsFxEmbedFallbackWithoutBrowser(t *testing.T) {
+	db, _ := newBenchmarkDB(t)
+	s := newFastScraper(db)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte(`{"code":429,"message":"Rate limit exceeded"}`))
+	}))
+	defer srv.Close()
+	s.twitter.fxEmbedFn = func() *twitter.FxEmbedClient { return twitter.NewFxEmbedClient(srv.URL) }
+
+	src := source.Source{
+		ID: "x-profile-fallback", Name: "X profile", Type: "twitter",
+		URL: "https://x.com/alice", Config: `{"max_items":10}`,
+	}
+	insertTestSource(t, db, src)
+
+	_, err := s.ScrapeSource(context.Background(), src)
+	if err == nil {
+		t.Fatal("expected error when FxEmbed is rate-limited and no browser is connected")
+	}
+	if !strings.Contains(err.Error(), "FxEmbed 额度受限") || !strings.Contains(err.Error(), "browser not available") {
+		t.Fatalf("error should show FxEmbed failure and browser fallback failure: %v", err)
+	}
+}
+
+func TestTwitterAdapterUsesBrowserWhenFxEmbedNotConfigured(t *testing.T) {
+	db, _ := newBenchmarkDB(t)
+	s := newFastScraper(db)
+	s.twitter.fxEmbedFn = func() *twitter.FxEmbedClient { return nil }
+
+	var called bool
+	s.twitter.fetchFn = func(ctx context.Context, src source.Source, cfg TwitterConfig) (twitter.FetchResult, error) {
+		called = true
+		return twitter.FetchResult{Tweets: []twitter.Tweet{{ID: "9901", Text: "browser only", Author: "bob", URL: "https://x.com/bob/status/9901"}}}, nil
+	}
+
+	src := source.Source{
+		ID: "x-browser", Name: "X browser", Type: "twitter",
+		URL: "https://x.com/home", Config: `{"max_items":10}`,
+	}
+	insertTestSource(t, db, src)
+	added, err := s.ScrapeSource(context.Background(), src)
+	if err != nil {
+		t.Fatalf("ScrapeSource failed: %v", err)
+	}
+	if !called || added != 1 {
+		t.Fatalf("browser fetch called=%v added=%d", called, added)
+	}
 }

@@ -182,6 +182,9 @@ func (h *curationHandlers) submitFeedback(c echo.Context) error {
 	switch action {
 	case "dislike":
 		_ = h.deps.DB.SetItemMuted(itemID, true)
+	case "undo_dislike":
+		_ = h.deps.DB.SetItemMuted(itemID, false)
+		_ = h.deps.DB.DeleteUserFeedback(itemID, "dislike")
 	case "mute_source":
 		_ = h.deps.DB.SetItemMuted(itemID, true)
 		if it, err := h.deps.DB.GetScrapedItem(itemID); err == nil && it != nil && it.SourceID != "" {
@@ -224,12 +227,31 @@ func (h *curationHandlers) listFeedback(c echo.Context) error {
 func (h *curationHandlers) markReadBatch(c echo.Context) error {
 	var body struct {
 		item.SubscriptionScope
-		SourceID       string `json:"source_id"`
-		SourceCategory string `json:"source_category"`
-		Since          string `json:"since"`
+		SourceID       string  `json:"source_id"`
+		SourceCategory string  `json:"source_category"`
+		Since          string  `json:"since"`
+		ItemIDs        []int64 `json:"item_ids"`
+		Read           *bool   `json:"read"`
 	}
 	if err := c.Bind(&body); err != nil {
 		return detailErr(c, http.StatusBadRequest, "Invalid body")
+	}
+	read := true
+	if body.Read != nil {
+		read = *body.Read
+	}
+	if len(body.ItemIDs) > 0 {
+		if err := h.deps.DB.SetItemsReadStatus(body.ItemIDs, read); err != nil {
+			return detailErr(c, http.StatusInternalServerError, err.Error())
+		}
+		ids := body.ItemIDs
+		if !read {
+			ids = nil // undo restores, it does not offer a second undo
+		}
+		return c.JSON(http.StatusOK, map[string]any{"success": true, "updated": len(body.ItemIDs), "ids": ids})
+	}
+	if !read {
+		return detailErr(c, http.StatusBadRequest, "item_ids are required to mark unread")
 	}
 	var since time.Time
 	if strings.TrimSpace(body.Since) != "" {
@@ -237,11 +259,11 @@ func (h *curationHandlers) markReadBatch(c echo.Context) error {
 			since = t
 		}
 	}
-	affected, err := h.deps.DB.MarkItemsReadBatch(body.SourceID, body.SourceCategory, since, body.SubscriptionScope)
+	ids, err := h.deps.DB.MarkItemsReadBatchIDs(body.SourceID, body.SourceCategory, since, body.SubscriptionScope)
 	if err != nil {
 		return detailErr(c, http.StatusInternalServerError, err.Error())
 	}
-	return c.JSON(http.StatusOK, map[string]any{"success": true, "updated": affected})
+	return c.JSON(http.StatusOK, map[string]any{"success": true, "updated": len(ids), "ids": ids})
 }
 
 func (h *curationHandlers) listUnhealthySources(c echo.Context) error {

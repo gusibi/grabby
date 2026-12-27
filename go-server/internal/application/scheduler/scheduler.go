@@ -68,66 +68,7 @@ func (s *Scheduler) Start(ctx context.Context) error {
 		s.logger.Error("Failed to schedule cleanup job", zap.Error(err))
 	}
 
-	if s.dailyManager != nil && config.GetSettings().AISettings.Enabled {
-		aiSettings := config.GetSettings().AISettings
-
-		if aiSettings.MorningReportEnabled {
-			morningCron := timeToCronExpr(aiSettings.MorningReportTime)
-			_, err = s.cron.AddFunc(morningCron, func() {
-				s.logger.Info("Starting morning AI report generation job...")
-				runCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-				defer cancel()
-				now := time.Now()
-				dateStr := now.Format("2006-01-02")
-				mt := aiSettings.MorningReportTime
-				parts := splitTime(mt)
-				morningHour, morningMin := parts[0], parts[1]
-				end := time.Date(now.Year(), now.Month(), now.Day(), morningHour, morningMin, 0, 0, now.Location())
-				start := end.Add(-24 * time.Hour)
-				_, err := s.dailyManager.GenerateRangedReport(runCtx, dateStr, "morning", start, end)
-				if err != nil {
-					s.logger.Error("Scheduled morning AI report generation failed", zap.String("date", dateStr), zap.Error(err))
-				} else {
-					s.logger.Info("Scheduled morning AI report generation finished successfully", zap.String("date", dateStr))
-				}
-			})
-			if err != nil {
-				s.logger.Error("Failed to schedule morning AI report job", zap.Error(err))
-			} else {
-				s.logger.Info("Scheduled morning AI report job", zap.String("cron", morningCron))
-			}
-		}
-
-		if aiSettings.EveningReportEnabled {
-			eveningCron := timeToCronExpr(aiSettings.EveningReportTime)
-			_, err = s.cron.AddFunc(eveningCron, func() {
-				s.logger.Info("Starting evening AI report generation job...")
-				runCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-				defer cancel()
-				now := time.Now()
-				dateStr := now.Format("2006-01-02")
-				mt := aiSettings.MorningReportTime
-				mparts := splitTime(mt)
-				morningHour, morningMin := mparts[0], mparts[1]
-				et := aiSettings.EveningReportTime
-				eparts := splitTime(et)
-				eveningHour, eveningMin := eparts[0], eparts[1]
-				start := time.Date(now.Year(), now.Month(), now.Day(), morningHour, morningMin, 0, 0, now.Location())
-				end := time.Date(now.Year(), now.Month(), now.Day(), eveningHour, eveningMin, 0, 0, now.Location())
-				_, err := s.dailyManager.GenerateRangedReport(runCtx, dateStr, "evening", start, end)
-				if err != nil {
-					s.logger.Error("Scheduled evening AI report generation failed", zap.String("date", dateStr), zap.Error(err))
-				} else {
-					s.logger.Info("Scheduled evening AI report generation finished successfully", zap.String("date", dateStr))
-				}
-			})
-			if err != nil {
-				s.logger.Error("Failed to schedule evening AI report job", zap.Error(err))
-			} else {
-				s.logger.Info("Scheduled evening AI report job", zap.String("cron", eveningCron))
-			}
-		}
-	}
+	s.reloadDigestJobsLocked()
 
 	if _, err = s.cron.AddFunc("* * * * *", func() { s.runWorkspaces(time.Now()) }); err != nil {
 		return err
@@ -140,6 +81,81 @@ func (s *Scheduler) Start(ctx context.Context) error {
 	go s.runWorkspaces(time.Now())
 	s.logger.Info("Scheduler started successfully")
 	return nil
+}
+
+// ReloadDigestJobs re-registers morning/evening digest jobs from the current
+// AI settings, so schedule and enable changes apply immediately without a
+// restart. Called by the AI settings save endpoint.
+func (s *Scheduler) ReloadDigestJobs() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.reloadDigestJobsLocked()
+}
+
+func (s *Scheduler) reloadDigestJobsLocked() {
+	for _, key := range []string{"digest:morning", "digest:evening"} {
+		if id, ok := s.entryMap[key]; ok {
+			s.cron.Remove(id)
+			delete(s.entryMap, key)
+		}
+	}
+	if s.dailyManager == nil || !config.GetSettings().AISettings.Enabled {
+		return
+	}
+	aiSettings := config.GetSettings().AISettings
+
+	if aiSettings.MorningReportEnabled {
+		morningCron := timeToCronExpr(aiSettings.MorningReportTime)
+		entryID, err := s.cron.AddFunc(morningCron, func() {
+			settings := config.GetSettings().AISettings
+			s.logger.Info("Starting morning AI report generation job...")
+			runCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+			defer cancel()
+			now := time.Now()
+			dateStr := now.Format("2006-01-02")
+			parts := splitTime(settings.MorningReportTime)
+			end := time.Date(now.Year(), now.Month(), now.Day(), parts[0], parts[1], 0, 0, now.Location())
+			start := end.Add(-24 * time.Hour)
+			if _, err := s.dailyManager.GenerateRangedReport(runCtx, dateStr, "morning", start, end); err != nil {
+				s.logger.Error("Scheduled morning AI report generation failed", zap.String("date", dateStr), zap.Error(err))
+			} else {
+				s.logger.Info("Scheduled morning AI report generation finished successfully", zap.String("date", dateStr))
+			}
+		})
+		if err != nil {
+			s.logger.Error("Failed to schedule morning AI report job", zap.Error(err))
+		} else {
+			s.entryMap["digest:morning"] = entryID
+			s.logger.Info("Scheduled morning AI report job", zap.String("cron", morningCron))
+		}
+	}
+
+	if aiSettings.EveningReportEnabled {
+		eveningCron := timeToCronExpr(aiSettings.EveningReportTime)
+		entryID, err := s.cron.AddFunc(eveningCron, func() {
+			settings := config.GetSettings().AISettings
+			s.logger.Info("Starting evening AI report generation job...")
+			runCtx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
+			defer cancel()
+			now := time.Now()
+			dateStr := now.Format("2006-01-02")
+			mp := splitTime(settings.MorningReportTime)
+			ep := splitTime(settings.EveningReportTime)
+			start := time.Date(now.Year(), now.Month(), now.Day(), mp[0], mp[1], 0, 0, now.Location())
+			end := time.Date(now.Year(), now.Month(), now.Day(), ep[0], ep[1], 0, 0, now.Location())
+			if _, err := s.dailyManager.GenerateRangedReport(runCtx, dateStr, "evening", start, end); err != nil {
+				s.logger.Error("Scheduled evening AI report generation failed", zap.String("date", dateStr), zap.Error(err))
+			} else {
+				s.logger.Info("Scheduled evening AI report generation finished successfully", zap.String("date", dateStr))
+			}
+		})
+		if err != nil {
+			s.logger.Error("Failed to schedule evening AI report job", zap.Error(err))
+		} else {
+			s.entryMap["digest:evening"] = entryID
+			s.logger.Info("Scheduled evening AI report job", zap.String("cron", eveningCron))
+		}
+	}
 }
 
 const cleanupLastRunKey = "database_cleanup_last_run"

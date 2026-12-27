@@ -909,16 +909,32 @@ func (c *Client) submitFeedback(itemID int64, action, target string) error {
 }
 
 func (c *Client) markReadBatch(filter Filter, since string) (int64, error) {
+	ids, err := c.markReadBatchIDs(filter, since)
+	return int64(len(ids)), err
+}
+
+// markReadBatchIDs marks the matching unread items as read and returns their
+// IDs so the UI can offer an undo toast.
+func (c *Client) markReadBatchIDs(filter Filter, since string) ([]int64, error) {
 	var out struct {
-		Updated int64 `json:"updated"`
+		IDs []int64 `json:"ids"`
 	}
 	err := c.post("/api/items/mark-read-batch", struct {
 		item.SubscriptionScope
 		SourceID       string `json:"source_id"`
 		SourceCategory string `json:"source_category"`
 		Since          string `json:"since"`
-	}{filter.SubscriptionScope, filter.SourceID, filter.SourceCategory, since}, &out)
-	return out.Updated, err
+		Read           bool   `json:"read"`
+	}{filter.SubscriptionScope, filter.SourceID, filter.SourceCategory, since, true}, &out)
+	return out.IDs, err
+}
+
+// setItemsReadStatus restores or changes read_status for explicit item IDs.
+func (c *Client) setItemsReadStatus(ids []int64, read bool) error {
+	return c.post("/api/items/mark-read-batch", struct {
+		ItemIDs []int64 `json:"item_ids"`
+		Read    bool    `json:"read"`
+	}{ids, read}, nil)
 }
 
 func (c *Client) listUnhealthySources() ([]Source, error) {

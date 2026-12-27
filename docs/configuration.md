@@ -28,6 +28,15 @@ cd go-server && cp .env.example .env
 | `DEBUG` | `false` | 调试模式，开启后输出更多日志 |
 | `WEBSOCKET_TIMEOUT` | `5.0` | WebSocket 请求默认超时（秒） |
 | `API_EXTRACT_TIMEOUT` | `60.0` | HTTP API extract 端点超时（秒） |
+| `FXEMBED_API_BASE` | `''` | 可选。设置后启用免费 FxEmbed（FxTwitter）API 抓取 X/Twitter，例如 `https://api.fxtwitter.com` 或自建实例地址 |
+
+### X / Twitter 抓取优先级
+
+Grabby 抓取 X/Twitter 时按以下顺序选择数据源：
+
+1. **已配置 FxEmbed 时优先使用 FxEmbed**：在桌面端「设置 → 通用 → X / 推特抓取」打开开关（或设置 `FXEMBED_API_BASE` 环境变量）。支持用户主页时间线、关键词搜索和单条推文。
+2. **自动回退到浏览器插件**：未配置 FxEmbed、API 额度受限（429）、请求失败或返回空结果时，自动改用已登录的浏览器扩展抓取。
+3. 首页时间线（For You / Following）和点赞页需要登录态，FxEmbed 无法提供，始终使用浏览器插件。
 
 ### 配置示例
 

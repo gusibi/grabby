@@ -51,7 +51,7 @@ func (h *twitterHandlers) search(c echo.Context) error {
 	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
-	tweets, err := twitter.Search(ctx, h.deps.WSManager, h.deps.Logger, req.Query, twitter.Options{Browser: req.Browser, Limit: req.Limit})
+	tweets, err := twitter.Search(ctx, h.deps.WSManager, h.deps.Logger, req.Query, twitter.Options{Browser: req.Browser, Limit: req.Limit, FxEmbed: twitter.ConfiguredFxEmbed()})
 	if err != nil {
 		recordCaptureError(h.deps, "twitter_search", req.Query, "", err.Error(), started)
 		return twitterErr(c, err)
@@ -70,7 +70,7 @@ func (h *twitterHandlers) timeline(c echo.Context) error {
 	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
-	tweets, err := twitter.Timeline(ctx, h.deps.WSManager, h.deps.Logger, req.Kind, twitter.Options{Browser: req.Browser, Limit: req.Limit})
+	tweets, err := twitter.Timeline(ctx, h.deps.WSManager, h.deps.Logger, req.Kind, twitter.Options{Browser: req.Browser, Limit: req.Limit, FxEmbed: twitter.ConfiguredFxEmbed()})
 	if err != nil {
 		recordCaptureError(h.deps, "twitter_timeline", req.Kind, "", err.Error(), started)
 		return twitterErr(c, err)
@@ -89,7 +89,7 @@ func (h *twitterHandlers) likes(c echo.Context) error {
 	started := time.Now()
 	ctx, cancel := h.withTimeout(c)
 	defer cancel()
-	tweets, err := twitter.Likes(ctx, h.deps.WSManager, h.deps.Logger, twitter.Options{Browser: req.Browser, Limit: req.Limit})
+	tweets, err := twitter.Likes(ctx, h.deps.WSManager, h.deps.Logger, twitter.Options{Browser: req.Browser, Limit: req.Limit, FxEmbed: twitter.ConfiguredFxEmbed()})
 	if err != nil {
 		recordCaptureError(h.deps, "twitter_likes", "likes", "", err.Error(), started)
 		return twitterErr(c, err)

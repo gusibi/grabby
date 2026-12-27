@@ -21,6 +21,11 @@ const (
 	DefaultRetentionDays = 30
 	MinRetentionDays     = 1
 	MaxRetentionDays     = 3650
+
+	// DefaultFxEmbedAPIBase is the public, free FxEmbed/FxTwitter API host.
+	DefaultFxEmbedAPIBase = "https://api.fxtwitter.com"
+	// FxEmbedAPIBaseEnv overrides the desktop setting and enables FxEmbed.
+	FxEmbedAPIBaseEnv = "FXEMBED_API_BASE"
 )
 
 // ClampWebsocketTimeoutSeconds constrains a user-provided timeout to [5, 300].
@@ -98,6 +103,44 @@ type DesktopSettings struct {
 	// RetentionDays is how many days of collected items and operational history
 	// to keep. Omitted or <= 0 defaults to DefaultRetentionDays.
 	RetentionDays int `json:"retention_days,omitempty"`
+	// FxEmbedEnabled prefers the free FxEmbed/FxTwitter API for X/Twitter
+	// scraping. It is opt-in; when off (or when the API is rate-limited or
+	// fails), X scraping falls back to the browser extension.
+	FxEmbedEnabled bool `json:"fxembed_enabled,omitempty"`
+	// FxEmbedAPIBase overrides the FxEmbed API host. Empty means
+	// DefaultFxEmbedAPIBase.
+	FxEmbedAPIBase string `json:"fxembed_api_base,omitempty"`
+}
+
+// FxEmbedConfig is the effective FxEmbed/FxTwitter API configuration.
+type FxEmbedConfig struct {
+	Enabled bool
+	APIBase string
+}
+
+// NormalizeFxEmbedAPIBase trims whitespace/trailing slashes and falls back to
+// the public API host when empty.
+func NormalizeFxEmbedAPIBase(raw string) string {
+	base := strings.TrimSpace(raw)
+	if base == "" {
+		return DefaultFxEmbedAPIBase
+	}
+	return strings.TrimRight(base, "/")
+}
+
+// FxEmbedSettings resolves the effective FxEmbed configuration. An explicit
+// FXEMBED_API_BASE environment variable wins and enables the API; otherwise
+// the desktop setting controls it. Off by default so the browser extension
+// remains the default path.
+func FxEmbedSettings() FxEmbedConfig {
+	if raw := strings.TrimSpace(os.Getenv(FxEmbedAPIBaseEnv)); raw != "" {
+		return FxEmbedConfig{Enabled: true, APIBase: NormalizeFxEmbedAPIBase(raw)}
+	}
+	s := LoadDesktopSettings()
+	return FxEmbedConfig{
+		Enabled: s.FxEmbedEnabled,
+		APIBase: NormalizeFxEmbedAPIBase(s.FxEmbedAPIBase),
+	}
 }
 
 // WebsocketTimeout returns the effective browser WebSocket timeout in seconds.

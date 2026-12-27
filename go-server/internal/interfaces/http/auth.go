@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -289,6 +290,8 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			"mcp_enabled":               cfg.ServeMCP(),
 			"websocket_timeout_seconds": cfg.WebsocketTimeout(),
 			"retention_days":            cfg.RetentionDaysValue(),
+			"fxembed_enabled":           cfg.FxEmbedEnabled,
+			"fxembed_api_base":          config.NormalizeFxEmbedAPIBase(cfg.FxEmbedAPIBase),
 		}
 	}
 
@@ -304,6 +307,8 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			MCPEnabled              *bool   `json:"mcp_enabled"`
 			WebsocketTimeoutSeconds *int    `json:"websocket_timeout_seconds"`
 			RetentionDays           *int    `json:"retention_days"`
+			FxEmbedEnabled          *bool   `json:"fxembed_enabled"`
+			FxEmbedAPIBase          *string `json:"fxembed_api_base"`
 		}
 		if err := c.Bind(&req); err != nil {
 			return c.JSON(http.StatusBadRequest, map[string]any{"success": false, "error": "invalid request body"})
@@ -311,6 +316,7 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 
 		missingToken := errors.New("开放局域网访问时必须设置 API Token")
 		noneEnabled := errors.New("HTTP API 与 MCP 至少启用一个")
+		invalidFxEmbedBase := errors.New("FxEmbed API 地址无效，请填写 http:// 或 https:// 开头的地址")
 		cfg, err := config.UpdateDesktopSettings(func(cfg *config.DesktopSettings) error {
 			if req.ExternalEnabled != nil {
 				cfg.ExternalEnabled = *req.ExternalEnabled
@@ -332,6 +338,16 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			if req.RetentionDays != nil {
 				cfg.RetentionDays = config.ClampRetentionDays(*req.RetentionDays)
 			}
+			if req.FxEmbedEnabled != nil {
+				cfg.FxEmbedEnabled = *req.FxEmbedEnabled
+			}
+			if req.FxEmbedAPIBase != nil {
+				base := strings.TrimSpace(*req.FxEmbedAPIBase)
+				if base != "" && !validHTTPAPIBase(base) {
+					return invalidFxEmbedBase
+				}
+				cfg.FxEmbedAPIBase = config.NormalizeFxEmbedAPIBase(base)
+			}
 			if cfg.ExternalEnabled && cfg.APIToken == "" {
 				return missingToken
 			}
@@ -340,7 +356,7 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 			}
 			return nil
 		})
-		if err == missingToken || err == noneEnabled {
+		if err == missingToken || err == noneEnabled || err == invalidFxEmbedBase {
 			return c.JSON(http.StatusBadRequest, map[string]any{
 				"success": false,
 				"error":   err.Error(),
@@ -361,4 +377,15 @@ func registerDesktopSettings(group *echo.Group, deps Dependencies, auth adminAut
 		deps.Settings.SetWebsocketTimeoutSeconds(cfg.WebsocketTimeout())
 		return c.JSON(http.StatusOK, snapshot())
 	})
+}
+
+// validHTTPAPIBase reports whether raw is an absolute http(s) URL usable as an
+// API base.
+func validHTTPAPIBase(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	return (scheme == "http" || scheme == "https") && u.Host != ""
 }

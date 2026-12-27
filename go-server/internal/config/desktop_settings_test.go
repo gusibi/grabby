@@ -116,3 +116,37 @@ func TestRetentionDaysDefaultsClampingAndRoundTrip(t *testing.T) {
 		t.Fatalf("expected DATA_RETENTION_DAYS fallback 10, got %d", got)
 	}
 }
+
+func TestFxEmbedSettingsDefaultsAndPersistence(t *testing.T) {
+	t.Setenv("GRABBY_DESKTOP_DATA_DIR", t.TempDir())
+	t.Setenv(FxEmbedAPIBaseEnv, "")
+
+	if cfg := FxEmbedSettings(); cfg.Enabled {
+		t.Fatalf("FxEmbed should be opt-in and disabled by default: %+v", cfg)
+	}
+	if got := NormalizeFxEmbedAPIBase("  "); got != DefaultFxEmbedAPIBase {
+		t.Fatalf("empty base normalized to %q, want %q", got, DefaultFxEmbedAPIBase)
+	}
+	if got := NormalizeFxEmbedAPIBase(" https://fx.example.com/// "); got != "https://fx.example.com" {
+		t.Fatalf("normalized base = %q", got)
+	}
+
+	if _, err := UpdateDesktopSettings(func(s *DesktopSettings) error {
+		s.FxEmbedEnabled = true
+		s.FxEmbedAPIBase = "https://fx.example.com/"
+		return nil
+	}); err != nil {
+		t.Fatalf("UpdateDesktopSettings failed: %v", err)
+	}
+	cfg := FxEmbedSettings()
+	if !cfg.Enabled || cfg.APIBase != "https://fx.example.com" {
+		t.Fatalf("persisted FxEmbed settings = %+v", cfg)
+	}
+
+	// An env override enables FxEmbed and wins over the desktop setting.
+	t.Setenv(FxEmbedAPIBaseEnv, "https://self-hosted.example.com")
+	cfg = FxEmbedSettings()
+	if !cfg.Enabled || cfg.APIBase != "https://self-hosted.example.com" {
+		t.Fatalf("env FxEmbed settings = %+v", cfg)
+	}
+}
