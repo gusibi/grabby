@@ -3,6 +3,7 @@ package updater
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -144,26 +145,45 @@ abc  ./too-short.txt
 	}
 }
 
-func TestLatestParsesRelease(t *testing.T) {
+func TestLatestParsesFeed(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/repos/gusibi/grabby/releases/latest" {
+		switch r.URL.Path {
+		case "/gusibi/grabby/releases.atom":
+			if ua := r.Header.Get("User-Agent"); !strings.HasPrefix(ua, "Grabby-Updater/") {
+				t.Errorf("unexpected User-Agent %q", ua)
+			}
+			w.Header().Set("Content-Type", "application/atom+xml")
+			_, _ = io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v0.10.0-beta.1</id>
+    <updated>2026-01-02T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/gusibi/grabby/releases/tag/v0.10.0-beta.1"/>
+    <title>Grabby v0.10.0-beta.1</title>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v0.8.0</id>
+    <updated>2026-01-01T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/gusibi/grabby/releases/tag/v0.8.0"/>
+    <title>Grabby v0.8.0</title>
+  </entry>
+  <entry>
+    <id>tag:github.com,2008:Repository/1/v0.9.0</id>
+    <updated>2026-01-02T00:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/gusibi/grabby/releases/tag/v0.9.0"/>
+    <title>Grabby v0.9.0</title>
+  </entry>
+</feed>`)
+		case "/repos/gusibi/grabby/releases/latest":
+			t.Error("the rate-limited API must not be called when the feed works")
 			http.NotFound(w, r)
-			return
+		default:
+			http.NotFound(w, r)
 		}
-		if ua := r.Header.Get("User-Agent"); !strings.HasPrefix(ua, "Grabby-Updater/") {
-			t.Errorf("unexpected User-Agent %q", ua)
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"tag_name": "v0.9.0",
-			"html_url": "https://github.com/gusibi/grabby/releases/tag/v0.9.0",
-			"assets": []map[string]any{
-				{"name": "Grabby-0.9.0-macOS-arm64.dmg", "browser_download_url": "https://example.com/x.dmg"},
-			},
-		})
 	}))
 	defer srv.Close()
 
-	c := &Client{Base: srv.URL}
+	c := &Client{Base: srv.URL, WebBase: srv.URL}
 	rel, err := c.Latest(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -174,17 +194,67 @@ func TestLatestParsesRelease(t *testing.T) {
 	if rel.NewerThan("0.9.0") || rel.NewerThan("0.10.0") {
 		t.Fatal("release must not be newer than itself or a later version")
 	}
+	if rel.HTMLURL != "https://github.com/gusibi/grabby/releases/tag/v0.9.0" {
+		t.Fatalf("html url = %q", rel.HTMLURL)
+	}
+	if _, ok := rel.Asset("checksums.txt"); !ok {
+		t.Fatalf("feed release must expose checksums.txt: %+v", rel.Assets)
+	}
+	asset, err := rel.AssetFor("darwin", "arm64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := srv.URL + "/gusibi/grabby/releases/download/v0.9.0/Grabby-0.9.0-macOS-arm64.dmg"
+	if asset.BrowserDownloadURL != want {
+		t.Fatalf("download url = %q, want %q", asset.BrowserDownloadURL, want)
+	}
+}
+
+func TestLatestFallsBackToAPI(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/gusibi/grabby/releases.atom":
+			http.Error(w, "feed unavailable", http.StatusInternalServerError)
+		case "/repos/gusibi/grabby/releases/latest":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"tag_name": "v0.9.0",
+				"html_url": "https://github.com/gusibi/grabby/releases/tag/v0.9.0",
+				"assets": []map[string]any{
+					{"name": "Grabby-0.9.0-macOS-arm64.dmg", "browser_download_url": "https://example.com/x.dmg"},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := &Client{Base: srv.URL, WebBase: srv.URL}
+	rel, err := c.Latest(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel.Version() != "0.9.0" || len(rel.Assets) != 1 {
+		t.Fatalf("unexpected release: %+v", rel)
+	}
 }
 
 func TestLatestRejectsHTTPError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Error(w, "rate limited", http.StatusForbidden)
+		http.Error(w, "API rate limit exceeded", http.StatusForbidden)
 	}))
 	defer srv.Close()
 
-	c := &Client{Base: srv.URL}
-	if _, err := c.Latest(context.Background()); err == nil {
+	c := &Client{Base: srv.URL, WebBase: srv.URL}
+	err := func() error {
+		_, err := c.Latest(context.Background())
+		return err
+	}()
+	if err == nil {
 		t.Fatal("expected an error on a non-200 response")
+	}
+	if !strings.Contains(err.Error(), "限流") {
+		t.Fatalf("expected a rate-limit hint, got %v", err)
 	}
 }
 

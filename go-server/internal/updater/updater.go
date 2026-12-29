@@ -18,10 +18,12 @@ package updater
 import (
 	"context"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"time"
@@ -200,17 +202,22 @@ func linuxArch(goarch string) (string, error) {
 	}
 }
 
-// Client talks to the GitHub release API.
+// Client talks to the GitHub release feed. The atom feed on github.com is the
+// primary source because it is not subject to the authenticated API's hourly
+// rate limit; the REST API is only a fallback.
 type Client struct {
 	// Base is the API root; tests point it at an httptest server.
 	Base string
-	// HTTP is the client used for API calls. The zero value is fine.
+	// WebBase is the github.com root that serves releases.atom and the
+	// release download URLs; tests point it at an httptest server.
+	WebBase string
+	// HTTP is the client used for release lookups. The zero value is fine.
 	HTTP *http.Client
 }
 
-// New returns a client for the public GitHub API.
+// New returns a client for the public GitHub release feed.
 func New() *Client {
-	return &Client{Base: apiBase}
+	return &Client{Base: apiBase, WebBase: webBase}
 }
 
 func (c *Client) base() string {
@@ -218,6 +225,13 @@ func (c *Client) base() string {
 		return apiBase
 	}
 	return strings.TrimRight(c.Base, "/")
+}
+
+func (c *Client) web() string {
+	if strings.TrimSpace(c.WebBase) == "" {
+		return webBase
+	}
+	return strings.TrimRight(c.WebBase, "/")
 }
 
 func (c *Client) client() *http.Client {
@@ -235,10 +249,141 @@ func userAgent() string {
 	return "Grabby-Updater/" + v
 }
 
-// Latest fetches the newest non-draft, non-prerelease release.
+// Latest fetches the newest non-draft, non-prerelease release. It reads the
+// public atom feed first, which is not rate-limited like the REST API, and
+// falls back to the API only if the feed cannot be read.
 func (c *Client) Latest(ctx context.Context) (*Release, error) {
+	rel, feedErr := c.latestFromFeed(ctx)
+	if feedErr == nil {
+		return rel, nil
+	}
+	rel, apiErr := c.latestFromAPI(ctx)
+	if apiErr == nil {
+		return rel, nil
+	}
+	return nil, fmt.Errorf("检查更新失败：%v；备用 API 也失败：%v", feedErr, apiErr)
+}
+
+type atomFeed struct {
+	Entries []atomEntry `xml:"entry"`
+}
+
+type atomEntry struct {
+	ID      string     `xml:"id"`
+	Title   string     `xml:"title"`
+	Updated time.Time  `xml:"updated"`
+	Links   []atomLink `xml:"link"`
+}
+
+type atomLink struct {
+	Rel  string `xml:"rel,attr"`
+	Href string `xml:"href,attr"`
+}
+
+// tag returns the release tag from the entry's tag link, falling back to the
+// entry id ("tag:github.com,2008:Repository/123/v0.9.0").
+func (e atomEntry) tag() string {
+	for _, l := range e.Links {
+		if l.Rel != "alternate" {
+			continue
+		}
+		u, err := url.Parse(l.Href)
+		if err != nil {
+			continue
+		}
+		const marker = "/releases/tag/"
+		if i := strings.LastIndex(u.Path, marker); i >= 0 {
+			if tag, err := url.PathUnescape(u.Path[i+len(marker):]); err == nil && tag != "" {
+				return tag
+			}
+		}
+	}
+	if i := strings.LastIndex(e.ID, "/"); i >= 0 {
+		if tag, err := url.PathUnescape(e.ID[i+1:]); err == nil && releaseVersionPattern.MatchString(strings.TrimPrefix(tag, "v")) {
+			return tag
+		}
+	}
+	return ""
+}
+
+func (e atomEntry) htmlURL(fallback string) string {
+	for _, l := range e.Links {
+		if l.Rel == "alternate" && l.Href != "" {
+			return l.Href
+		}
+	}
+	return fallback
+}
+
+// latestFromFeed reads https://github.com/<owner>/<repo>/releases.atom.
+// The feed has no asset list, but release download URLs are deterministic, so
+// the expected assets are built from the tag name.
+func (c *Client) latestFromFeed(ctx context.Context) (*Release, error) {
+	feedURL := c.web() + "/" + RepoOwner + "/" + RepoName + "/releases.atom"
+	raw, err := c.getBytes(ctx, feedURL, "application/atom+xml", 4<<20)
+	if err != nil {
+		return nil, fmt.Errorf("无法读取发布源: %w", err)
+	}
+	var feed atomFeed
+	if err := xml.Unmarshal(raw, &feed); err != nil {
+		return nil, fmt.Errorf("无法解析发布源: %w", err)
+	}
+	var best *Release
+	for _, e := range feed.Entries {
+		tag := e.tag()
+		if tag == "" {
+			continue
+		}
+		version := strings.TrimPrefix(tag, "v")
+		if strings.Contains(version, "-") {
+			continue // prerelease tags such as v0.9.0-beta.1
+		}
+		if !releaseVersionPattern.MatchString(version) {
+			continue
+		}
+		rel := &Release{
+			TagName:     tag,
+			Name:        e.Title,
+			HTMLURL:     e.htmlURL(c.web() + "/" + RepoOwner + "/" + RepoName + "/releases/tag/" + url.PathEscape(tag)),
+			PublishedAt: e.Updated,
+			Assets:      releaseAssets(c.web(), tag),
+		}
+		if best == nil || CompareVersions(rel.Version(), best.Version()) > 0 {
+			best = rel
+		}
+	}
+	if best == nil {
+		return nil, errors.New("发布源里没有可用的正式版本")
+	}
+	return best, nil
+}
+
+// releaseAssets builds the deterministic download URLs for a release tag:
+// github.com/<owner>/<repo>/releases/download/<tag>/<file>.
+func releaseAssets(web, tag string) []Asset {
+	version := strings.TrimPrefix(strings.TrimSpace(tag), "v")
+	prefix := strings.TrimRight(web, "/") + "/" + RepoOwner + "/" + RepoName +
+		"/releases/download/" + url.PathEscape(tag) + "/"
+	names := []string{"checksums.txt"}
+	for _, goos := range []string{"darwin", "windows", "linux"} {
+		for _, arch := range []string{"amd64", "arm64"} {
+			if name, err := AssetName(version, goos, arch); err == nil {
+				names = append(names, name)
+			}
+		}
+	}
+	assets := make([]Asset, 0, len(names))
+	for _, name := range names {
+		assets = append(assets, Asset{Name: name, BrowserDownloadURL: prefix + url.PathEscape(name)})
+	}
+	return assets
+}
+
+// latestFromAPI fetches /repos/<owner>/<repo>/releases/latest. Anonymous API
+// calls are limited to 60 per hour per IP, so this is only a fallback.
+func (c *Client) latestFromAPI(ctx context.Context) (*Release, error) {
 	url := c.base() + "/repos/" + RepoOwner + "/" + RepoName + "/releases/latest"
-	raw, err := c.getBytes(ctx, url, 4<<20)
+	raw, err := c.getBytes(ctx, url, "application/vnd.github+json", 4<<20)
 	if err != nil {
 		return nil, err
 	}
@@ -255,13 +400,15 @@ func (c *Client) Latest(ctx context.Context) (*Release, error) {
 	return &rel, nil
 }
 
-func (c *Client) getBytes(ctx context.Context, url string, limit int64) ([]byte, error) {
+func (c *Client) getBytes(ctx context.Context, url, accept string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", userAgent())
-	req.Header.Set("Accept", "application/vnd.github+json")
+	if accept != "" {
+		req.Header.Set("Accept", accept)
+	}
 	resp, err := c.client().Do(req)
 	if err != nil {
 		return nil, err
@@ -272,6 +419,11 @@ func (c *Client) getBytes(ctx context.Context, url string, limit int64) ([]byte,
 		return nil, err
 	}
 	if resp.StatusCode != http.StatusOK {
+		if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
+			if resp.StatusCode == http.StatusTooManyRequests || strings.Contains(strings.ToLower(string(raw)), "rate limit") {
+				return nil, fmt.Errorf("GitHub 请求被限流（%s），请稍后重试", resp.Status)
+			}
+		}
 		return nil, fmt.Errorf("GitHub 返回 %s", resp.Status)
 	}
 	return raw, nil

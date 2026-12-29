@@ -98,7 +98,7 @@ func (c *Client) fetchChecksums(ctx context.Context, rel *Release) (map[string]s
 	if !ok {
 		return nil, errors.New("该版本没有 checksums.txt，无法验证更新包；已取消更新")
 	}
-	raw, err := c.getBytes(ctx, asset.BrowserDownloadURL, 1<<20)
+	raw, err := c.getBytes(ctx, asset.BrowserDownloadURL, "", 1<<20)
 	if err != nil {
 		return nil, fmt.Errorf("下载校验文件失败: %w", err)
 	}
